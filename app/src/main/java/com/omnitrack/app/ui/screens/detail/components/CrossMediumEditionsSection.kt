@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.detail.components
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -511,6 +513,7 @@ fun CrossMediumEditionsSection(
     editionLongPressItem?.let { target ->
         val actionSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
+            modifier = Modifier.safeSheetInsets(),
             onDismissRequest = { editionLongPressItem = null },
             sheetState = actionSheetState,
             containerColor = AmoledBlack,
@@ -772,6 +775,8 @@ fun LinkCrossMediumEditionSheet(
     }
 
     ModalBottomSheet(
+
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = AmoledBlack,

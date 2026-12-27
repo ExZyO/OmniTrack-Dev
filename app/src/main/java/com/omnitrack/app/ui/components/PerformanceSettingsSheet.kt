@@ -69,6 +69,7 @@ fun PerformanceSettingsSheet(
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = AmoledBlack,

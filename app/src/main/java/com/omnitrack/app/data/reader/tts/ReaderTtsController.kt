@@ -205,7 +205,7 @@ class ReaderTtsController(
 
     // 3-Tier Edge-TTS cache: 6 MB RAM MP3 (~16 min) + 3 MB active PCM window + 50 MB Disk LRU (~2+ hrs)
     private val pcmPlayer = PcmAudioPlayer()
-    private val diskCache = TtsEdgeDiskCache(File(appContext.cacheDir, "tts_edge"))
+    private val diskCache by lazy { TtsEdgeDiskCache(File(appContext.cacheDir, "tts_edge")) }
     private val edgeMp3Cache = ConcurrentHashMap<Int, RawEdgeChunk>()
     private val edgePcmCache = ConcurrentHashMap<Int, DecodedEdgeChunk>()
     private val inFlightMp3 = ConcurrentHashMap<Int, Deferred<RawEdgeChunk?>>()

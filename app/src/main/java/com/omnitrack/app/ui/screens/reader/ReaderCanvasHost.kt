@@ -140,6 +140,7 @@ fun ReaderCanvasHost(
     showTtsControls: Boolean,
     isTtsScreenLocked: Boolean,
     audiobookDockedHeightDp: androidx.compose.ui.unit.Dp = 0.dp,
+    onFooterHeightChanged: (androidx.compose.ui.unit.Dp) -> Unit = {},
     isAutoScrolling: Boolean,
     rollingBlindFraction: Float,
     pinchHudFontSize: Int?,
@@ -205,38 +206,46 @@ fun ReaderCanvasHost(
     val handleDragState = remember { SelectionHandleDragState() }
     val latestAllBlocks by rememberUpdatedState(blocks)
     val trailingSelectionRegistry = remember { ReaderSelectionLayoutRegistry() }
+    var leadingChapter by remember { mutableStateOf<ParsedChapterContent?>(null) }
     var trailingChapters by remember { mutableStateOf<List<ParsedChapterContent>>(emptyList()) }
-    var preloadedPrevChapter by remember { mutableStateOf<ParsedChapterContent?>(null) }
+    var lastAppliedLeadingCount by remember { mutableStateOf(0) }
     val continuousEnabled = liveReaderSettings.continuousChapterScroll && !ttsState.isActive
     val latestOnPromoteContinuous by rememberUpdatedState(onPromoteContinuousChapter)
     val latestOnDraggingHandleChange by rememberUpdatedState(onDraggingSelectionHandleChange)
     val latestActiveChapter by rememberUpdatedState(activeChapter)
-    val latestContinuousEnabled by rememberUpdatedState(continuousEnabled)
-    var prevObservedChapterIdx by remember { mutableStateOf(activeChapter.chapterIndex) }
     var suppressContinuousPromoUntilMs by remember { mutableStateOf(0L) }
-    var lastBackwardContinuousMs by remember { mutableStateOf(0L) }
+
+    val effectiveLeading = if (continuousEnabled && leadingChapter?.chapterIndex == activeChapter.chapterIndex - 1) leadingChapter else null
+    val leadingItemCount = ReaderContinuousScrollPlanner.leadingItemCount(effectiveLeading)
+
+    // Keep exact visual pixel position locked whenever the leading chapter attaches or detaches
+    // so the screen NEVER shifts or jumps by even 1 pixel.
+    androidx.compose.runtime.SideEffect {
+        if (leadingItemCount != lastAppliedLeadingCount) {
+            val delta = leadingItemCount - lastAppliedLeadingCount
+            lastAppliedLeadingCount = leadingItemCount
+            val adjustedIdx = (listState.firstVisibleItemIndex + delta).coerceAtLeast(0)
+            listState.requestScrollToItem(adjustedIdx, listState.firstVisibleItemScrollOffset)
+        }
+    }
 
     LaunchedEffect(activeSession, activeChapter.chapterIndex, continuousEnabled) {
-        if (activeChapter.chapterIndex < prevObservedChapterIdx) {
-            // Navigating backward (e.g. Ch 1 -> Cover or seamless backward continuous scroll):
-            // suppress forward promotion briefly so we never bounce back to the chapter you left.
-            suppressContinuousPromoUntilMs = System.currentTimeMillis() + 1_200L
-        }
-        prevObservedChapterIdx = activeChapter.chapterIndex
         if (!continuousEnabled) {
+            leadingChapter = null
             trailingChapters = emptyList()
-            preloadedPrevChapter = null
             return@LaunchedEffect
         }
-        // Preload previous chapter in background so upward scrolling at the top of a chapter
-        // seamlessly transitions backward with zero visual jump.
-        preloadedPrevChapter = if (activeChapter.chapterIndex > 0) {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { activeSession.loadChapter(activeChapter.chapterIndex - 1) }.getOrNull()
+        // Load previous chapter above active chapter so scrolling UP glides continuously into
+        // the bottom of the previous chapter at 120Hz with zero snap or pull wall.
+        val prevIdx = activeChapter.chapterIndex - 1
+        val loadedPrev = if (prevIdx >= 0) {
+            if (leadingChapter?.chapterIndex == prevIdx) leadingChapter
+            else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { activeSession.loadChapter(prevIdx) }.getOrNull()
             }
-        } else {
-            null
-        }
+        } else null
+        leadingChapter = loadedPrev
+
         trailingChapters = ReaderContinuousScrollPlanner.loadTrailingChapters(
             activeChapterIndex = activeChapter.chapterIndex,
             totalChapters = activeSession.chapters.size,
@@ -244,31 +253,8 @@ fun ReaderCanvasHost(
         )
     }
 
-    val continuousBackwardNestedScroll = remember(listState) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || !latestContinuousEnabled) return Offset.Zero
-                if (latestSelection != null || latestTtsActive) return Offset.Zero
-                if (available.y <= 0f || listState.canScrollBackward) return Offset.Zero
-                val prevCh = preloadedPrevChapter ?: return Offset.Zero
-                val curCh = latestActiveChapter
-                if (prevCh.chapterIndex != curCh.chapterIndex - 1) return Offset.Zero
-                val now = System.currentTimeMillis()
-                if (now - lastBackwardContinuousMs < 750L) return Offset.Zero
-                lastBackwardContinuousMs = now
-                suppressContinuousPromoUntilMs = now + 1_400L
-                // Seed the current chapter synchronously as the first trailing chapter so the
-                // screen renders the exact same pixels at y=0 while prevCh unrolls smoothly above!
-                trailingChapters = listOf(curCh) + trailingChapters.filter { it.chapterIndex > curCh.chapterIndex }.take(1)
-                preloadedPrevChapter = null
-                latestOnPromoteContinuous(prevCh, prevCh.blocks.size + 1, 0)
-                return Offset.Zero
-            }
-        }
-    }
-
-    LaunchedEffect(activeChapter.chapterIndex, blocks.size, trailingChapters, continuousEnabled) {
-        if (!continuousEnabled || trailingChapters.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(activeChapter.chapterIndex, blocks.size, effectiveLeading, trailingChapters, continuousEnabled) {
+        if (!continuousEnabled) return@LaunchedEffect
         snapshotFlow {
             Triple(
                 listState.firstVisibleItemIndex,
@@ -280,9 +266,10 @@ fun ReaderCanvasHost(
             .collect { (firstIdx, firstOff, scrolling) ->
                 if (latestSelection != null) return@collect
                 if (System.currentTimeMillis() < suppressContinuousPromoUntilMs) return@collect
-                val promo = ReaderContinuousScrollPlanner.resolvePromotion(
+                val promo = ReaderContinuousScrollPlanner.resolveWindowTarget(
                     firstVisibleItemIndex = firstIdx,
                     firstVisibleItemScrollOffset = firstOff,
+                    leadingChapter = effectiveLeading,
                     activeBlocksCount = blocks.size,
                     trailingChapters = trailingChapters
                 ) ?: return@collect
@@ -293,9 +280,25 @@ fun ReaderCanvasHost(
                         totalChapters = activeSession.chapters.size
                     )
                 ) {
-                    // Synchronously keep already-buffered chapters after promo so nothing blinks out
-                    trailingChapters = trailingChapters.drop(promo.trailingPosition + 1)
-                    latestOnPromoteContinuous(promo.chapter, promo.blockIndex, promo.scrollOffsetPx)
+                    suppressContinuousPromoUntilMs = System.currentTimeMillis() + 350L
+                    val curCh = latestActiveChapter
+                    if (promo.isLeading) {
+                        // Moving backward into leadingChapter: keep curCh synchronously below it
+                        // as first trailing chapter, and reset leadingChapter to null while N-2 loads.
+                        trailingChapters = listOf(curCh) + trailingChapters.filter { it.chapterIndex > curCh.chapterIndex }.take(1)
+                        leadingChapter = null
+                        lastAppliedLeadingCount = 0
+                        latestOnPromoteContinuous(promo.chapter, promo.blockIndex, promo.scrollOffsetPx)
+                    } else {
+                        // Moving forward into trailingChapter: keep curCh synchronously above it
+                        // as the new leadingChapter so upward scroll back into curCh stays instant!
+                        val newLead = if (promo.trailingPosition == 0) curCh else trailingChapters.getOrNull(promo.trailingPosition - 1)
+                        val newLeadCount = ReaderContinuousScrollPlanner.leadingItemCount(newLead)
+                        leadingChapter = newLead
+                        lastAppliedLeadingCount = newLeadCount
+                        trailingChapters = trailingChapters.drop(promo.trailingPosition + 1)
+                        latestOnPromoteContinuous(promo.chapter, newLeadCount + promo.blockIndex, promo.scrollOffsetPx)
+                    }
                 }
             }
     }
@@ -416,7 +419,6 @@ fun ReaderCanvasHost(
                     onGestureStartedAtEdges(!listState.canScrollBackward, !listState.canScrollForward)
                 }
             }
-            .nestedScroll(continuousBackwardNestedScroll)
             .nestedScroll(chapterSwitchNestedScroll)
             .pointerInput(Unit) {
                 val touchSlop = viewConfiguration.touchSlop
@@ -685,7 +687,75 @@ fun ReaderCanvasHost(
                 ),
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                itemsIndexed(blocks, key = { idx, _ -> "${activeChapter.chapterIndex}_$idx" }) { idx, block ->
+                if (effectiveLeading != null) {
+                    val leadBlocks = effectiveLeading.blocks
+                    itemsIndexed(
+                        leadBlocks,
+                        key = { lIdx, _ -> "ch_${effectiveLeading.chapterIndex}_$lIdx" }
+                    ) { lIdx, lBlock ->
+                        val prevL = if (lIdx > 0) leadBlocks[lIdx - 1] else null
+                        val nextL = if (lIdx < leadBlocks.lastIndex) leadBlocks[lIdx + 1] else null
+                        val isImgL = lBlock is EpubBlock.Illustration
+                        val prevIsImgL = prevL is EpubBlock.Illustration
+                        val nextIsImgL = nextL is EpubBlock.Illustration
+                        val suppressIndentL = prevL is EpubBlock.Heading || prevL is EpubBlock.Divider ||
+                            (prevL is EpubBlock.Paragraph && prevL.isSceneDivider)
+                        val gapAfterL = if (isImgL && nextIsImgL) 0.dp else liveReaderSettings.paragraphSpacingDp.dp
+                        Box(modifier = Modifier.fillMaxWidth().padding(bottom = gapAfterL)) {
+                            ReaderChapterBlockItem(
+                                block = lBlock,
+                                blockIndex = lIdx,
+                                settings = liveReaderSettings,
+                                canvasTextColor = canvasTextColor,
+                                bodyFontFamily = bodyFontFamily,
+                                fontRegistry = fontRegistry,
+                                suppressAutoIndentAfter = suppressIndentL,
+                                baseFontStyle = baseFontStyle,
+                                textAlign = textAlign,
+                                indentPrefix = indentPrefix,
+                                compiledReplaceRules = compiledReplaceRules,
+                                blockHighlights = emptyList(),
+                                projectedBlockHighlights = null,
+                                bookWideHighlights = bookWideHighlights,
+                                activeSelection = null,
+                                selectionProvider = { null },
+                                selectionRegistry = trailingSelectionRegistry,
+                                activeSearchHighlightQuery = activeSearchQuery,
+                                activeSearchCaseSensitive = activeSearchCaseSens,
+                                activeSearchWholeWord = activeSearchWholeWord,
+                                activeSearchPrimaryRange = null,
+                                ttsSentenceRangeProvider = { null },
+                                ttsWordRangeProvider = { null },
+                                ttsHighlightColor = Color(liveReaderSettings.ttsHighlightColorArgb),
+                                allBlocks = leadBlocks,
+                                isJumpFlashTarget = false,
+                                onLongPressDragStateChange = { _, _ -> },
+                                compactPrevImage = isImgL && prevIsImgL,
+                                compactNextImage = isImgL && nextIsImgL,
+                                onToggleOverlayOrStopScroll = onToggleOverlayOrStopScroll,
+                                onLinkClick = onLinkClick,
+                                onTapHighlight = { _, _, _, _, _ -> onToggleOverlayOrStopScroll() },
+                                onSelectExistingHighlight = { _, _, _, _, _ -> },
+                                onStartSelection = {
+                                    trailingChapters = listOf(activeChapter) + trailingChapters.take(1)
+                                    leadingChapter = null
+                                    lastAppliedLeadingCount = 0
+                                    latestOnPromoteContinuous(effectiveLeading, lIdx, 0)
+                                },
+                                onUpdateSelection = {},
+                                onClearSelection = { onActiveSelectionChange(null) },
+                                onOpenIllustration = onOpenIllustration
+                            )
+                        }
+                    }
+                    item(key = "continuous_divider_${activeChapter.chapterIndex}") {
+                        ReaderContinuousChapterDivider(
+                            chapterTitle = activeChapter.title,
+                            textColor = canvasTextColor
+                        )
+                    }
+                }
+                itemsIndexed(blocks, key = { idx, _ -> "ch_${activeChapter.chapterIndex}_$idx" }) { idx, block ->
                     val prevBlock = if (idx > 0) blocks[idx - 1] else null
                     val nextBlock = if (idx < blocks.lastIndex) blocks[idx + 1] else null
                     val isImg = block is EpubBlock.Illustration
@@ -779,7 +849,7 @@ fun ReaderCanvasHost(
                         }
                         itemsIndexed(
                             trailBlocks,
-                            key = { tIdx, _ -> "trail_${trailCh.chapterIndex}_$tIdx" }
+                            key = { tIdx, _ -> "ch_${trailCh.chapterIndex}_$tIdx" }
                         ) { tIdx, tBlock ->
                             val prevT = if (tIdx > 0) trailBlocks[tIdx - 1] else null
                             val nextT = if (tIdx < trailBlocks.lastIndex) trailBlocks[tIdx + 1] else null
@@ -929,19 +999,31 @@ fun ReaderCanvasHost(
             )
         }
 
-        // Compact 2-tier OLED bottom status footer
-        val totalWords = bookIndex?.totalWords ?: max(1, activeChapter.wordCount * activeSession.chapters.size)
+        // Compact 2-tier OLED bottom status footer (reflects live chapter even mid-continuous-scroll)
+        val liveWindowTarget = if (continuousEnabled) {
+            ReaderContinuousScrollPlanner.resolveWindowTarget(
+                firstVisibleItemIndex = listState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
+                leadingChapter = effectiveLeading,
+                activeBlocksCount = blocks.size,
+                trailingChapters = trailingChapters
+            )
+        } else null
+        val displayChapter = liveWindowTarget?.chapter ?: activeChapter
+        val displayBlkIdx = liveWindowTarget?.blockIndex
+            ?: (listState.firstVisibleItemIndex - leadingItemCount).coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
+        val totalWords = bookIndex?.totalWords ?: max(1, displayChapter.wordCount * activeSession.chapters.size)
         val totalPages = max(1, (totalWords / 250.0).roundToInt())
         val currentPage = (totalPages * overallProgressFraction).roundToInt().coerceIn(1, totalPages)
-        val chPages = max(1, (activeChapter.wordCount / 250.0).roundToInt())
-        val chFrac = if (blocks.isNotEmpty()) listState.firstVisibleItemIndex.toFloat() / blocks.size.toFloat() else 0f
+        val chPages = max(1, (displayChapter.wordCount / 250.0).roundToInt())
+        val chFrac = if (displayChapter.blocks.isNotEmpty()) displayBlkIdx.toFloat() / displayChapter.blocks.size.toFloat() else 0f
         val curChPage = (chPages * chFrac).roundToInt().coerceIn(1, chPages)
-        val chMinsLeft = max(1, ((activeChapter.wordCount * (1f - chFrac)) / 260.0).roundToInt())
+        val chMinsLeft = max(1, ((displayChapter.wordCount * (1f - chFrac)) / 260.0).roundToInt())
         val bookMinsLeft = max(1, ((totalWords * (1f - overallProgressFraction)) / 260.0).roundToInt())
 
         if (!(ttsState.isActive && showTtsControls) && !isTtsScreenLocked) {
             ReaderBottomStatusFooter(
-                chapterTitle = activeChapter.title,
+                chapterTitle = displayChapter.title,
                 chMinsLeft = chMinsLeft,
                 bookMinsLeft = bookMinsLeft,
                 curChPage = curChPage,
@@ -949,7 +1031,12 @@ fun ReaderCanvasHost(
                 currentPage = currentPage,
                 totalPages = totalPages,
                 backgroundColor = effectiveCanvasBg,
-                modifier = Modifier.align(Alignment.BottomCenter)
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .onGloballyPositioned { coords ->
+                        val hDp = with(densityLocal) { coords.size.height.toDp() }
+                        if (hDp > 0.dp) onFooterHeightChanged(hDp)
+                    }
             )
         }
     }

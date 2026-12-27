@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.home.views
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -256,6 +258,8 @@ fun HomeCustomizerSheet(
     }
 
     ModalBottomSheet(
+
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = AmoledBlack,

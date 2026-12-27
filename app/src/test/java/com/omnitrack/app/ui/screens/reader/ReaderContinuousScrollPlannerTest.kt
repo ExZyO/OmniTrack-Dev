@@ -106,4 +106,25 @@ class ReaderContinuousScrollPlannerTest {
         val second = first.copy(chapter = fakeChapter(2, 50, 2), trailingPosition = 1)
         assertTrue(ReaderContinuousScrollPlanner.shouldPromoteNow(second, isScrollInProgress = true, trailingCount = 2, totalChapters = 10))
     }
+
+    @Test
+    fun resolveWindowTarget_supportsContinuousUpwardScrollIntoLeadingChapter() {
+        val leading = fakeChapter(1, wordCount = 400, blockCount = 4) // indices 0..3, divider @ 4
+        val trailing = listOf(fakeChapter(3, wordCount = 500, blockCount = 3)) // active @ 5..9, divider @ 10, trail @ 11..13
+        assertEquals(5, ReaderContinuousScrollPlanner.leadingItemCount(leading))
+        // Inside active chapter (indices 5..9) or active divider (4)
+        assertNull(ReaderContinuousScrollPlanner.resolveWindowTarget(4, 0, leading, 5, trailing))
+        assertNull(ReaderContinuousScrollPlanner.resolveWindowTarget(6, 12, leading, 5, trailing))
+        // Scrolled up into bottom block of leading chapter (index 3)
+        val upHit = ReaderContinuousScrollPlanner.resolveWindowTarget(3, 48, leading, 5, trailing)
+        assertNotNull(upHit)
+        assertTrue(upHit!!.isLeading)
+        assertEquals(1, upHit.chapter.chapterIndex)
+        assertEquals(3, upHit.blockIndex)
+        assertEquals(48, upHit.scrollOffsetPx)
+        // Does not interrupt fling while still at bottom of leading chapter (block 3)
+        assertFalse(ReaderContinuousScrollPlanner.shouldPromoteNow(upHit, isScrollInProgress = true, trailingCount = 1, totalChapters = 10))
+        // Promotes cleanly once scroll settles
+        assertTrue(ReaderContinuousScrollPlanner.shouldPromoteNow(upHit, isScrollInProgress = false, trailingCount = 1, totalChapters = 10))
+    }
 }

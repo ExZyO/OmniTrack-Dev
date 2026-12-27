@@ -260,24 +260,12 @@ fun AudiobookMinimalStrip(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { onExpand() }
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(AccentGold)
-                    .clickable { onTogglePlayPause() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (state.isPlaying) "Pause" else "Play",
-                    tint = OnAccentColor,
-                    modifier = Modifier.size(20.dp)
-                )
+            IconButton(onClick = onExpand, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Expand player", tint = TextSecondary, modifier = Modifier.size(20.dp))
             }
 
             Column(modifier = Modifier.weight(1f)) {
@@ -304,8 +292,20 @@ fun AudiobookMinimalStrip(
             IconButton(onClick = onSkipForward, modifier = Modifier.size(36.dp)) {
                 AudiobookSkipIcon(seconds = settings.skipForwardSec, forward = true, size = 20.dp, tint = TextPrimary)
             }
-            IconButton(onClick = onExpand, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Expand", tint = TextSecondary, modifier = Modifier.size(18.dp))
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(AccentGold)
+                    .clickable { onTogglePlayPause() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (state.isPlaying) "Pause" else "Play",
+                    tint = OnAccentColor,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }
@@ -344,10 +344,11 @@ fun AudiobookGlobalMiniBar(
                     .background(DarkSurfaceElevated),
                 contentAlignment = Alignment.Center
             ) {
-                val coverFile = state.coverPath?.takeIf { File(it).exists() }
-                if (coverFile != null) {
+                val coverPath = state.coverPath?.takeIf { it.isNotBlank() }
+                val stableFile = androidx.compose.runtime.remember(coverPath) { coverPath?.let { File(it) } }
+                if (stableFile != null) {
                     AsyncImage(
-                        model = File(coverFile),
+                        model = stableFile,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.matchParentSize()

@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.detail
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -72,6 +74,7 @@ internal fun DetailOptionsMenuBottomSheet(
 ) {
     val optionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = optionsSheetState,
         containerColor = AmoledBlack,

@@ -38,5 +38,6 @@ data class LocalAudiobookEntity(
     val usePerBookProfile: Boolean = true,
     val lastPlayedMs: Long = 0L,
     val fileSizeBytes: Long = 0L,
-    val lastModifiedMs: Long = 0L
+    val lastModifiedMs: Long = 0L,
+    val sortOrder: Int = 0
 )

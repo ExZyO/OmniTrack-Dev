@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.rememberNavController
 import com.omnitrack.app.data.model.extractFirstFanficUrl
@@ -151,6 +152,9 @@ class MainActivity : FragmentActivity() {
             val audiobookSettings by app.preferenceManager.audiobookSettings.collectAsState(
                 initial = PreferenceManager.cachedAudiobookSettings
             )
+            val homeHeroSettings by app.preferenceManager.homeHeroSettings.collectAsState(
+                initial = PreferenceManager.cachedHomeHeroSettings
+            )
             val audiobookLinkedMediaIds by remember {
                 app.repository.observeAudiobookLinkedMediaIds()
             }.collectAsState(initial = emptySet())
@@ -161,38 +165,44 @@ class MainActivity : FragmentActivity() {
                     com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings provides hideUnratedPosterRatings,
                     com.omnitrack.app.ui.components.LocalHideUserPosterRatings provides hideUserPosterRatings,
                     com.omnitrack.app.ui.components.LocalAudiobookLinkedMediaIds provides audiobookLinkedMediaIds,
-                    com.omnitrack.app.ui.components.LocalShowAudiobookCoverBadge provides audiobookSettings.showCoverAudioBadge
+                    com.omnitrack.app.ui.components.LocalShowAudiobookCoverBadge provides audiobookSettings.showCoverAudioBadge,
+                    com.omnitrack.app.ui.components.LocalHomeShelfPosterWidthDp provides homeHeroSettings.shelfPosterWidthDp.dp
                 ) {
                     val startDest = resolvedStart
-                    if (startDest == null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(AmoledBlack)
-                        )
-                    } else {
-                        val navController = rememberNavController()
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            com.omnitrack.app.ui.components.GlobalSyncBanner(activeTasks = visibleSyncTasks)
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (startDest == null) {
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .then(
-                                        if (hasSyncBanner) Modifier.consumeWindowInsets(WindowInsets.statusBars)
-                                        else Modifier
+                                    .fillMaxSize()
+                                    .background(AmoledBlack)
+                            )
+                        } else {
+                            val navController = rememberNavController()
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                com.omnitrack.app.ui.components.GlobalSyncBanner(activeTasks = visibleSyncTasks)
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .then(
+                                            if (hasSyncBanner) Modifier.consumeWindowInsets(WindowInsets.statusBars)
+                                            else Modifier
+                                        )
+                                ) {
+                                    OmniTrackNavigation(
+                                        navController = navController,
+                                        repository = app.repository,
+                                        startDestination = startDest
                                     )
-                            ) {
-                                OmniTrackNavigation(
-                                    navController = navController,
-                                    repository = app.repository,
-                                    startDestination = startDest
-                                )
-                                com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalFullPlayerOverlay(
-                                    visible = showGlobalAudiobookPlayer,
-                                    onDismiss = { app.audiobookController.dismissGlobalFullPlayer() }
-                                )
+                                    com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalFullPlayerOverlay(
+                                        visible = showGlobalAudiobookPlayer,
+                                        onDismiss = { app.audiobookController.dismissGlobalFullPlayer() }
+                                    )
+                                }
                             }
                         }
+                        com.omnitrack.app.ui.components.OmniStartupSplashOverlay(
+                            homeReady = startDest != null
+                        )
                     }
                 }
             }

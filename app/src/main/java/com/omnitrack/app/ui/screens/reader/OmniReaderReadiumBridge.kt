@@ -995,7 +995,11 @@ internal fun rememberChapterSwitchNestedScroll(
         }
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || latestSelection != null || latestTtsActive) {
+                if (source != NestedScrollSource.UserInput ||
+                    latestSelection != null ||
+                    latestTtsActive ||
+                    latestSettings.continuousChapterScroll
+                ) {
                     return Offset.Zero
                 }
                 val s = latestSession ?: return Offset.Zero
@@ -1044,6 +1048,7 @@ internal fun rememberChapterSwitchNestedScroll(
                 val pull = boundaryPullRef.value
                 boundaryPullRef.value = 0f
                 boundaryPullRef.didHaptic = false
+                if (latestSettings.continuousChapterScroll) return Velocity.Zero
                 val s = latestSession ?: return Velocity.Zero
                 val now = System.currentTimeMillis()
                 if (latestSelection == null && now - lastChapterSwitchMsProvider() > 500L) {

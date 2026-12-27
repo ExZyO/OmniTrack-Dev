@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.settings
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -395,6 +397,7 @@ fun ArtworkPriorityScreen(
     if (showCacheResetSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
+            modifier = Modifier.safeSheetInsets(),
             onDismissRequest = { if (!isResettingCache) showCacheResetSheet = false },
             sheetState = sheetState,
             containerColor = DarkSurface,

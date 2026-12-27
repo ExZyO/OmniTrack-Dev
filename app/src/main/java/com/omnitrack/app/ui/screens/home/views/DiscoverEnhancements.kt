@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.home.views
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -659,7 +661,7 @@ fun StreamingServiceDiscoverSection(
                                 onItemClick(-1L)
                             }
                         },
-                        cardWidth = 114.dp
+                        cardWidth = com.omnitrack.app.ui.components.LocalHomeShelfPosterWidthDp.current
                     )
                 }
             }
@@ -701,7 +703,8 @@ fun Top10TodayDiscoverSection(
             lazyRowItemsIndexed(items.take(10), key = { idx, item -> "top10_${idx}_${item.tmdbId}_${item.title}" }) { idx, item ->
                 val inLib = findDiscoverLibraryMatch(allMedia, item)
                 val inLibUserRating = inLib?.userRating?.takeIf { it > 0f }
-                Box(modifier = Modifier.width(134.dp)) {
+                val top10CardWidth = com.omnitrack.app.ui.components.LocalHomeShelfPosterWidthDp.current
+                Box(modifier = Modifier.width(top10CardWidth + 20.dp)) {
                     Box(modifier = Modifier.padding(start = 20.dp)) {
                         NuvioRailPosterCard(
                             title = item.title,
@@ -723,7 +726,7 @@ fun Top10TodayDiscoverSection(
                                     onItemClick(-1L)
                                 }
                             },
-                            cardWidth = 114.dp
+                            cardWidth = top10CardWidth
                         )
                     }
                     Text(
@@ -790,7 +793,7 @@ fun TasteMatchedDiscoverSection(
                             onItemClick(-1L)
                         }
                     },
-                    cardWidth = 114.dp
+                    cardWidth = com.omnitrack.app.ui.components.LocalHomeShelfPosterWidthDp.current
                 )
             }
         }
@@ -905,7 +908,7 @@ fun CuratedFilterDiscoverSection(
                                 onItemClick(-1L)
                             }
                         },
-                        cardWidth = 114.dp
+                        cardWidth = com.omnitrack.app.ui.components.LocalHomeShelfPosterWidthDp.current
                     )
                 }
             }
@@ -943,6 +946,8 @@ fun SwipeDiscoveryQueueSheet(
     } ?: "empty"
 
     ModalBottomSheet(
+
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = AmoledBlack,

@@ -77,6 +77,8 @@ fun ReleaseAlertsSheet(
     var testStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     ModalBottomSheet(
+
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = AmoledBlack,

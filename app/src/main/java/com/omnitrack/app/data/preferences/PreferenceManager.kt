@@ -856,6 +856,7 @@ data class ReaderThemeSettings(
     val paragraphIndent: Boolean = true,
     val chapterPullToSwitch: Boolean = true,
     val continuousChapterScroll: Boolean = false,
+    val readerMenuLayoutJson: String = "",
     val chapterSwipeToSwitch: Boolean = true,
     val useCinematicReaderBackground: Boolean = false,
     val enableHtmlBoxStyling: Boolean = true,

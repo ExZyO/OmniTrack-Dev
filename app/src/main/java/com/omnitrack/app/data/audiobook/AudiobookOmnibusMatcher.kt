@@ -3,7 +3,7 @@ package com.omnitrack.app.data.audiobook
 import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
 
 /**
- * Pure multi-audiobook / omnibus matcher & ordering helper.
+ * Pure multi-audiobook / omnibus matcher, reordering, and chapter-assignment helper.
  *
  * Sign convention matches [AudiobookTimeMath]:
  * - `audioChapterIndex = readerChapterIndex + chapterSyncOffset`
@@ -20,16 +20,47 @@ object AudiobookOmnibusMatcher {
 
     /**
      * Sorts linked volumes cleanly in omnibus reading order:
-     * 1. Ascending starting EPUB chapter (`-chapterSyncOffset`, i.e., Book 1 at Ch 0 -> Book 2 at Ch 40).
-     * 2. Ties break by natural-number title order (e.g. "Book 1", "Book 2", ..., "Book 10").
+     * 1. If the user explicitly reordered volumes (distinct positive [LocalAudiobookEntity.sortOrder]),
+     *    respect that exact manual order first.
+     * 2. Otherwise sort by ascending starting EPUB chapter (`-chapterSyncOffset`), breaking ties
+     *    by natural-number title order (e.g. "Book 1", "Book 2", ..., "Book 10").
      */
     fun sortVolumes(volumes: List<LocalAudiobookEntity>): List<LocalAudiobookEntity> {
         if (volumes.size <= 1) return volumes
-        return volumes.sortedWith(
-            compareBy<LocalAudiobookEntity> { startReaderChapterOf(it) }
-                .thenBy { naturalSortKey(it.displayTitle) }
-                .thenBy { naturalSortKey(it.fileName) }
-        )
+        val hasManualOrder = volumes.any { it.sortOrder > 0 } &&
+            volumes.map { it.sortOrder }.distinct().size > 1
+        return if (hasManualOrder) {
+            volumes.sortedWith(
+                compareBy<LocalAudiobookEntity> { if (it.sortOrder > 0) it.sortOrder else Int.MAX_VALUE }
+                    .thenBy { startReaderChapterOf(it) }
+                    .thenBy { naturalSortKey(it.displayTitle) }
+            )
+        } else {
+            volumes.sortedWith(
+                compareBy<LocalAudiobookEntity> { startReaderChapterOf(it) }
+                    .thenBy { naturalSortKey(it.displayTitle) }
+                    .thenBy { naturalSortKey(it.fileName) }
+            )
+        }
+    }
+
+    /**
+     * Computes sequential `chapterSyncOffset` values chaining [orderedVolumes] back-to-back
+     * starting from [firstStartReaderChapter] (e.g. Vol 1: Ch 1..40 -> offset 0, Vol 2: Ch 41..85
+     * -> offset -40, Vol 3: Ch 86..120 -> offset -85).
+     */
+    fun computeAutoAlignedOffsets(
+        orderedVolumes: List<LocalAudiobookEntity>,
+        firstStartReaderChapter: Int = 0
+    ): Map<String, Int> {
+        if (orderedVolumes.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, Int>(orderedVolumes.size)
+        var cursor = firstStartReaderChapter.coerceAtLeast(0)
+        for (vol in orderedVolumes) {
+            out[vol.uri] = (-cursor).coerceIn(-5000, 5000)
+            cursor += chapterCountOf(vol).coerceAtLeast(1)
+        }
+        return out
     }
 
     /**

@@ -7,22 +7,31 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,8 +39,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,11 +51,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import com.omnitrack.app.data.audiobook.AudiobookChapter
 import com.omnitrack.app.data.audiobook.AudiobookOmnibusMatcher
 import com.omnitrack.app.data.audiobook.AudiobookPlayerUiState
@@ -53,6 +71,7 @@ import com.omnitrack.app.data.audiobook.AudiobookSleepUiState
 import com.omnitrack.app.data.audiobook.AudiobookTimeMath
 import com.omnitrack.app.data.db.entity.AudiobookBookmarkEntity
 import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
+import com.omnitrack.app.data.reader.EpubChapterMeta
 import com.omnitrack.app.ui.components.TappableSlider
 import com.omnitrack.app.ui.screens.reader.ReaderCinematicBackdrop
 import com.omnitrack.app.ui.theme.AccentGold
@@ -63,8 +82,8 @@ import com.omnitrack.app.ui.theme.TextSecondary
 import kotlin.math.roundToInt
 
 /**
- * Borderless secondary sheets for the Audiobook Player (Audio FX, Sleep Timer, Chapters & Clips).
- * Zero pills, zero emojis, zero boxed cards — clean dark surfaces separated by space & hairlines.
+ * Borderless secondary sheets for the Audiobook Player (Audio FX, Sleep Timer, Chapters/Clips/Volumes).
+ * Zero pills, zero emojis, OLED-black / Cinematic-backed, and camera-cutout safe.
  */
 @Composable
 fun AudiobookAudioFxSheet(
@@ -83,6 +102,7 @@ fun AudiobookAudioFxSheet(
         title = "Speed & Audio FX",
         useCinematicBackdrop = settings.useCinematicBackdrop,
         coverModel = coverModel,
+        fullHeight = false,
         onDismiss = onDismiss
     ) {
         Column(
@@ -133,42 +153,44 @@ fun AudiobookAudioFxSheet(
 
             AudiobookToggleRow(
                 title = "Skip Silence",
-                subtitle = "Smoothly shorten dead air between spoken lines",
+                subtitle = "Trim long pauses cleanly between narrated sentences",
                 checked = state.skipSilence,
                 onCheckedChange = onSetSkipSilence
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Voice Boost", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Text(
-                    text = if (state.voiceBoostDb == 0) "Off" else "+${state.voiceBoostDb} dB",
-                    color = if (state.voiceBoostDb > 0) AccentGold else TextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Voice Boost", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = if (state.voiceBoostDb == 0) "Off" else "+${state.voiceBoostDb} dB",
+                        color = if (state.voiceBoostDb > 0) AccentGold else TextSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                TappableSlider(
+                    value = (state.voiceBoostDb / 15f).coerceIn(0f, 1f),
+                    onValueChange = { frac -> onSetVoiceBoostDb((frac * 15f).roundToInt().coerceIn(0, 15)) },
+                    activeTrackColor = AccentGold,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.14f),
+                    thumbColor = TextPrimary
                 )
             }
-            TappableSlider(
-                value = (state.voiceBoostDb / 15f).coerceIn(0f, 1f),
-                onValueChange = { onSetVoiceBoostDb((it * 15f).roundToInt().coerceIn(0, 15)) },
-                activeTrackColor = AccentGold,
-                inactiveTrackColor = Color.White.copy(alpha = 0.14f),
-                thumbColor = TextPrimary
-            )
 
             AudiobookToggleRow(
                 title = "Night Volume Leveling",
-                subtitle = "Softens loud bursts and lifts quiet whispers",
+                subtitle = "Soften loud moments and lift whispers for bedtime listening",
                 checked = state.nightLeveling,
                 onCheckedChange = onSetNightLeveling
             )
 
             AudiobookToggleRow(
-                title = "Remember Per-Book Profile",
-                subtitle = "Keep speed and audio FX saved separately for this book",
+                title = "Save Settings for This Book Only",
+                subtitle = "Keep speed and audio FX unique to this audiobook",
                 checked = state.usePerBookProfile,
                 onCheckedChange = onSetUsePerBookProfile
             )
@@ -177,27 +199,26 @@ fun AudiobookAudioFxSheet(
 
             AudiobookToggleRow(
                 title = "Smart Rewind on Resume",
-                subtitle = "Rewind 2-8s automatically after longer pauses",
+                subtitle = "Automatically step back 2-${settings.smartRewindMaxSec}s after a pause",
                 checked = settings.smartRewindEnabled,
                 onCheckedChange = { on -> onUpdateSettings { it.copy(smartRewindEnabled = on) } }
             )
 
-            val skipChoices = listOf(5, 10, 15, 30, 45, 60)
             SkipIntervalRow(
-                label = "Rewind Interval",
+                label = "Skip Backward",
                 currentSec = settings.skipBackSec,
-                options = skipChoices,
+                options = listOf(5, 10, 15, 30, 45, 60),
                 onPick = { sec -> onUpdateSettings { it.copy(skipBackSec = sec) } }
             )
             SkipIntervalRow(
-                label = "Forward Interval",
+                label = "Skip Forward",
                 currentSec = settings.skipForwardSec,
-                options = skipChoices,
+                options = listOf(5, 10, 15, 30, 45, 60),
                 onPick = { sec -> onUpdateSettings { it.copy(skipForwardSec = sec) } }
             )
             AudiobookToggleRow(
-                title = "Hold Skip for Chapter",
-                subtitle = "Long-press rewind/forward to jump chapters",
+                title = "Hold Skip for Chapter Jump",
+                subtitle = "Long-press skip buttons to jump previous / next chapter",
                 checked = settings.holdSkipForChapter,
                 onCheckedChange = { on -> onUpdateSettings { it.copy(holdSkipForChapter = on) } }
             )
@@ -221,11 +242,13 @@ fun AudiobookSleepTimerSheet(
         title = "Sleep Timer",
         useCinematicBackdrop = settings.useCinematicBackdrop,
         coverModel = coverModel,
+        fullHeight = false,
         onDismiss = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -332,6 +355,8 @@ fun AudiobookChaptersAndClipsSheet(
     currentChapterIndex: Int,
     bookmarks: List<AudiobookBookmarkEntity>,
     linkedVolumes: List<LocalAudiobookEntity> = emptyList(),
+    epubChapters: List<EpubChapterMeta> = emptyList(),
+    currentReaderChapterIndex: Int = 0,
     activeAudiobookUri: String? = null,
     useCinematicBackdrop: Boolean = false,
     coverModel: String? = null,
@@ -340,23 +365,135 @@ fun AudiobookChaptersAndClipsSheet(
     onAddBookmark: (String) -> Unit,
     onJumpToBookmark: (AudiobookBookmarkEntity) -> Unit,
     onDeleteBookmark: (Long) -> Unit,
-    onSwitchVolume: ((LocalAudiobookEntity) -> Unit)? = null
+    onSwitchVolume: ((LocalAudiobookEntity) -> Unit)? = null,
+    onReorderVolumes: ((List<String>) -> Unit)? = null,
+    onAssignVolumeStartChapter: ((uri: String, startReaderChIdx: Int) -> Unit)? = null,
+    onAutoAlignVolumes: ((List<LocalAudiobookEntity>) -> Unit)? = null,
+    onAddAudiobookFiles: (() -> Unit)? = null,
+    onUnlinkVolume: ((LocalAudiobookEntity) -> Unit)? = null,
+    onRelinkVolume: ((LocalAudiobookEntity) -> Unit)? = null
 ) {
     val sortedVolumes = remember(linkedVolumes) { AudiobookOmnibusMatcher.sortVolumes(linkedVolumes) }
     var activeTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     var clipNote by remember { mutableStateOf("") }
+    var assignTargetVolume by remember { mutableStateOf<LocalAudiobookEntity?>(null) }
+    var chapterFilter by remember { mutableStateOf("") }
+    var lastUnlinkedVolume by remember { mutableStateOf<LocalAudiobookEntity?>(null) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val haptic = LocalHapticFeedback.current
 
     SheetBackdropContainer(
-        title = if (sortedVolumes.size > 1) "Chapters, Clips & Volumes" else "Chapters & Clips",
+        title = when {
+            assignTargetVolume != null -> "Assign Start Chapter"
+            sortedVolumes.size > 1 -> "Chapters, Clips & Volumes"
+            else -> "Chapters & Clips"
+        },
         useCinematicBackdrop = useCinematicBackdrop,
         coverModel = coverModel,
-        onDismiss = onDismiss
+        fullHeight = true,
+        onDismiss = {
+            if (assignTargetVolume != null) assignTargetVolume = null else onDismiss()
+        }
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 460.dp)
-        ) {
+        val targetVol = assignTargetVolume
+        if (targetVol != null && epubChapters.isNotEmpty()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = targetVol.displayTitle,
+                        color = TextPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 10.dp)
+                    )
+                    Text(
+                        text = "Use Current Ch. ${currentReaderChapterIndex + 1}",
+                        color = AccentGold,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clickable {
+                                onAssignVolumeStartChapter?.invoke(targetVol.uri, currentReaderChapterIndex)
+                                assignTargetVolume = null
+                            }
+                            .padding(vertical = 4.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                ) {
+                    BasicTextField(
+                        value = chapterFilter,
+                        onValueChange = { chapterFilter = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = TextPrimary, fontSize = 13.sp),
+                        cursorBrush = SolidColor(AccentGold),
+                        decorationBox = { inner ->
+                            if (chapterFilter.isEmpty()) {
+                                Text("Filter book chapters...", color = TextSecondary.copy(alpha = 0.48f), fontSize = 13.sp)
+                            }
+                            inner()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp, modifier = Modifier.padding(top = 6.dp))
+                val q = chapterFilter.trim().lowercase()
+                val currentAssigned = AudiobookOmnibusMatcher.startReaderChapterOf(targetVol)
+                val filteredCh = remember(epubChapters, q) {
+                    if (q.isEmpty()) epubChapters.mapIndexed { idx, ch -> idx to ch }
+                    else epubChapters.mapIndexedNotNull { idx, ch ->
+                        if (ch.title.lowercase().contains(q) || "${idx + 1}".contains(q)) idx to ch else null
+                    }
+                }
+                LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    items(filteredCh, key = { it.first }) { (idx, meta) ->
+                        val selected = idx == currentAssigned
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onAssignVolumeStartChapter?.invoke(targetVol.uri, idx)
+                                    assignTargetVolume = null
+                                }
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${idx + 1}. ${meta.title}",
+                                color = if (selected) AccentGold else TextPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 10.dp)
+                            )
+                            if (selected) {
+                                Text("Assigned", color = AccentGold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.05f), thickness = 0.5.dp)
+                    }
+                }
+            }
+            return@SheetBackdropContainer
+        }
+
+        Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -365,54 +502,210 @@ fun AudiobookChaptersAndClipsSheet(
             ) {
                 UnderlineTabItem("Chapters (${chapters.size})", activeTab == 0) { activeTab = 0 }
                 UnderlineTabItem("Clips (${bookmarks.size})", activeTab == 1) { activeTab = 1 }
-                if (sortedVolumes.size > 1) {
+                if (sortedVolumes.size > 1 || onAddAudiobookFiles != null) {
                     UnderlineTabItem("Volumes (${sortedVolumes.size})", activeTab == 2) { activeTab = 2 }
                 }
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
-            if (activeTab == 2 && sortedVolumes.size > 1) {
-                LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                    items(sortedVolumes, key = { it.uri }) { vol ->
+            if (activeTab == 2) {
+                val volListState = rememberLazyListState()
+                val draggableVolumes = remember { mutableStateListOf<LocalAudiobookEntity>() }
+                var isDraggingVol by remember { mutableStateOf(false) }
+                LaunchedEffect(sortedVolumes) {
+                    if (!isDraggingVol) {
+                        draggableVolumes.clear()
+                        draggableVolumes.addAll(sortedVolumes)
+                    }
+                }
+                val reorderableVolState = rememberReorderableLazyListState(volListState) { from, to ->
+                    val fromIdx = draggableVolumes.indexOfFirst { it.uri == from.key }
+                    val toIdx = draggableVolumes.indexOfFirst { it.uri == to.key }
+                    if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                        draggableVolumes.apply { add(toIdx, removeAt(fromIdx)) }
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+
+                if (draggableVolumes.size > 1 || onAddAudiobookFiles != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (draggableVolumes.size > 1 && onAutoAlignVolumes != null) {
+                            Text(
+                                text = "Auto-Align Chapters",
+                                color = AccentGold,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clickable { onAutoAlignVolumes(draggableVolumes.toList()) }
+                                    .padding(vertical = 4.dp)
+                            )
+                        } else {
+                            Spacer(Modifier.size(1.dp))
+                        }
+                        if (onAddAudiobookFiles != null) {
+                            Row(
+                                modifier = Modifier
+                                    .clickable {
+                                        onDismiss()
+                                        onAddAudiobookFiles()
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, tint = AccentGold, modifier = Modifier.size(16.dp))
+                                Text("Add Volume", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
+                }
+
+                LazyColumn(
+                    state = volListState,
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                ) {
+                    itemsIndexed(draggableVolumes, key = { _, it -> it.uri }) { _, vol ->
                         val isCurrent = vol.uri == activeAudiobookUri
                         val pct = if (vol.durationMs > 0L) ((vol.positionMs.toFloat() / vol.durationMs) * 100f).toInt().coerceIn(0, 100) else 0
+                        ReorderableItem(reorderableVolState, key = vol.uri) { isDragging ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .zIndex(if (isDragging) 10f else 1f)
+                                    .background(if (isDragging) Color.White.copy(alpha = 0.07f) else Color.Transparent)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onSwitchVolume?.invoke(vol)
+                                            onDismiss()
+                                        }
+                                        .padding(start = 6.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    // Left X button: unlink volume safely (never deletes file; Undo bar restores)
+                                    if (onUnlinkVolume != null) {
+                                        IconButton(
+                                            onClick = {
+                                                lastUnlinkedVolume = vol
+                                                onUnlinkVolume(vol)
+                                            },
+                                            modifier = Modifier.size(38.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Unlink volume",
+                                                tint = TextSecondary.copy(alpha = 0.6f),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                                        Text(
+                                            text = vol.displayTitle,
+                                            color = if (isCurrent) AccentGold else TextPrimary,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${AudiobookOmnibusMatcher.volumeChapterRangeLabel(vol, draggableVolumes.size > 1)} · $pct% · ${AudiobookTimeMath.formatDurationShort(vol.durationMs)}",
+                                            color = TextSecondary.copy(alpha = 0.62f),
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (epubChapters.isNotEmpty() && onAssignVolumeStartChapter != null) {
+                                            Text(
+                                                text = "Assign Start Chapter",
+                                                color = AccentGold,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        chapterFilter = ""
+                                                        assignTargetVolume = vol
+                                                    }
+                                                    .padding(top = 4.dp, bottom = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    // Right drag handle matching Artwork Priority
+                                    if (draggableVolumes.size > 1 && onReorderVolumes != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .draggableHandle(
+                                                    onDragStarted = {
+                                                        isDraggingVol = true
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    },
+                                                    onDragStopped = {
+                                                        isDraggingVol = false
+                                                        onReorderVolumes(draggableVolumes.map { it.uri })
+                                                    }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.DragHandle,
+                                                contentDescription = "Drag to reorder",
+                                                tint = if (isDragging) AccentGold else TextSecondary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
+                            }
+                        }
+                    }
+                }
+
+                lastUnlinkedVolume?.let { removed ->
+                    if (onRelinkVolume != null) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    onSwitchVolume?.invoke(vol)
-                                    onDismiss()
-                                }
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                                .background(Color.White.copy(alpha = 0.09f))
+                                .padding(horizontal = 18.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                Text(
-                                    text = vol.displayTitle,
-                                    color = if (isCurrent) AccentGold else TextPrimary,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${AudiobookOmnibusMatcher.volumeChapterRangeLabel(vol, true)} · $pct%",
-                                    color = TextSecondary.copy(alpha = 0.6f),
-                                    fontSize = 11.5.sp
-                                )
-                            }
                             Text(
-                                text = AudiobookTimeMath.formatDurationShort(vol.durationMs),
-                                color = if (isCurrent) AccentGold else TextSecondary.copy(alpha = 0.6f),
-                                fontSize = 11.5.sp
+                                text = "Unlinked ${removed.displayTitle}",
+                                color = TextPrimary,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 12.dp)
+                            )
+                            Text(
+                                text = "Undo",
+                                color = AccentGold,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clickable {
+                                        onRelinkVolume(removed)
+                                        lastUnlinkedVolume = null
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
                     }
                 }
             } else if (activeTab == 0) {
-                LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     items(chapters, key = { "${it.index}_${it.startMs}" }) { ch ->
                         val isCurrent = ch.index == currentChapterIndex
                         Row(
@@ -427,21 +720,26 @@ fun AudiobookChaptersAndClipsSheet(
                                 text = ch.title,
                                 color = if (isCurrent) AccentGold else TextPrimary,
                                 fontSize = 13.5.sp,
-                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f).padding(end = 12.dp)
                             )
                             Text(
                                 text = AudiobookTimeMath.formatTimestamp(ch.durationMs),
-                                color = TextSecondary.copy(alpha = 0.6f),
-                                fontSize = 12.sp
+                                color = if (isCurrent) AccentGold else TextSecondary.copy(alpha = 0.6f),
+                                fontSize = 11.5.sp
                             )
                         }
                         HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
                     }
                 }
             } else {
+                val saveCurrentClip: () -> Unit = {
+                    onAddBookmark(clipNote)
+                    clipNote = ""
+                    keyboardController?.hide()
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -459,7 +757,9 @@ fun AudiobookChaptersAndClipsSheet(
                         BasicTextField(
                             value = clipNote,
                             onValueChange = { clipNote = it },
-                            singleLine = true,
+                            maxLines = 3,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { saveCurrentClip() }),
                             textStyle = TextStyle(color = TextPrimary, fontSize = 13.sp),
                             cursorBrush = SolidColor(AccentGold),
                             decorationBox = { inner ->
@@ -467,35 +767,37 @@ fun AudiobookChaptersAndClipsSheet(
                                     Text("Optional note for this moment...", color = TextSecondary.copy(alpha = 0.45f), fontSize = 13.sp)
                                 }
                                 inner()
-                            }
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    Box(
+                    Text(
+                        text = "Save Clip",
+                        color = OnAccentColor,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(AccentGold)
-                            .clickable {
-                                onAddBookmark(clipNote)
-                                clipNote = ""
-                            }
-                            .padding(horizontal = 14.dp, vertical = 9.dp)
-                    ) {
-                        Text("Save", color = OnAccentColor, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                    }
+                            .clickable { saveCurrentClip() }
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                    )
                 }
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
                 if (bookmarks.isEmpty()) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(32.dp),
+                        modifier = Modifier.fillMaxWidth().weight(1f),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("No saved audio clips yet", color = TextSecondary.copy(alpha = 0.6f), fontSize = 13.sp)
+                        Text(
+                            text = "No audio clips saved yet",
+                            color = TextSecondary.copy(alpha = 0.55f),
+                            fontSize = 13.sp
+                        )
                     }
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
                         items(bookmarks, key = { it.id }) { bm ->
                             Row(
                                 modifier = Modifier
@@ -504,7 +806,7 @@ fun AudiobookChaptersAndClipsSheet(
                                     .padding(horizontal = 20.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                                     Text(
                                         text = "${bm.chapterTitle} · ${AudiobookTimeMath.formatTimestamp(bm.positionMs)}",
                                         color = AccentGold,
@@ -514,11 +816,12 @@ fun AudiobookChaptersAndClipsSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     if (bm.note.isNotBlank()) {
+                                        Spacer(Modifier.height(2.dp))
                                         Text(
                                             text = bm.note,
                                             color = TextPrimary,
                                             fontSize = 13.sp,
-                                            maxLines = 2,
+                                            maxLines = 3,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
@@ -541,6 +844,7 @@ private fun SheetBackdropContainer(
     title: String,
     useCinematicBackdrop: Boolean = false,
     coverModel: String? = null,
+    fullHeight: Boolean = false,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -548,13 +852,18 @@ private fun SheetBackdropContainer(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.65f))
-            .clickable(onClick = onDismiss),
+            .clickable(onClick = onDismiss)
+            .statusBarsPadding()
+            .displayCutoutPadding()
+            .imePadding(),
         contentAlignment = Alignment.BottomCenter
     ) {
+        val sheetHeightMod = if (fullHeight) Modifier.fillMaxWidth().fillMaxHeight(0.94f) else Modifier.fillMaxWidth()
         val inner: @Composable () -> Unit = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (fullHeight) Modifier.fillMaxHeight() else Modifier)
                     .clickable(enabled = false) {}
                     .navigationBarsPadding()
             ) {
@@ -572,7 +881,9 @@ private fun SheetBackdropContainer(
                     }
                 }
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-                content()
+                Box(modifier = if (fullHeight) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth()) {
+                    content()
+                }
                 Spacer(Modifier.height(10.dp))
             }
         }
@@ -580,15 +891,14 @@ private fun SheetBackdropContainer(
             ReaderCinematicBackdrop(
                 coverModel = coverModel,
                 topAlpha = 0.34f,
-                modifier = Modifier.fillMaxWidth()
+                fillMaxSize = fullHeight,
+                modifier = sheetHeightMod
             ) {
                 inner()
             }
         } else {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(AmoledBlack)
+                modifier = sheetHeightMod.background(AmoledBlack)
             ) {
                 inner()
             }

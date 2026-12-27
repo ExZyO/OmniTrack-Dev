@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.detail.components
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -95,6 +97,8 @@ fun StatusPickerSheet(
     )
 
     ModalBottomSheet(
+
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = AmoledBlack,

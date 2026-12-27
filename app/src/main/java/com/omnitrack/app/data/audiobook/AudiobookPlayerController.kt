@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -175,13 +176,17 @@ class AudiobookPlayerController(
 
             val resolvedChapterIdx = AudiobookPlayerPersistence.findChapterIndexForPosition(chapters, entity.positionMs)
             lastReportedChapterIndex = resolvedChapterIdx
+            // Validate cover file existence ONCE on IO so Compose UI surfaces never call File.exists() on the main thread.
+            val validatedCoverPath = withContext(Dispatchers.IO) {
+                entity.coverPath?.takeIf { it.isNotBlank() && File(it).exists() }
+            }
             _uiState.value = AudiobookPlayerUiState(
                 audiobookUri = entity.uri,
                 mediaId = entity.mediaId,
                 epubUri = entity.epubUri,
                 title = entity.displayTitle,
                 author = entity.author,
-                coverPath = entity.coverPath,
+                coverPath = validatedCoverPath,
                 isPlaying = false,
                 isBuffering = true,
                 positionMs = entity.positionMs.coerceAtLeast(0L),
@@ -200,7 +205,7 @@ class AudiobookPlayerController(
             )
 
             val player = ensurePlayer()
-            val artUri = entity.coverPath?.takeIf { File(it).exists() }?.let { Uri.fromFile(File(it)) }
+            val artUri = validatedCoverPath?.let { Uri.fromFile(File(it)) }
             val mediaItems = tracks.mapIndexed { idx, uriStr ->
                 val chTitle = chapters.firstOrNull { it.trackIndex == idx }?.title ?: entity.displayTitle
                 MediaItem.Builder()
@@ -449,6 +454,14 @@ class AudiobookPlayerController(
             val modeName = _uiState.value.syncMode.name
             ioScope.launch { repository.updateAudiobookSyncSettings(uri, clamped, modeName) }
         }
+    }
+
+    fun updateVolumeStartChapterOffset(uri: String, startReaderChapterIndex: Int) {
+        val offset = (-startReaderChapterIndex).coerceIn(-5000, 5000)
+        if (_uiState.value.audiobookUri == uri) {
+            _uiState.update { it.copy(chapterSyncOffset = offset) }
+        }
+        ioScope.launch { repository.updateAudiobookStartChapterOffset(uri, offset) }
     }
 
     private fun maybeAutoAdvanceToNextOmnibusVolume() {

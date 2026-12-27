@@ -756,13 +756,10 @@ fun OmniReaderScreen(
                         pendingBlockScrollIndex = -1
                         pendingBlockScrollOffset = 0
                     },
-                    onPromoteContinuousChapter = { loaded, blockIdx, scrollOffsetPx ->
-                        // Allow blockIdx up to loaded.blocks.size + 1 when promoting backward
-                        // continuously (lands pixel-exact on block 0 of the trailing chapter below
-                        // the divider so the user's upward scroll never jumps!).
-                        val maxTarget = loaded.blocks.size + 1
-                        val safeBlk = blockIdx.coerceIn(0, maxTarget)
-                        listState.requestScrollToItem(safeBlk, scrollOffsetPx.coerceAtLeast(0))
+                    onPromoteContinuousChapter = { loaded, rawItemIdx, scrollOffsetPx ->
+                        // rawItemIdx already accounts for any synchronously preserved leadingChapter
+                        // items so the LazyColumn lands on the exact same visual pixel with zero jump.
+                        listState.requestScrollToItem(rawItemIdx.coerceAtLeast(0), scrollOffsetPx.coerceAtLeast(0))
                         currentChapterIndex = loaded.chapterIndex
                         currentChapter = loaded
                         sessionWordsVisited += loaded.wordCount

@@ -298,7 +298,11 @@ fun HomeScreen(
     val undoEvent by viewModel.undoEvent.collectAsState()
 
     LaunchedEffect(Unit) {
+        // Defer non-critical background discover/calendar HTTP fan-out past initial home frame
+        // so cold start renders cached library & hero instantly without network-decode jank.
+        delay(1_100L)
         viewModel.loadHomeTrending()
+        delay(350L)
         viewModel.loadReleaseCalendar()
     }
 
@@ -314,6 +318,7 @@ fun HomeScreen(
 
     // Automatic background update check (detects ready releases & active CI builds)
     LaunchedEffect(Unit) {
+        delay(3_200L)
         val release = AppUpdateChecker().checkForUpdateIfDue(context)
         if (release != null) {
             modalState.availableUpdate = release

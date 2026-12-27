@@ -95,8 +95,23 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             }
         }
         appScope.launch {
-            // Asynchronously warm up SQLite database engine and Network client off the main thread
+            // Asynchronously warm up SQLite database engine off the main thread
             database.openHelper.writableDatabase
+            // High-priority UI preference caches needed immediately on Frame 1
+            launch { preferenceManager.presentationSettings.collect { } }
+            launch { preferenceManager.homeHeroSettings.collect { } }
+            launch { preferenceManager.homeRowOrder.collect { } }
+            launch { preferenceManager.homeUnifiedShelfOrder.collect { } }
+            launch { preferenceManager.performanceSettings.collect { } }
+            launch { preferenceManager.showHeroTitleLogos.collect { } }
+            launch { preferenceManager.heroClearLogoCache.collect { } }
+            launch { preferenceManager.hasCompletedOnboarding.collect { } }
+            launch { preferenceManager.chimanewLibrarySettings.collect { } }
+            launch { preferenceManager.audiobookSettings.collect { } }
+
+            // Defer secondary settings & API-key DataStore collectors past first drawn frame
+            // to eliminate 40+ concurrent startup coroutine fan-outs during initial composition.
+            delay(500L)
             runCatching { trackerTokenManager.migrateLegacyTokensToKeystore() }
 
             launch { preferenceManager.customTraktClientId.collect { TrackerAccountVerifier.customTraktClientId = it } }
@@ -110,9 +125,6 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.categoryAssignments.collect { } }
             launch { preferenceManager.promptCategoriesOnAdd.collect { } }
             launch { preferenceManager.promptGroupOnAdd.collect { } }
-            launch { preferenceManager.showHeroTitleLogos.collect { } }
-            launch { preferenceManager.heroClearLogoCache.collect { } }
-            launch { preferenceManager.hasCompletedOnboarding.collect { } }
             launch { preferenceManager.hasAcceptedDantotsuRules.collect { } }
             launch { preferenceManager.vnSpoilerLevel.collect { PreferenceManager.cachedVnSpoilerLevel = it } }
             launch { preferenceManager.vnNsfwFilterMode.collect { PreferenceManager.cachedVnNsfwFilterMode = it } }
@@ -128,24 +140,17 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.comicVineApiKey.collect { PreferenceManager.cachedComicVineApiKey = it } }
             launch { preferenceManager.metronUsername.collect { PreferenceManager.cachedMetronUsername = it } }
             launch { preferenceManager.metronPassword.collect { PreferenceManager.cachedMetronPassword = it } }
-            launch { preferenceManager.presentationSettings.collect { } }
-            launch { preferenceManager.homeHeroSettings.collect { } }
-            launch { preferenceManager.homeRowOrder.collect { } }
-            launch { preferenceManager.homeUnifiedShelfOrder.collect { } }
             launch { preferenceManager.perTabLibraryFilters.collect { } }
             launch { preferenceManager.hideUnratedPosterRatings.collect { } }
             launch { preferenceManager.hideUserPosterRatings.collect { } }
             launch { preferenceManager.unboundTrackerKeys.collect { } }
             launch { preferenceManager.readerThemeSettings.collect { } }
-            launch { preferenceManager.audiobookSettings.collect { } }
             launch { preferenceManager.deletedReaderAnnotationKeys.collect { } }
             launch { preferenceManager.pinnedSubfolderGroups.collect { } }
             launch { preferenceManager.trackerAutoBindEnabled.collect { } }
             launch { preferenceManager.trackerAutoPullEnabled.collect { } }
             launch { preferenceManager.trackerAutoPushEnabled.collect { } }
-            launch { preferenceManager.performanceSettings.collect { } }
             launch { preferenceManager.mediaCategoryPrefs.collect { } }
-            launch { preferenceManager.chimanewLibrarySettings.collect { } }
             launch { preferenceManager.localBooksSettings.collect { } }
             launch {
                 preferenceManager.noCoverEpubSentinels.collect { entries ->

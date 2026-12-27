@@ -219,8 +219,9 @@ fun LibraryGroupDetailScreen(
                     return@mapNotNull null
                 }
                 val displayedSummaries = if (filterActive && matchingSummaries.isNotEmpty()) matchingSummaries else allSummaries
-                val previewSummaries = displayedSummaries.take(4)
-                val previewItems = previewSummaries.map { s ->
+                val customSubCover = cg.customCoverPath?.takeIf { it.isNotBlank() }
+                val previewSummaries = displayedSummaries.take(if (customSubCover != null) 5 else 4)
+                val basePreviewItems = previewSummaries.map { s ->
                     LibraryGroupPreviewItem(
                         coverUrl = com.omnitrack.app.data.artwork.ArtworkModelResolver.preferredCover(s).takeIf { it.isNotBlank() },
                         title = s.title,
@@ -235,6 +236,16 @@ fun LibraryGroupDetailScreen(
                         fanficWordCount = s.fanficWordCount,
                         fanficIsCrossover = s.fanficIsCrossover
                     )
+                }
+                val previewItems = if (customSubCover != null) {
+                    val lead = LibraryGroupPreviewItem(
+                        coverUrl = customSubCover,
+                        title = cg.name,
+                        mediaType = previewSummaries.firstOrNull()?.mediaType ?: MediaType.BOOK
+                    )
+                    (listOf(lead) + basePreviewItems.filter { it.coverUrl != customSubCover }).take(4)
+                } else {
+                    basePreviewItems
                 }
                 LibraryGroupCardModel(
                     groupId = cg.id,
@@ -358,6 +369,7 @@ fun LibraryGroupDetailScreen(
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
+    var showCoverPickerSheet by remember { mutableStateOf(false) }
     var showNewSubgroupDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showAddEntriesSheet by remember { mutableStateOf(false) }
@@ -487,6 +499,10 @@ fun LibraryGroupDetailScreen(
                 onStartReorder = {
                     showOverflowMenu = false
                     isReorderMode = true
+                },
+                onChangeCover = {
+                    showOverflowMenu = false
+                    showCoverPickerSheet = true
                 },
                 onRenameGroup = {
                     showOverflowMenu = false
@@ -854,6 +870,40 @@ fun LibraryGroupDetailScreen(
                 onRoleSelected = { newRole -> viewModel.updateItemArtworkRole(artItem.id, newRole) }
             )
         }
+    }
+
+    if (showCoverPickerSheet && group != null) {
+        val allGroupEntries = remember(memberItems, childGroups, allMemberships, summaryById) {
+            val ids = LinkedHashSet<Long>()
+            memberItems.forEach { ids.add(it.id) }
+            val byParent = allGroups.groupBy { it.parentGroupId }
+            val byGid = allMemberships.groupBy { it.groupId }
+            val q = ArrayDeque<Long>()
+            childGroups.forEach { q.add(it.id) }
+            val seen = HashSet<Long>()
+            while (q.isNotEmpty()) {
+                val cid = q.removeFirst()
+                if (!seen.add(cid)) continue
+                byGid[cid].orEmpty().forEach { ids.add(it.mediaId) }
+                byParent[cid].orEmpty().forEach { q.add(it.id) }
+            }
+            ids.mapNotNull { summaryById[it] }
+        }
+        GroupCoverPickerSheet(
+            groupId = group.id,
+            groupName = group.name,
+            currentCustomCover = group.customCoverPath,
+            memberEntries = allGroupEntries,
+            onSelectCover = { chosen ->
+                viewModel.updateLibraryGroupCover(group.id, chosen)
+                Toast.makeText(
+                    context,
+                    if (chosen == null) "Reset to automatic cover" else "Group cover updated",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onDismiss = { showCoverPickerSheet = false }
+        )
     }
 
     LibraryGroupDialogsHost(

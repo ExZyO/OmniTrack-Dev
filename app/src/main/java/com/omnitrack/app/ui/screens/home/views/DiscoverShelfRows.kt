@@ -267,8 +267,8 @@ internal fun DiscoverNativeShelfRow(
                             onItemClick(-1L)
                         }
                     },
-                    cardWidth = 114.dp,
-                    cardHeight = if (isAudiobooks) 114.dp else androidx.compose.ui.unit.Dp.Unspecified
+                    cardWidth = com.omnitrack.app.ui.components.LocalHomeShelfPosterWidthDp.current,
+                    cardHeight = if (isAudiobooks) com.omnitrack.app.ui.components.LocalHomeShelfPosterWidthDp.current else androidx.compose.ui.unit.Dp.Unspecified
                 )
             }
 
@@ -366,7 +366,7 @@ internal fun DiscoverAddonShelfRow(
                             onItemClick(-1L)
                         }
                     },
-                    cardWidth = 114.dp
+                    cardWidth = com.omnitrack.app.ui.components.LocalHomeShelfPosterWidthDp.current
                 )
             }
         }
@@ -413,7 +413,7 @@ internal fun DiscoverLibrarySpotlightSection(
                         ActiveSiblingHolder.setSiblings(categorySpotlight.map { it.id })
                         onItemClick(summary.id)
                     },
-                    cardWidth = 114.dp
+                    cardWidth = com.omnitrack.app.ui.components.LocalHomeShelfPosterWidthDp.current
                 )
             }
         }

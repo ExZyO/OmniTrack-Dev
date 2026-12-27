@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -63,6 +64,7 @@ import com.omnitrack.app.data.audiobook.AudiobookSyncMode
 import com.omnitrack.app.data.audiobook.AudiobookTimeMath
 import com.omnitrack.app.data.db.entity.AudiobookBookmarkEntity
 import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
+import com.omnitrack.app.data.reader.EpubChapterMeta
 import com.omnitrack.app.ui.components.TappableSlider
 import com.omnitrack.app.ui.screens.reader.ReaderCinematicBackdrop
 import com.omnitrack.app.ui.theme.AccentGold
@@ -88,6 +90,8 @@ fun AudiobookFullPlayerSheet(
     settings: AudiobookSettings,
     bookmarks: List<AudiobookBookmarkEntity>,
     linkedVolumes: List<LocalAudiobookEntity> = emptyList(),
+    epubChapters: List<EpubChapterMeta> = emptyList(),
+    currentReaderChapterIndex: Int = 0,
     fallbackCoverModel: String? = null,
     isInsideReader: Boolean = false,
     onCollapse: () -> Unit,
@@ -116,9 +120,14 @@ fun AudiobookFullPlayerSheet(
     onJumpToBookmark: (AudiobookBookmarkEntity) -> Unit,
     onDeleteBookmark: (Long) -> Unit,
     onSwitchVolume: ((LocalAudiobookEntity) -> Unit)? = null,
+    onReorderVolumes: ((List<String>) -> Unit)? = null,
+    onAssignVolumeStartChapter: ((uri: String, startReaderChIdx: Int) -> Unit)? = null,
+    onAutoAlignVolumes: ((List<LocalAudiobookEntity>) -> Unit)? = null,
     onAddAudiobookFiles: (() -> Unit)? = null,
     onReplaceAudiobookFile: (() -> Unit)? = null,
     onUnlinkActiveVolume: (() -> Unit)? = null,
+    onUnlinkVolume: ((LocalAudiobookEntity) -> Unit)? = null,
+    onRelinkVolume: ((LocalAudiobookEntity) -> Unit)? = null,
     onRelocateFile: (() -> Unit)? = null,
     onStopAndClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -140,13 +149,21 @@ fun AudiobookFullPlayerSheet(
         }
     }
 
-    val coverModel = state.coverPath?.takeIf { File(it).exists() } ?: fallbackCoverModel
+    // Zero main-thread File.exists(): state.coverPath is already validated off-thread by
+    // AudiobookPlayerController, and stableImageModel preserves Coil request identity across ticks.
+    val coverModel = remember(state.coverPath, fallbackCoverModel) {
+        state.coverPath?.takeIf { it.isNotBlank() } ?: fallbackCoverModel?.takeIf { it.isNotBlank() }
+    }
+    val stableCoverImageModel = remember(coverModel) {
+        coverModel?.let { path -> if (path.startsWith("/")) File(path) else path }
+    }
 
     val sheetContent: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
+                .displayCutoutPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween
@@ -229,9 +246,9 @@ fun AudiobookFullPlayerSheet(
                         .border(0.75.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(8.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (!coverModel.isNullOrBlank()) {
+                    if (stableCoverImageModel != null) {
                         AsyncImage(
-                            model = if (File(coverModel).exists()) File(coverModel) else coverModel,
+                            model = stableCoverImageModel,
                             contentDescription = state.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -553,6 +570,8 @@ fun AudiobookFullPlayerSheet(
                 currentChapterIndex = state.currentChapterIndex,
                 bookmarks = bookmarks,
                 linkedVolumes = linkedVolumes,
+                epubChapters = epubChapters,
+                currentReaderChapterIndex = currentReaderChapterIndex,
                 activeAudiobookUri = state.audiobookUri,
                 useCinematicBackdrop = settings.useCinematicBackdrop,
                 coverModel = coverModel,
@@ -567,7 +586,13 @@ fun AudiobookFullPlayerSheet(
                     chaptersTabInitial = null
                 },
                 onDeleteBookmark = onDeleteBookmark,
-                onSwitchVolume = onSwitchVolume
+                onSwitchVolume = onSwitchVolume,
+                onReorderVolumes = onReorderVolumes,
+                onAssignVolumeStartChapter = onAssignVolumeStartChapter,
+                onAutoAlignVolumes = onAutoAlignVolumes,
+                onAddAudiobookFiles = onAddAudiobookFiles,
+                onUnlinkVolume = onUnlinkVolume,
+                onRelinkVolume = onRelinkVolume
             )
         }
     }

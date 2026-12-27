@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.home.views
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -207,6 +209,7 @@ internal fun HomeDashboardContinueActionSheet(
         crossfade = false
     )
     ModalBottomSheet(
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = AmoledBlack,

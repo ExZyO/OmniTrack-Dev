@@ -109,6 +109,8 @@ fun AddToLibraryOrganizeSheet(
     }
 
     ModalBottomSheet(
+
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = AmoledBlack,

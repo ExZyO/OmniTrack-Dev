@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.detail.components
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -176,6 +178,8 @@ fun SeasonMergeCustomizeSheet(
     }
 
     ModalBottomSheet(
+
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = AmoledBlack,

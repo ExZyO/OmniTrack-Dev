@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.home
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -94,6 +96,8 @@ internal fun AddEntriesToGroupSheet(
     }
 
     ModalBottomSheet(
+
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = AmoledBlack,

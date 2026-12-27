@@ -19,22 +19,22 @@ interface LocalAudiobookDao {
     @Query("SELECT * FROM local_audiobooks WHERE uri = :uri LIMIT 1")
     suspend fun getByUri(uri: String): LocalAudiobookEntity?
 
-    @Query("SELECT * FROM local_audiobooks WHERE mediaId = :mediaId ORDER BY chapterSyncOffset ASC, lastPlayedMs DESC, displayTitle ASC")
+    @Query("SELECT * FROM local_audiobooks WHERE mediaId = :mediaId ORDER BY sortOrder ASC, chapterSyncOffset DESC, lastPlayedMs DESC, displayTitle ASC")
     fun observeAllForMedia(mediaId: Long): Flow<List<LocalAudiobookEntity>>
 
     @Query("SELECT * FROM local_audiobooks WHERE mediaId = :mediaId ORDER BY lastPlayedMs DESC LIMIT 1")
     fun observeForMedia(mediaId: Long): Flow<LocalAudiobookEntity?>
 
-    @Query("SELECT * FROM local_audiobooks WHERE mediaId = :mediaId ORDER BY chapterSyncOffset ASC, lastPlayedMs DESC, displayTitle ASC")
+    @Query("SELECT * FROM local_audiobooks WHERE mediaId = :mediaId ORDER BY sortOrder ASC, chapterSyncOffset DESC, lastPlayedMs DESC, displayTitle ASC")
     suspend fun getForMediaOnce(mediaId: Long): List<LocalAudiobookEntity>
 
-    @Query("SELECT * FROM local_audiobooks WHERE epubUri = :epubUri ORDER BY chapterSyncOffset ASC, lastPlayedMs DESC, displayTitle ASC")
+    @Query("SELECT * FROM local_audiobooks WHERE epubUri = :epubUri ORDER BY sortOrder ASC, chapterSyncOffset DESC, lastPlayedMs DESC, displayTitle ASC")
     fun observeAllForEpub(epubUri: String): Flow<List<LocalAudiobookEntity>>
 
     @Query("SELECT * FROM local_audiobooks WHERE epubUri = :epubUri ORDER BY lastPlayedMs DESC LIMIT 1")
     fun observeForEpub(epubUri: String): Flow<LocalAudiobookEntity?>
 
-    @Query("SELECT * FROM local_audiobooks WHERE epubUri = :epubUri ORDER BY chapterSyncOffset ASC, lastPlayedMs DESC, displayTitle ASC")
+    @Query("SELECT * FROM local_audiobooks WHERE epubUri = :epubUri ORDER BY sortOrder ASC, chapterSyncOffset DESC, lastPlayedMs DESC, displayTitle ASC")
     suspend fun getAllForEpubOnce(epubUri: String): List<LocalAudiobookEntity>
 
     @Query("SELECT * FROM local_audiobooks WHERE epubUri = :epubUri ORDER BY lastPlayedMs DESC LIMIT 1")
@@ -67,6 +67,12 @@ interface LocalAudiobookDao {
 
     @Query("UPDATE local_audiobooks SET chapterSyncOffset = :offset, syncMode = :syncMode WHERE uri = :uri")
     suspend fun updateSyncSettings(uri: String, offset: Int, syncMode: String?)
+
+    @Query("UPDATE local_audiobooks SET chapterSyncOffset = :offset WHERE uri = :uri")
+    suspend fun updateChapterSyncOffset(uri: String, offset: Int)
+
+    @Query("UPDATE local_audiobooks SET sortOrder = :sortOrder WHERE uri = :uri")
+    suspend fun updateSortOrder(uri: String, sortOrder: Int)
 
     @Query("UPDATE local_audiobooks SET mediaId = :mediaId, epubUri = :epubUri WHERE uri = :uri")
     suspend fun updateLinks(uri: String, mediaId: Long?, epubUri: String?)

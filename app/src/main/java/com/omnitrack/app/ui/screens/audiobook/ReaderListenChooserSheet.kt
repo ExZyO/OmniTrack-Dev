@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -85,7 +87,9 @@ fun ReaderListenChooserSheet(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.65f))
-            .clickable(onClick = onDismiss),
+            .clickable(onClick = onDismiss)
+            .statusBarsPadding()
+            .displayCutoutPadding(),
         contentAlignment = Alignment.BottomCenter
     ) {
         Box(
@@ -223,7 +227,7 @@ fun ReaderListenChooserSheet(
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 240.dp)
+                                    .heightIn(max = 420.dp)
                             ) {
                                 items(sortedVolumes, key = { it.uri }) { vol ->
                                     val isActive = vol.uri == activeAudiobookUri
@@ -338,6 +342,7 @@ fun ReaderListenChooserSheet(
                 ReaderCinematicBackdrop(
                     coverModel = coverModel,
                     topAlpha = 0.32f,
+                    fillMaxSize = false,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     innerContent()

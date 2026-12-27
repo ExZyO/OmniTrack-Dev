@@ -70,6 +70,9 @@ interface LibraryGroupDao {
     @Query("UPDATE library_groups SET name = :name, updatedAtMs = :updatedAtMs WHERE id = :groupId")
     suspend fun renameGroup(groupId: Long, name: String, updatedAtMs: Long = System.currentTimeMillis())
 
+    @Query("UPDATE library_groups SET customCoverPath = :coverPath, updatedAtMs = :updatedAtMs WHERE id = :groupId")
+    suspend fun updateGroupCover(groupId: Long, coverPath: String?, updatedAtMs: Long = System.currentTimeMillis())
+
     @Query("UPDATE library_groups SET updatedAtMs = :updatedAtMs WHERE id = :groupId")
     suspend fun touchGroup(groupId: Long, updatedAtMs: Long = System.currentTimeMillis())
 

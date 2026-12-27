@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.home.views
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -93,6 +95,7 @@ internal fun DiscoverModalsHost(
     val scope = rememberCoroutineScope()
     if (showModelPickerSheet) {
         ModalBottomSheet(
+            modifier = Modifier.safeSheetInsets(),
             onDismissRequest = onDismissModelPicker,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = AmoledBlack

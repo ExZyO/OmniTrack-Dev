@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.detail.components
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.launch
@@ -95,6 +97,8 @@ fun CommentDetailSheet(
     }
 
     ModalBottomSheet(
+
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = AmoledBlack,

@@ -239,6 +239,8 @@ fun TrackerAccountsSheet(
     }
 
     ModalBottomSheet(
+
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = DarkSurface,

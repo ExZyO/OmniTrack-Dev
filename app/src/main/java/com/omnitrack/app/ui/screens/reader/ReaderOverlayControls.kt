@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -57,11 +58,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.data.reader.EpubChapterMeta
+import com.omnitrack.app.data.reader.ReaderMenuAction
+import com.omnitrack.app.data.reader.ReaderMenuLayoutConfig
 import kotlin.math.roundToInt
 
 @Composable
@@ -75,6 +81,11 @@ fun ReaderTopBarOverlay(
     onOpenBookInfo: () -> Unit,
     onToggleKeepScreenAwake: () -> Unit,
     onOpenReaderSettings: () -> Unit,
+    menuLayout: ReaderMenuLayoutConfig = ReaderMenuLayoutConfig.STANDARD,
+    onDispatchAction: (ReaderMenuAction) -> Unit = {},
+    onOpenEditMenu: () -> Unit = {},
+    readiumEnabled: Boolean = false,
+    showReadiumSwitch: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -86,8 +97,9 @@ fun ReaderTopBarOverlay(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0xF0121212))
+                .background(Color(0xF0000000))
                 .statusBarsPadding()
+                .displayCutoutPadding()
                 .padding(horizontal = 4.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -106,6 +118,18 @@ fun ReaderTopBarOverlay(
                     .clickable { onOpenBookInfo() }
                     .padding(vertical = 8.dp)
             )
+            menuLayout.topBarActions.forEach { key ->
+                val act = ReaderMenuAction.fromKey(key) ?: return@forEach
+                if (act == ReaderMenuAction.READIUM && !showReadiumSwitch) return@forEach
+                IconButton(onClick = { onDispatchAction(act) }) {
+                    Icon(
+                        imageVector = iconForReaderMenuAction(act),
+                        contentDescription = act.label,
+                        tint = if (act == ReaderMenuAction.READIUM && readiumEnabled) com.omnitrack.app.ui.theme.AccentGold else Color.White,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            }
             Box {
                 IconButton(onClick = { onToggleOverflowMenu(true) }) {
                     Icon(Icons.Filled.MoreVert, contentDescription = "Menu", tint = Color.White)
@@ -113,25 +137,36 @@ fun ReaderTopBarOverlay(
                 DropdownMenu(
                     expanded = showOverflowMenu,
                     onDismissRequest = { onToggleOverflowMenu(false) },
-                    containerColor = Color(0xFF1A1A1A)
+                    containerColor = com.omnitrack.app.ui.theme.AmoledBlack
                 ) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (keepScreenAwake) "Keep Screen Awake: ON" else "Keep Screen Awake: OFF",
-                                color = Color.White
-                            )
-                        },
-                        onClick = {
-                            onToggleOverflowMenu(false)
-                            onToggleKeepScreenAwake()
+                    menuLayout.overflowActions.forEach { key ->
+                        val act = ReaderMenuAction.fromKey(key) ?: return@forEach
+                        if (act == ReaderMenuAction.READIUM && !showReadiumSwitch) return@forEach
+                        val itemLabel = when (act) {
+                            ReaderMenuAction.KEEP_AWAKE -> if (keepScreenAwake) "Keep Screen Awake: ON" else "Keep Screen Awake: OFF"
+                            ReaderMenuAction.READIUM -> if (readiumEnabled) "Readium Engine: ON" else "Readium Engine: OFF"
+                            ReaderMenuAction.SETTINGS -> "Reader Settings"
+                            else -> act.label
                         }
-                    )
+                        DropdownMenuItem(
+                            text = { Text(itemLabel, color = Color.White) },
+                            onClick = {
+                                onToggleOverflowMenu(false)
+                                when (act) {
+                                    ReaderMenuAction.KEEP_AWAKE -> onToggleKeepScreenAwake()
+                                    ReaderMenuAction.BOOK_INFO -> onOpenBookInfo()
+                                    ReaderMenuAction.SETTINGS -> onOpenReaderSettings()
+                                    else -> onDispatchAction(act)
+                                }
+                            }
+                        )
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
                     DropdownMenuItem(
-                        text = { Text("Reader Settings", color = Color.White) },
+                        text = { Text("Edit Reader Menu", color = com.omnitrack.app.ui.theme.AccentGold, fontWeight = FontWeight.SemiBold) },
                         onClick = {
                             onToggleOverflowMenu(false)
-                            onOpenReaderSettings()
+                            onOpenEditMenu()
                         }
                     )
                 }
@@ -166,8 +201,15 @@ fun ReaderBottomControlsOverlay(
     showReadiumSwitch: Boolean = false,
     readiumEnabled: Boolean = false,
     onToggleReadium: (Boolean) -> Unit = {},
+    menuLayout: ReaderMenuLayoutConfig = ReaderMenuLayoutConfig.STANDARD,
+    onDispatchAction: (ReaderMenuAction) -> Unit = {},
+    onBottomBarHeightChanged: (Dp) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val density = LocalDensity.current
+    androidx.compose.runtime.LaunchedEffect(visible) {
+        if (!visible) onBottomBarHeightChanged(0.dp)
+    }
     var dragPreviewFraction by remember { mutableStateOf<Float?>(null) }
     var pendingCommittedFraction by remember { mutableStateOf<Float?>(null) }
     androidx.compose.runtime.LaunchedEffect(pendingCommittedFraction, overallProgressFraction) {
@@ -192,7 +234,13 @@ fun ReaderBottomControlsOverlay(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0xF5121212))
+                .background(Color(0xF5000000))
+                .onGloballyPositioned { coords ->
+                    if (visible) {
+                        val hDp = with(density) { coords.size.height.toDp() }
+                        onBottomBarHeightChanged(hDp)
+                    }
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -287,59 +335,64 @@ fun ReaderBottomControlsOverlay(
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
 
-            // Row 1 (5 edge-to-edge): More | Replace | Art | Font | Search
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (showReadiumSwitch) {
-                    // Readium toggle replaces the More slot (EPUB only);
-                    // long-press still opens Reader Settings (old More).
-                    ReaderBottomActionIcon(
-                        icon = Icons.Filled.MenuBook,
-                        label = if (readiumEnabled) "Readium On" else "Readium",
-                        onClick = { onToggleReadium(!readiumEnabled) },
-                        modifier = Modifier.weight(1f),
-                        active = readiumEnabled,
-                        onLongClick = onOpenMore
-                    )
-                } else {
-                    ReaderBottomActionIcon(Icons.Filled.MoreHoriz, "More", onOpenMore, Modifier.weight(1f))
-                }
-                ReaderBottomActionIcon(Icons.Filled.FindReplace, "Replace", onOpenNameReplacement, Modifier.weight(1f))
-                ReaderBottomActionIcon(Icons.Filled.Collections, "Art", onOpenArt, Modifier.weight(1f))
-                ReaderBottomActionIcon(Icons.Filled.TextFields, "Font", onOpenFont, Modifier.weight(1f))
-                ReaderBottomActionIcon(Icons.Filled.Search, "Search", onOpenSearch, Modifier.weight(1f))
+            val activeRows = remember(menuLayout, showReadiumSwitch) {
+                menuLayout.activeBottomRows(showReadiumSwitch)
             }
-
-            // Row 2 (5 edge-to-edge): Speak | Theme | Auto-Scroll | Bookmarks | Contents
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ReaderBottomActionIcon(
-                    icon = Icons.AutoMirrored.Filled.VolumeUp,
-                    label = "Listen",
-                    onClick = onSpeak,
-                    modifier = Modifier.weight(1f),
-                    active = speakActive,
-                    onLongClick = onSpeakLongClick
-                )
-                ReaderBottomActionIcon(Icons.Filled.Contrast, "Theme", onCycleTheme, Modifier.weight(1f))
-                ReaderBottomActionIcon(Icons.Filled.SwapVert, "Auto-Scroll", onOpenAutoScroll, Modifier.weight(1f))
-                ReaderBottomActionIcon(
-                    icon = if (isCurrentPositionBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                    label = "Bookmarks",
-                    onClick = onOpenBookmarks,
-                    modifier = Modifier.weight(1f)
-                )
-                ReaderBottomActionIcon(Icons.AutoMirrored.Filled.List, "Contents", onOpenContents, Modifier.weight(1f))
+            activeRows.forEach { rowSlots ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    rowSlots.forEach { action ->
+                        if (action == null) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        } else {
+                            val icon = when (action) {
+                                ReaderMenuAction.BOOKMARKS -> if (isCurrentPositionBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder
+                                else -> iconForReaderMenuAction(action)
+                            }
+                            val label = when (action) {
+                                ReaderMenuAction.READIUM -> if (readiumEnabled) "Readium On" else "Readium"
+                                else -> action.label
+                            }
+                            val isActive = when (action) {
+                                ReaderMenuAction.READIUM -> readiumEnabled
+                                ReaderMenuAction.LISTEN -> speakActive
+                                else -> false
+                            }
+                            val onLong = when (action) {
+                                ReaderMenuAction.READIUM -> onOpenMore
+                                ReaderMenuAction.LISTEN -> onSpeakLongClick
+                                else -> null
+                            }
+                            ReaderBottomActionIcon(
+                                icon = icon,
+                                label = label,
+                                onClick = {
+                                    when (action) {
+                                        ReaderMenuAction.READIUM -> onToggleReadium(!readiumEnabled)
+                                        ReaderMenuAction.REPLACE -> onOpenNameReplacement()
+                                        ReaderMenuAction.ART -> onOpenArt()
+                                        ReaderMenuAction.FONT -> onOpenFont()
+                                        ReaderMenuAction.SEARCH -> onOpenSearch()
+                                        ReaderMenuAction.LISTEN -> onSpeak()
+                                        ReaderMenuAction.THEME -> onCycleTheme()
+                                        ReaderMenuAction.AUTO_SCROLL -> onOpenAutoScroll()
+                                        ReaderMenuAction.BOOKMARKS -> onOpenBookmarks()
+                                        ReaderMenuAction.CONTENTS -> onOpenContents()
+                                        else -> onDispatchAction(action)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                active = isActive,
+                                onLongClick = onLong
+                            )
+                        }
+                    }
+                }
             }
         }
     }

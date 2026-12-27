@@ -254,8 +254,9 @@ internal fun LibraryPagerPageContent(
                 null
             } else {
                 val orderedCoverMembers = if (matchingMembersInTab.isNotEmpty() && (!isAllTab || hasActiveFilter || q.isNotEmpty())) matchingMembersInTab else members
-                val previewSummaries = orderedCoverMembers.mapNotNull { m -> summaryById[m.mediaId] }.take(4)
-                val previewItems = previewSummaries.map { s ->
+                val customCover = g.customCoverPath?.takeIf { it.isNotBlank() }
+                val previewSummaries = orderedCoverMembers.mapNotNull { m -> summaryById[m.mediaId] }.take(if (customCover != null) 5 else 4)
+                val basePreviewItems = previewSummaries.map { s ->
                     com.omnitrack.app.ui.components.LibraryGroupPreviewItem(
                         coverUrl = com.omnitrack.app.data.artwork.ArtworkModelResolver.preferredCover(s).takeIf { it.isNotBlank() },
                         title = s.title,
@@ -270,6 +271,16 @@ internal fun LibraryPagerPageContent(
                         fanficWordCount = s.fanficWordCount,
                         fanficIsCrossover = s.fanficIsCrossover
                     )
+                }
+                val previewItems = if (customCover != null) {
+                    val customLead = com.omnitrack.app.ui.components.LibraryGroupPreviewItem(
+                        coverUrl = customCover,
+                        title = g.name,
+                        mediaType = previewSummaries.firstOrNull()?.mediaType ?: MediaType.BOOK
+                    )
+                    (listOf(customLead) + basePreviewItems.filter { it.coverUrl != customCover }).take(4)
+                } else {
+                    basePreviewItems
                 }
                 val previewCovers = previewItems.mapNotNull { it.coverUrl }
                 val countForTab = if (isAllTab && !hasActiveFilter && q.isEmpty()) members.size else matchingMembersInTab.size

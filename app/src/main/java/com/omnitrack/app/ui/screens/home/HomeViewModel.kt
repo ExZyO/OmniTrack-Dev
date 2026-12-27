@@ -1303,6 +1303,10 @@ class HomeViewModel(
         viewModelScope.launch { repository.renameLibraryGroup(groupId, newName) }
     }
 
+    fun updateLibraryGroupCover(groupId: Long, coverPath: String?) {
+        viewModelScope.launch { repository.updateLibraryGroupCover(groupId, coverPath) }
+    }
+
     fun deleteLibraryGroup(groupId: Long) {
         viewModelScope.launch { repository.deleteLibraryGroup(groupId) }
     }

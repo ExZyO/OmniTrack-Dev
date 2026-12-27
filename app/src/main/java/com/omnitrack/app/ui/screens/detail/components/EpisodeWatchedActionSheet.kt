@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.detail.components
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -93,6 +95,8 @@ fun EpisodeWatchedActionSheet(
     val verbNeg = if (isReadingMode) "Unread" else "Unwatched"
 
     ModalBottomSheet(
+
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = AmoledBlack,
@@ -235,6 +239,8 @@ fun SeasonWatchedActionSheet(
     val effectiveRating: Float? = if (isUnrated) null else ((sliderValue * 10f).roundToInt() / 10f)
 
     ModalBottomSheet(
+
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = AmoledBlack,

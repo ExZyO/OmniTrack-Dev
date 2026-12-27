@@ -19,12 +19,17 @@ import androidx.compose.ui.unit.sp
 import com.omnitrack.app.data.reader.ParsedChapterContent
 
 /**
- * Pure planner & promotion math for Optional Continuous Chapter Scroll in the Native reader.
+ * Pure bidirectional sliding-window planner for Optional Continuous Chapter Scroll in the Native
+ * reader (matching top Android continuous readers such as BookStory & Mihon WebtoonReader).
  *
- * Appends upcoming spine chapters below the active chapter inside the same LazyColumn so
- * tiny front-matter pages (Copyright, Title Page, Epigraph, Dramatis Personae) and normal
- * consecutive chapters scroll as one uninterrupted stream without altering any chapterIndex
- * or blockIndex stored in bookmarks, highlights, notes, TOC, or Readium handoffs.
+ * Flat LazyColumn layout when continuous scroll is active:
+ * - Optional [leadingChapter] (`activeChapterIndex - 1`):
+ *   - `0 until leadingChapter.blocks.size`: previous chapter blocks
+ *   - `leadingChapter.blocks.size`: divider for the active chapter
+ * - `leadingItemCount until leadingItemCount + activeBlocksCount`: active chapter blocks
+ * - For each trailing chapter `t` (`N+1`, `N+2`, ...):
+ *   - 1 divider item
+ *   - `t.blocks.size` content block items
  */
 object ReaderContinuousScrollPlanner {
 
@@ -44,14 +49,13 @@ object ReaderContinuousScrollPlanner {
         val chapter: ParsedChapterContent,
         val blockIndex: Int,
         val scrollOffsetPx: Int,
-        val trailingPosition: Int
+        val trailingPosition: Int,
+        val isLeading: Boolean = false
     )
 
-    /**
-     * Loads at least 1 following chapter (if available) and continues appending short
-     * consecutive spine chapters (such as split front-matter pages) until the word, block,
-     * or chapter budget is reached.
-     */
+    fun leadingItemCount(leadingChapter: ParsedChapterContent?): Int =
+        if (leadingChapter != null) leadingChapter.blocks.size + 1 else 0
+
     suspend fun loadTrailingChapters(
         activeChapterIndex: Int,
         totalChapters: Int,
@@ -80,26 +84,28 @@ object ReaderContinuousScrollPlanner {
     }
 
     /**
-     * Resolves whether [firstVisibleItemIndex] has scrolled past the active chapter's
-     * [activeBlocksCount] blocks into one of the [trailingChapters].
-     *
-     * Flat LazyColumn layout:
-     * - `0 until activeBlocksCount`: active chapter blocks
-     * - For each trailing chapter `t`:
-     *   - 1 divider item
-     *   - `t.blocks.size` content block items
-     *
-     * Returns `null` while the viewport is still inside the active chapter or sitting on
-     * the very first divider before entering the next chapter's content.
+     * Resolves whether [firstVisibleItemIndex] has moved out of the active chapter into either
+     * [leadingChapter] (upward continuous scroll) or one of [trailingChapters] (downward scroll).
      */
-    fun resolvePromotion(
+    fun resolveWindowTarget(
         firstVisibleItemIndex: Int,
         firstVisibleItemScrollOffset: Int,
+        leadingChapter: ParsedChapterContent?,
         activeBlocksCount: Int,
         trailingChapters: List<ParsedChapterContent>
     ): PromotedChapterTarget? {
+        val leadCount = leadingItemCount(leadingChapter)
+        if (leadingChapter != null && firstVisibleItemIndex < leadingChapter.blocks.size) {
+            return PromotedChapterTarget(
+                chapter = leadingChapter,
+                blockIndex = firstVisibleItemIndex.coerceIn(0, (leadingChapter.blocks.size - 1).coerceAtLeast(0)),
+                scrollOffsetPx = firstVisibleItemScrollOffset.coerceAtLeast(0),
+                trailingPosition = -1,
+                isLeading = true
+            )
+        }
         if (trailingChapters.isEmpty()) return null
-        var cursor = activeBlocksCount
+        var cursor = leadCount + activeBlocksCount
         if (firstVisibleItemIndex <= cursor) return null
 
         trailingChapters.forEachIndexed { trailingIdx, chapter ->
@@ -108,13 +114,13 @@ object ReaderContinuousScrollPlanner {
             val contentCount = chapter.blocks.size
             val contentEndExclusive = contentStart + contentCount
             if (firstVisibleItemIndex == dividerIdx) {
-                // Sitting on the divider of a later trailing chapter (trailingIdx >= 1)
                 return if (trailingIdx > 0) {
                     PromotedChapterTarget(
                         chapter = chapter,
                         blockIndex = 0,
                         scrollOffsetPx = 0,
-                        trailingPosition = trailingIdx
+                        trailingPosition = trailingIdx,
+                        isLeading = false
                     )
                 } else {
                     null
@@ -125,29 +131,45 @@ object ReaderContinuousScrollPlanner {
                     chapter = chapter,
                     blockIndex = (firstVisibleItemIndex - contentStart).coerceIn(0, (contentCount - 1).coerceAtLeast(0)),
                     scrollOffsetPx = firstVisibleItemScrollOffset.coerceAtLeast(0),
-                    trailingPosition = trailingIdx
+                    trailingPosition = trailingIdx,
+                    isLeading = false
                 )
             }
             cursor = contentEndExclusive
         }
 
-        // Scrolled all the way past the last trailing chapter item
         val lastIdx = trailingChapters.lastIndex
         val lastChapter = trailingChapters[lastIdx]
         return PromotedChapterTarget(
             chapter = lastChapter,
             blockIndex = (lastChapter.blocks.size - 1).coerceAtLeast(0),
             scrollOffsetPx = 0,
-            trailingPosition = lastIdx
+            trailingPosition = lastIdx,
+            isLeading = false
         )
     }
 
+    /** Backwards-compatible forward-only overload (when no leading chapter is prepended). */
+    fun resolvePromotion(
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffset: Int,
+        activeBlocksCount: Int,
+        trailingChapters: List<ParsedChapterContent>
+    ): PromotedChapterTarget? = resolveWindowTarget(
+        firstVisibleItemIndex = firstVisibleItemIndex,
+        firstVisibleItemScrollOffset = firstVisibleItemScrollOffset,
+        leadingChapter = null,
+        activeBlocksCount = activeBlocksCount,
+        trailingChapters = trailingChapters
+    )
+
     /**
-     * Decides when to execute the silent chapter promotion:
+     * Decides when to execute the silent sliding-window shift:
      * - Immediately once scroll settles (`!isScrollInProgress`) so fling momentum is NEVER
-     *   interrupted mid-scroll when crossing into the immediate next chapter, OR
-     * - Proactively mid-scroll ONLY once the reader has already scrolled past the first trailing
-     *   chapter into the 2nd trailing chapter (`trailingPosition >= 1`).
+     *   interrupted mid-scroll when crossing into the adjacent previous or next chapter, OR
+     * - Proactively mid-scroll ONLY when approaching the outer edge of the buffered window
+     *   (`trailingPosition >= 1` going down, or `blockIndex <= 1` in leading chapter going up
+     *   when an even earlier chapter exists).
      */
     fun shouldPromoteNow(
         target: PromotedChapterTarget,
@@ -156,6 +178,9 @@ object ReaderContinuousScrollPlanner {
         totalChapters: Int
     ): Boolean {
         if (!isScrollInProgress) return true
+        if (target.isLeading) {
+            return target.chapter.chapterIndex > 0 && target.blockIndex <= 1
+        }
         return target.trailingPosition >= 1
     }
 }

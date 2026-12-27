@@ -2189,6 +2189,14 @@ class MediaRepository(
         }
     }
 
+    suspend fun updateLibraryGroupCover(groupId: Long, coverPath: String?) {
+        val oldPath = libraryGroupDao?.getGroupByIdOnce(groupId)?.customCoverPath
+        libraryGroupDao?.updateGroupCover(groupId, coverPath?.takeIf { it.isNotBlank() }, System.currentTimeMillis())
+        if (!oldPath.isNullOrBlank() && oldPath != coverPath && oldPath.contains("group_covers")) {
+            runCatching { java.io.File(oldPath).delete() }
+        }
+    }
+
     suspend fun deleteLibraryGroups(
         groupIds: Collection<Long>,
         deleteContainedMedia: Boolean
@@ -2397,6 +2405,16 @@ class MediaRepository(
 
     suspend fun updateAudiobookSyncSettings(uri: String, offset: Int, syncMode: String?) {
         localAudiobookDao?.updateSyncSettings(uri, offset, syncMode)
+    }
+
+    suspend fun updateAudiobookStartChapterOffset(uri: String, offset: Int) {
+        localAudiobookDao?.updateChapterSyncOffset(uri, offset.coerceIn(-5000, 5000))
+    }
+
+    suspend fun reorderAudiobooks(orderedUris: List<String>) {
+        orderedUris.forEachIndexed { idx, uri ->
+            localAudiobookDao?.updateSortOrder(uri, idx + 1)
+        }
     }
 
     suspend fun updateAudiobookLinks(uri: String, mediaId: Long?, epubUri: String?) {

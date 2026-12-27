@@ -342,6 +342,7 @@ fun MultiSelectBottomActionDock(
     // Pure #000000 Frameless Status Bottom Sheet
     if (showStatusSheet && onSetStatus != null) {
         ModalBottomSheet(
+            modifier = Modifier.safeSheetInsets(),
             onDismissRequest = { showStatusSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = AmoledBlack,
@@ -408,6 +409,7 @@ fun MultiSelectBottomActionDock(
     // Pure #000000 Frameless More Actions Bottom Sheet
     if (showMoreSheet) {
         ModalBottomSheet(
+            modifier = Modifier.safeSheetInsets(),
             onDismissRequest = { showMoreSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = AmoledBlack,
@@ -677,6 +679,8 @@ fun MultiSelectCategoriesSheet(
     var newName by remember { mutableStateOf("") }
 
     ModalBottomSheet(
+
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = AmoledBlack,

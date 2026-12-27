@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -161,7 +162,7 @@ fun ReaderTtsVoicePickerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .statusBarsPadding().displayCutoutPadding()
                 .navigationBarsPadding()
         ) {
             Row(
@@ -519,7 +520,7 @@ fun ReaderTtsOptionsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .statusBarsPadding().displayCutoutPadding()
                 .navigationBarsPadding()
         ) {
             Row(
@@ -775,7 +776,7 @@ fun ReaderTtsCharFiltersDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF070709))
-                .statusBarsPadding()
+                .statusBarsPadding().displayCutoutPadding()
                 .navigationBarsPadding()
         ) {
             // Full-screen top bar with Back, Title, Rule Count & Save pill

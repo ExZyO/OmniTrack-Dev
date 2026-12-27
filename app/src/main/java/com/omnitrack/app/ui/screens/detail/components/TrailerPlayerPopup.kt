@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.detail.components
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
@@ -539,6 +541,7 @@ fun TrailerPlayerPopup(
 
     if (!isFullscreen) {
         ModalBottomSheet(
+            modifier = Modifier.safeSheetInsets(),
             onDismissRequest = {
                 exitFullscreen()
                 onDismiss()

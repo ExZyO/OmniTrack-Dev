@@ -15,21 +15,24 @@ import com.omnitrack.app.ui.components.rememberArtworkBackdrop
 
 /**
  * Renders the Details-style blurred cover backdrop fading cleanly into pure OLED black
- * across all Reader submenus (Book Info, Contents/Bookmarks/Highlights/Art, Search,
- * Typography, and Auto-Scroll), while keeping the actual reading canvas pure #000000.
+ * across all Reader & Audiobook submenus while keeping the actual reading canvas pure #000000.
+ *
+ * Set [fillMaxSize] = `false` for bottom sheets so the backdrop matches the sheet's natural
+ * height instead of stretching full-screen and colliding with the status bar / camera cutout.
  */
 @Composable
 fun ReaderCinematicBackdrop(
     coverModel: String?,
     modifier: Modifier = Modifier,
     topAlpha: Float = 0.42f,
+    fillMaxSize: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
     val backdropBitmap = rememberArtworkBackdrop(imageUrl = coverModel, enabled = !coverModel.isNullOrBlank())
 
     Box(
         modifier = modifier
-            .fillMaxSize()
+            .then(if (fillMaxSize) Modifier.fillMaxSize() else Modifier)
             .background(Color.Black)
     ) {
         if (backdropBitmap != null) {
@@ -38,11 +41,11 @@ fun ReaderCinematicBackdrop(
                 contentDescription = null,
                 alignment = Alignment.TopCenter,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.matchParentSize()
             )
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .matchParentSize()
                     .background(
                         Brush.verticalGradient(
                             0.0f to Color.Black.copy(alpha = 1f - topAlpha),

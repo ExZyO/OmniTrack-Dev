@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.detail.components
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -445,6 +447,7 @@ fun DetailLocalEpubSection(
             }
         }
         ModalBottomSheet(
+            modifier = Modifier.safeSheetInsets(),
             onDismissRequest = {
                 onReorderEpubs(workingList.map { it.uri })
                 showReorderSheet = false
@@ -777,6 +780,8 @@ fun LinkOnlineMetadataSheet(
     }
 
     ModalBottomSheet(
+
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = AmoledBlack,

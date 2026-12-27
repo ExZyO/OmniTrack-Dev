@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.detail
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -236,6 +238,7 @@ internal fun DetailSecondaryModalsHost(
     modalState.linkEpubTargetVolume?.let { targetVol ->
         val currentlyLinked = localEpubByVolumeNumber[targetVol]
         ModalBottomSheet(
+            modifier = Modifier.safeSheetInsets(),
             onDismissRequest = { modalState.linkEpubTargetVolume = null },
             containerColor = AmoledBlack
         ) {
@@ -431,6 +434,7 @@ internal fun DetailSecondaryModalsHost(
 
     if (modalState.showTitleActionSheet) {
         ModalBottomSheet(
+            modifier = Modifier.safeSheetInsets(),
             onDismissRequest = { modalState.showTitleActionSheet = false },
             containerColor = AmoledBlack,
             dragHandle = {

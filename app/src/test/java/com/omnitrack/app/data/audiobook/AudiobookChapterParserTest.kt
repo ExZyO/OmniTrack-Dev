@@ -109,5 +109,17 @@ class AudiobookChapterParserTest {
         assertEquals(-40, offset)
         assertEquals(0, AudiobookTimeMath.readerToAudioChapter(40, offset, 45))
         assertEquals(40, AudiobookTimeMath.audioToReaderChapter(0, offset, 200))
+
+        // Manual reorder takes priority when explicit sortOrder is assigned
+        val reordered = AudiobookOmnibusMatcher.sortVolumes(
+            listOf(b1.copy(sortOrder = 2), b2.copy(sortOrder = 1), b3.copy(sortOrder = 3))
+        )
+        assertEquals(listOf("ab://b2", "ab://b1", "ab://b3"), reordered.map { it.uri })
+
+        // Auto-Align chains volumes back-to-back starting from EPUB Ch 0
+        val aligned = AudiobookOmnibusMatcher.computeAutoAlignedOffsets(listOf(b1, b2, b3), firstStartReaderChapter = 0)
+        assertEquals(0, aligned["ab://b1"])
+        assertEquals(-40, aligned["ab://b2"])
+        assertEquals(-85, aligned["ab://b3"])
     }
 }

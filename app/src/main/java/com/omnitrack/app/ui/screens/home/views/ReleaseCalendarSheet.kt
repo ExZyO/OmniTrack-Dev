@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.home.views
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -293,6 +295,7 @@ fun ReleaseCalendarScreen(
 
         if (showFilterSheet) {
             ModalBottomSheet(
+                modifier = Modifier.safeSheetInsets(),
                 onDismissRequest = { showFilterSheet = false },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 containerColor = AmoledBlack,

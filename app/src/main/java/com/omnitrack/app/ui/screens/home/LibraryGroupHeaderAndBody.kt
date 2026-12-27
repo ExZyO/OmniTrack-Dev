@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
@@ -361,6 +362,7 @@ internal fun LibraryGroupTopBar(
     onAddEntries: () -> Unit,
     onCreateSubgroup: () -> Unit,
     onStartReorder: () -> Unit,
+    onChangeCover: () -> Unit = {},
     onRenameGroup: () -> Unit,
     onTogglePinGroup: () -> Unit,
     onDeleteGroup: () -> Unit
@@ -530,6 +532,11 @@ internal fun LibraryGroupTopBar(
                             text = { Text(if (isGroupPinned) "Unpin Folder" else "Pin Folder to Top", color = TextPrimary) },
                             leadingIcon = { Icon(Icons.Default.PushPin, null, tint = AccentGold) },
                             onClick = onTogglePinGroup
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Change Group Cover", color = TextPrimary) },
+                            leadingIcon = { Icon(Icons.Default.Image, null, tint = AccentGold) },
+                            onClick = onChangeCover
                         )
                         DropdownMenuItem(
                             text = { Text("Rename Group", color = TextPrimary) },

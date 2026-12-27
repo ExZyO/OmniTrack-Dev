@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.detail
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -281,6 +283,7 @@ internal fun DetailPrimaryModalsHost(
             (availableBadges.map { it.source.lowercase() } + hiddenRatingSources.map { it.lowercase() }).distinct()
         }
         ModalBottomSheet(
+            modifier = Modifier.safeSheetInsets(),
             onDismissRequest = { modalState.showManageRatingsSheet = false },
             containerColor = AmoledBlack,
             dragHandle = {

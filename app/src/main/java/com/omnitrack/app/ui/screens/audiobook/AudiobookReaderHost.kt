@@ -2,8 +2,11 @@ package com.omnitrack.app.ui.screens.audiobook
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,22 +31,25 @@ import com.omnitrack.app.data.audiobook.AudiobookPlayerStyle
 import com.omnitrack.app.data.audiobook.AudiobookSyncMode
 import com.omnitrack.app.data.audiobook.AudiobookTimeMath
 import com.omnitrack.app.data.audiobook.LocalAudiobookScanner
+import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
 import com.omnitrack.app.data.preferences.PreferenceManager
+import com.omnitrack.app.data.reader.EpubChapterMeta
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
  * Self-contained In-Reader Audiobook & Unified Listen Chooser Host:
- * - Supports single audiobooks AND multi-volume Omnibus EPUBs (multiple `.m4b` files per EPUB).
- * - Syncs Reader <-> Audio chapters bidirectionally (auto-switching omnibus volumes when crossing
- *   volume boundaries and auto-advancing to the next volume when a book ends).
- * - Renders the unified Read Aloud / Audiobook chooser sheet (triggered from the bottom Speak
- *   button), plus Compact Dock / Minimal Strip cleanly lifted above the chapter stats footer.
+ * - Supports single audiobooks AND multi-volume Omnibus EPUBs (multiple `.m4b` files per EPUB)
+ *   with drag-to-reorder, Assign Start Chapter, Auto-Align, and safe Unlink+Undo.
+ * - Compact Dock's Sleep (Night) button opens Sleep Timer directly on top of the reader.
+ * - Docked bars sit cleanly above the exact measured chapter stats footer AND glide smoothly
+ *   above the Reader Bottom Menu whenever it pops up.
  */
 @Composable
 fun BoxScope.AudiobookInReaderHost(
     epubUri: String,
     mediaId: Long,
+    epubChapters: List<EpubChapterMeta> = emptyList(),
     currentReaderChapterIndex: Int,
     totalReaderChapters: Int,
     fallbackCoverModel: String?,
@@ -54,6 +60,8 @@ fun BoxScope.AudiobookInReaderHost(
     onStartOrFocusTts: () -> Unit,
     onReaderNavigateToChapter: (Int) -> Unit,
     onDockedBarHeightChanged: (Dp) -> Unit = {},
+    readerFooterHeightDp: Dp = 44.dp,
+    readerBottomOverlayHeightDp: Dp = 0.dp,
     bottomFooterVisible: Boolean = true,
     ttsActive: Boolean = false,
     onStopTts: () -> Unit = {}
@@ -82,6 +90,7 @@ fun BoxScope.AudiobookInReaderHost(
     }.collectAsState(initial = emptyList())
 
     var expandedFullSheet by remember { mutableStateOf(false) }
+    var showCompactSleepSheet by remember { mutableStateOf(false) }
     var lastSyncedReaderChapter by remember(epubUri) { mutableIntStateOf(currentReaderChapterIndex) }
 
     val relocateAudioLauncher = rememberLauncherForActivityResult(
@@ -100,7 +109,7 @@ fun BoxScope.AudiobookInReaderHost(
     ) { pickedUris ->
         if (pickedUris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
-            var firstImported: com.omnitrack.app.data.db.entity.LocalAudiobookEntity? = null
+            var firstImported: LocalAudiobookEntity? = null
             var count = 0
             for (pickedUri in pickedUris) {
                 runCatching {
@@ -163,7 +172,7 @@ fun BoxScope.AudiobookInReaderHost(
         }
     }
 
-    // Mutual audio exclusion: never let Read Aloud (TTS) and Audiobook talk over each other
+    // Mutual audio exclusion
     LaunchedEffect(ttsActive) {
         if (ttsActive && controller.uiState.value.isPlaying) {
             controller.pause()
@@ -175,18 +184,16 @@ fun BoxScope.AudiobookInReaderHost(
         }
     }
 
-    // Report docked bar height so the reader canvas lifts its bottom content above the docked strip
     val dockedVisible = playerState.hasActiveBook && !expandedFullSheet && (showControls || playerState.isPlaying)
     val dockedHeightDp = when {
         !dockedVisible -> 0.dp
-        settings.playerStyle == AudiobookPlayerStyle.MINIMAL_STRIP -> 56.dp
-        else -> 112.dp
+        settings.playerStyle == AudiobookPlayerStyle.MINIMAL_STRIP -> 58.dp
+        else -> 114.dp
     }
     LaunchedEffect(dockedHeightDp) {
         onDockedBarHeightChanged(dockedHeightDp)
     }
 
-    // When user directly opens Audiobook controls: select the best omnibus volume for the current chapter
     LaunchedEffect(showControls) {
         if (showControls) {
             val matchedVol = AudiobookOmnibusMatcher.findBestVolumeForReaderChapter(linkedVolumes, currentReaderChapterIndex)
@@ -207,7 +214,6 @@ fun BoxScope.AudiobookInReaderHost(
         }
     }
 
-    // Reader -> Audio chapter sync (only on real chapter changes after opening; auto-switches omnibus volumes)
     LaunchedEffect(currentReaderChapterIndex, linkedVolumes) {
         if (currentReaderChapterIndex == lastSyncedReaderChapter) return@LaunchedEffect
         lastSyncedReaderChapter = currentReaderChapterIndex
@@ -219,7 +225,6 @@ fun BoxScope.AudiobookInReaderHost(
         }
     }
 
-    // Audio -> Reader chapter sync
     LaunchedEffect(controller, epubUri, mediaId, totalReaderChapters) {
         controller.audioChapterChangedEvents.collect { (uri, audioChIdx) ->
             val st = controller.uiState.value
@@ -247,7 +252,21 @@ fun BoxScope.AudiobookInReaderHost(
         }
     }
 
-    // Unified Listen & Read Aloud chooser sheet (opened from bottom Speak button)
+    val handleUnlinkVolume: (LocalAudiobookEntity) -> Unit = { vol ->
+        scope.launch {
+            repository.updateAudiobookLinks(vol.uri, null, null)
+            if (controller.uiState.value.audiobookUri == vol.uri) {
+                controller.stopAndClose()
+            }
+        }
+    }
+    val handleRelinkVolume: (LocalAudiobookEntity) -> Unit = { vol ->
+        scope.launch {
+            repository.updateAudiobookLinks(vol.uri, mediaId.takeIf { it > 0L } ?: vol.mediaId, epubUri)
+        }
+    }
+
+    // Unified Listen & Read Aloud chooser sheet
     if (showListenChooser) {
         ReaderListenChooserSheet(
             currentReaderChapterIndex = currentReaderChapterIndex,
@@ -280,21 +299,22 @@ fun BoxScope.AudiobookInReaderHost(
                     if (settings.playerStyle == AudiobookPlayerStyle.FULL_SHEET) expandedFullSheet = true
                 }
             },
-            onUnlinkAudiobook = { vol ->
-                scope.launch {
-                    repository.updateAudiobookLinks(vol.uri, null, null)
-                    if (controller.uiState.value.audiobookUri == vol.uri) {
-                        controller.stopAndClose()
-                    }
-                    Toast.makeText(context, "Unlinked ${vol.displayTitle}", Toast.LENGTH_SHORT).show()
-                }
-            }
+            onUnlinkAudiobook = handleUnlinkVolume
         )
     }
 
     if (!playerState.hasActiveBook) return
 
-    val footerClearance = if (bottomFooterVisible) 34.dp else 0.dp
+    val targetClearanceDp = when {
+        readerBottomOverlayHeightDp > 0.dp -> readerBottomOverlayHeightDp
+        bottomFooterVisible -> readerFooterHeightDp.coerceAtLeast(42.dp)
+        else -> 0.dp
+    }
+    val animatedClearanceDp by animateDpAsState(
+        targetValue = targetClearanceDp,
+        animationSpec = tween(durationMillis = 190),
+        label = "audiobook_dock_clearance"
+    )
 
     if (expandedFullSheet) {
         AudiobookFullPlayerSheet(
@@ -302,6 +322,8 @@ fun BoxScope.AudiobookInReaderHost(
             settings = settings,
             bookmarks = bookmarks,
             linkedVolumes = linkedVolumes,
+            epubChapters = epubChapters,
+            currentReaderChapterIndex = currentReaderChapterIndex,
             fallbackCoverModel = fallbackCoverModel,
             isInsideReader = true,
             onCollapse = { expandedFullSheet = false },
@@ -333,6 +355,20 @@ fun BoxScope.AudiobookInReaderHost(
             onJumpToBookmark = { controller.seekToGlobalPosition(it.positionMs) },
             onDeleteBookmark = { id -> scope.launch { repository.deleteAudiobookBookmarkById(id) } },
             onSwitchVolume = { vol -> controller.openAndPlay(vol, autoPlay = true) },
+            onReorderVolumes = { orderedUris -> scope.launch { repository.reorderAudiobooks(orderedUris) } },
+            onAssignVolumeStartChapter = { uri, startCh ->
+                controller.updateVolumeStartChapterOffset(uri, startCh)
+                Toast.makeText(context, "Assigned start chapter to Ch. ${startCh + 1}", Toast.LENGTH_SHORT).show()
+            },
+            onAutoAlignVolumes = { ordered ->
+                scope.launch {
+                    val map = AudiobookOmnibusMatcher.computeAutoAlignedOffsets(ordered, firstStartReaderChapter = 0)
+                    map.forEach { (uri, offset) ->
+                        controller.updateVolumeStartChapterOffset(uri, -offset)
+                    }
+                    Toast.makeText(context, "Auto-aligned ${map.size} volumes", Toast.LENGTH_SHORT).show()
+                }
+            },
             onAddAudiobookFiles = { addAudiobooksLauncher.launch(arrayOf("audio/*", "*/*")) },
             onReplaceAudiobookFile = { replaceAudioLauncher.launch(arrayOf("audio/*", "*/*")) },
             onUnlinkActiveVolume = {
@@ -347,6 +383,8 @@ fun BoxScope.AudiobookInReaderHost(
                     }
                 }
             },
+            onUnlinkVolume = handleUnlinkVolume,
+            onRelinkVolume = handleRelinkVolume,
             onRelocateFile = { relocateAudioLauncher.launch(arrayOf("audio/*", "*/*")) },
             onStopAndClose = {
                 expandedFullSheet = false
@@ -370,7 +408,7 @@ fun BoxScope.AudiobookInReaderHost(
                     onSkipBack = { controller.skipBack() },
                     onSkipForward = { controller.skipForward() },
                     onExpand = { expandedFullSheet = true },
-                    bottomFooterClearanceDp = footerClearance,
+                    bottomFooterClearanceDp = animatedClearanceDp,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
@@ -384,20 +422,37 @@ fun BoxScope.AudiobookInReaderHost(
                     onPrevChapter = { controller.previousChapter() },
                     onNextChapter = { controller.nextChapter() },
                     onCycleSpeed = cycleSpeed,
-                    onOpenSleep = { expandedFullSheet = true },
+                    onOpenSleep = { showCompactSleepSheet = true },
                     onExpand = { expandedFullSheet = true },
                     onRelocateFile = { relocateAudioLauncher.launch(arrayOf("audio/*", "*/*")) },
-                    bottomFooterClearanceDp = footerClearance,
+                    bottomFooterClearanceDp = animatedClearanceDp,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
+        }
+
+        if (showCompactSleepSheet) {
+            BackHandler { showCompactSleepSheet = false }
+            val sleepCover = remember(playerState.coverPath, fallbackCoverModel) {
+                playerState.coverPath?.takeIf { it.isNotBlank() } ?: fallbackCoverModel
+            }
+            AudiobookSleepTimerSheet(
+                sleepState = playerState.sleepState,
+                settings = settings,
+                coverModel = sleepCover,
+                onDismiss = { showCompactSleepSheet = false },
+                onStartMinutes = { controller.startSleepTimerMinutes(it) },
+                onStartEndOfChapter = { controller.startSleepEndOfChapter() },
+                onExtend = { controller.extendSleepTimer(10) },
+                onCancel = { controller.cancelSleepTimer() },
+                onUpdateSettings = { transform -> scope.launch { prefManager.updateAudiobookSettings(transform) } }
+            )
         }
     }
 }
 
 /**
- * Global standalone Full Cover Player modal host mounted at the app root (opened from the Global
- * Mini-Bar or the Details `Listen` button).
+ * Global standalone Full Cover Player modal host mounted at the app root.
  */
 @Composable
 fun AudiobookGlobalFullPlayerOverlay(
@@ -500,9 +555,31 @@ fun AudiobookGlobalFullPlayerOverlay(
             onJumpToBookmark = { controller.seekToGlobalPosition(it.positionMs) },
             onDeleteBookmark = { id -> scope.launch { repository.deleteAudiobookBookmarkById(id) } },
             onSwitchVolume = { vol -> controller.openAndPlay(vol, autoPlay = true) },
+            onReorderVolumes = { orderedUris -> scope.launch { repository.reorderAudiobooks(orderedUris) } },
+            onAutoAlignVolumes = { ordered ->
+                scope.launch {
+                    val map = AudiobookOmnibusMatcher.computeAutoAlignedOffsets(ordered, firstStartReaderChapter = 0)
+                    map.forEach { (uri, offset) ->
+                        controller.updateVolumeStartChapterOffset(uri, -offset)
+                    }
+                    Toast.makeText(context, "Auto-aligned ${map.size} volumes", Toast.LENGTH_SHORT).show()
+                }
+            },
             onAddAudiobookFiles = if (activeMediaId != null || !activeEpubUri.isNullOrBlank()) {
                 { addGlobalLauncher.launch(arrayOf("audio/*", "*/*")) }
             } else null,
+            onUnlinkVolume = { vol ->
+                scope.launch {
+                    repository.updateAudiobookLinks(vol.uri, null, null)
+                    if (controller.uiState.value.audiobookUri == vol.uri) {
+                        onDismiss()
+                        controller.stopAndClose()
+                    }
+                }
+            },
+            onRelinkVolume = { vol ->
+                scope.launch { repository.updateAudiobookLinks(vol.uri, activeMediaId, activeEpubUri) }
+            },
             onRelocateFile = { relocateGlobalLauncher.launch(arrayOf("audio/*", "*/*")) },
             onStopAndClose = {
                 onDismiss()

@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.settings
 
+import com.omnitrack.app.ui.components.safeSheetInsets
+
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -950,6 +952,8 @@ fun ManageCategoriesScreen(
         val isHeroIncluded = sheetCat.id in heroSettings.heroCustomCategoryIds
 
         ModalBottomSheet(
+
+            modifier = Modifier.safeSheetInsets(),
             onDismissRequest = { editingCategory = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = AmoledBlack,
