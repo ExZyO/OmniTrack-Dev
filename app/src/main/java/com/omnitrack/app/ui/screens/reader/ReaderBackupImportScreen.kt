@@ -41,6 +41,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -151,10 +152,17 @@ fun ReaderBackupImportScreen(
         }
     }
 
+    var autoOpenedPicker by remember { mutableStateOf(false) }
+
     val pickBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null) {
+            if (selectedUri == null && !isImporting && importResult == null) {
+                onBack()
+            }
+            return@rememberLauncherForActivityResult
+        }
         selectedUri = uri
         isScanning = true
         scanError = null
@@ -170,6 +178,13 @@ fun ReaderBackupImportScreen(
                 scanError = err.message ?: "Could not read backup file"
                 isScanning = false
             }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!autoOpenedPicker && selectedUri == null && !isImporting && importResult == null) {
+            autoOpenedPicker = true
+            pickBackupLauncher.launch(arrayOf("*/*"))
         }
     }
 

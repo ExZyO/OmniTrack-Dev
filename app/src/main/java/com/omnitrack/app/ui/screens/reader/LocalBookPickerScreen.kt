@@ -123,6 +123,7 @@ private sealed interface PickerListRow {
     data class FileRow(
         val file: ScannedBookFile,
         val sizeLabel: String,
+        val alreadyImported: Boolean,
         override val stableKey: String
     ) : PickerListRow
 
@@ -158,12 +159,51 @@ fun LocalBookPickerScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var showSortFilterDrawer by remember { mutableStateOf(false) }
-    var sortMode by remember { mutableStateOf(LocalBookSortMode.FILENAME) }
+    var sortMode by remember { mutableStateOf(LocalBookSortMode.TIME) }
     val pickerListState = rememberLazyListState()
     var selectedFormats by remember { mutableStateOf(LocalBookTreeScanner.DEFAULT_SUPPORTED_EXTENSIONS) }
     var minSizeInput by remember { mutableStateOf("") }
     var minSizeInMb by remember { mutableStateOf(false) }
     var ignoreDuplicates by remember { mutableStateOf(true) }
+    var importedUriSet by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var importedFileNameSet by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    LaunchedEffect(scannedFolders) {
+        val (uris, names) = withContext(Dispatchers.IO) {
+            val u = HashSet<String>()
+            val n = HashSet<String>()
+            fun recordUri(raw: String?) {
+                val trimmed = raw?.trim().orEmpty()
+                if (trimmed.isBlank()) return
+                u.add(trimmed)
+                runCatching { java.net.URLDecoder.decode(trimmed, "UTF-8") }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { decoded ->
+                        u.add(decoded)
+                        val tail = decoded.substringAfterLast('/').substringAfterLast(':').trim().lowercase()
+                        if (tail.isNotBlank()) n.add(tail)
+                    }
+            }
+            runCatching { repository.getAllLocalEpubsOnce() }.getOrDefault(emptyList()).forEach { row ->
+                recordUri(row.uri)
+                row.fileName.trim().lowercase().takeIf { it.isNotBlank() }?.let { n.add(it) }
+            }
+            runCatching { repository.getAllMediaOnce() }.getOrDefault(emptyList()).forEach { item ->
+                recordUri(item.localEpubUri)
+            }
+            u to n
+        }
+        importedUriSet = uris
+        importedFileNameSet = names
+    }
+
+    fun isFileAlreadyImported(file: ScannedBookFile): Boolean {
+        if (file.uri in importedUriSet) return true
+        val decoded = runCatching { java.net.URLDecoder.decode(file.uri, "UTF-8") }.getOrNull()
+        if (decoded != null && decoded in importedUriSet) return true
+        return file.fileName.trim().lowercase() in importedFileNameSet
+    }
 
     var isImporting by remember { mutableStateOf(false) }
     var importProgressText by remember { mutableStateOf("") }
@@ -308,7 +348,7 @@ fun LocalBookPickerScreen(
     val allVisibleFiles = remember(filteredFolders) {
         filteredFolders.flatMap { it.files }
     }
-    val flattenedRows = remember(filteredFolders, sortMode) {
+    val flattenedRows = remember(filteredFolders, sortMode, importedUriSet, importedFileNameSet) {
         val dateFmt = SimpleDateFormat("MMM d", Locale.US)
         val rows = ArrayList<PickerListRow>(filteredFolders.size * 4)
         val seenKeys = HashMap<String, Int>(filteredFolders.size * 4)
@@ -321,8 +361,10 @@ fun LocalBookPickerScreen(
             val folderKey = folder.relativePath.ifBlank { folder.title }
             val dateLabel = if (folder.latestModifiedMs > 0L) dateFmt.format(Date(folder.latestModifiedMs)) else ""
             val subGroupCount = folder.files.mapNotNull { it.subfolderGroup }.distinct().size
+            val importedInFolder = folder.files.count { isFileAlreadyImported(it) }
             val metaParts = buildList {
                 add("${folder.files.size} file${if (folder.files.size == 1) "" else "s"}")
+                if (importedInFolder > 0) add("$importedInFolder in Library")
                 if (subGroupCount > 0) add("$subGroupCount subfolder group${if (subGroupCount == 1) "" else "s"}")
                 if (dateLabel.isNotBlank()) add(dateLabel)
             }
@@ -340,7 +382,14 @@ fun LocalBookPickerScreen(
                 } else {
                     fSize
                 }
-                rows.add(PickerListRow.FileRow(file, fMeta, uniqueKey("file:${file.uri}")))
+                rows.add(
+                    PickerListRow.FileRow(
+                        file = file,
+                        sizeLabel = fMeta,
+                        alreadyImported = isFileAlreadyImported(file),
+                        stableKey = uniqueKey("file:${file.uri}")
+                    )
+                )
             }
             rows.add(PickerListRow.FolderDivider(folder.title, uniqueKey("div:$folderKey")))
         }
@@ -771,6 +820,7 @@ fun LocalBookPickerScreen(
                                 is PickerListRow.FileRow -> {
                                     val file = row.file
                                     val checked = file.uri in selectedUris
+                                    val alreadyInLib = row.alreadyImported
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -793,7 +843,11 @@ fun LocalBookPickerScreen(
                                                 .background(if (checked) AccentGold else Color.Transparent)
                                                 .border(
                                                     width = 1.5.dp,
-                                                    color = if (checked) AccentGold else Color.White.copy(alpha = 0.28f),
+                                                    color = when {
+                                                        checked -> AccentGold
+                                                        alreadyInLib -> AccentGold.copy(alpha = 0.55f)
+                                                        else -> Color.White.copy(alpha = 0.28f)
+                                                    },
                                                     shape = CircleShape
                                                 ),
                                             contentAlignment = Alignment.Center
@@ -808,14 +862,30 @@ fun LocalBookPickerScreen(
                                             }
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = file.fileName,
-                                                color = TextPrimary,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = file.fileName,
+                                                    color = if (alreadyInLib) TextSecondary else TextPrimary,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (alreadyInLib) {
+                                                    Text(
+                                                        text = "In Library",
+                                                        color = AccentGold,
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
                                             Text(
                                                 text = "${row.sizeLabel} · /${file.relativePath}",
                                                 color = TextMuted,
