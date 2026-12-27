@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -286,6 +287,17 @@ fun AudiobookMinimalStrip(
                 )
             }
 
+            if (onOpenEbook != null) {
+                IconButton(onClick = onOpenEbook, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.MenuBook,
+                        contentDescription = "Open linked ebook",
+                        tint = AccentGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
             IconButton(onClick = onSkipBack, modifier = Modifier.size(36.dp)) {
                 AudiobookSkipIcon(seconds = settings.skipBackSec, forward = false, size = 20.dp, tint = TextPrimary)
             }
@@ -318,6 +330,7 @@ fun AudiobookGlobalMiniBar(
     onTogglePlayPause: () -> Unit,
     onSkipBack: () -> Unit,
     onOpenFullPlayer: () -> Unit,
+    onOpenEbook: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (!state.hasActiveBook) return
@@ -381,6 +394,17 @@ fun AudiobookGlobalMiniBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            if (onOpenEbook != null) {
+                IconButton(onClick = onOpenEbook, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.MenuBook,
+                        contentDescription = "Open linked ebook",
+                        tint = AccentGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             IconButton(onClick = onSkipBack, modifier = Modifier.size(36.dp)) {

@@ -181,6 +181,9 @@ fun OmniTrackNavigation(
                 },
                 onOpenAboutLicenses = {
                     navigateDebounced(Routes.ABOUT_LICENSES)
+                },
+                onOpenBuiltInReader = { epubUri, targetMediaId ->
+                    navigateDebounced(Routes.reader(epubUri, targetMediaId))
                 }
             )
         }

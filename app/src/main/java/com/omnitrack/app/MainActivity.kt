@@ -195,7 +195,20 @@ class MainActivity : FragmentActivity() {
                                     )
                                     com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalFullPlayerOverlay(
                                         visible = showGlobalAudiobookPlayer,
-                                        onDismiss = { app.audiobookController.dismissGlobalFullPlayer() }
+                                        onDismiss = { app.audiobookController.dismissGlobalFullPlayer() },
+                                        onOpenEbook = { epubUri, targetMediaId ->
+                                            val curRoute = navController.currentDestination?.route.orEmpty()
+                                            if (!curRoute.startsWith("reader")) {
+                                                navController.navigate(
+                                                    com.omnitrack.app.ui.navigation.Routes.reader(epubUri, targetMediaId)
+                                                ) { launchSingleTop = true }
+                                            }
+                                        },
+                                        onOpenMediaDetails = { targetMediaId ->
+                                            navController.navigate(
+                                                com.omnitrack.app.ui.navigation.Routes.detail(targetMediaId)
+                                            ) { launchSingleTop = true }
+                                        }
                                     )
                                 }
                             }

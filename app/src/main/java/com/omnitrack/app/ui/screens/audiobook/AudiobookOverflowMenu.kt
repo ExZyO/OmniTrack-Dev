@@ -44,6 +44,9 @@ internal fun AudiobookOverflowMenu(
     onSetSyncMode: (AudiobookSyncMode) -> Unit,
     onUpdateSettings: ((AudiobookSettings) -> AudiobookSettings) -> Unit,
     onOpenVolumePicker: (() -> Unit)? = null,
+    onOpenEbook: (() -> Unit)? = null,
+    onLinkEbookFile: (() -> Unit)? = null,
+    onOpenMediaDetails: (() -> Unit)? = null,
     onAddAudiobookFiles: (() -> Unit)? = null,
     onReplaceAudiobookFile: (() -> Unit)? = null,
     onUnlinkActiveVolume: (() -> Unit)? = null,
@@ -54,6 +57,35 @@ internal fun AudiobookOverflowMenu(
         onDismissRequest = onDismiss,
         containerColor = AmoledBlack
     ) {
+        if (onOpenEbook != null || onLinkEbookFile != null || onOpenMediaDetails != null) {
+            if (onOpenEbook != null) {
+                DropdownMenuItem(
+                    text = { Text("Open Ebook", color = AccentGold, fontSize = 13.5.sp, fontWeight = FontWeight.Bold) },
+                    onClick = {
+                        onDismiss()
+                        onOpenEbook()
+                    }
+                )
+            } else if (onLinkEbookFile != null) {
+                DropdownMenuItem(
+                    text = { Text("Link Ebook (EPUB)", color = AccentGold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
+                    onClick = {
+                        onDismiss()
+                        onLinkEbookFile()
+                    }
+                )
+            }
+            if (onOpenMediaDetails != null) {
+                DropdownMenuItem(
+                    text = { Text("View Book Details", color = TextPrimary, fontSize = 13.sp) },
+                    onClick = {
+                        onDismiss()
+                        onOpenMediaDetails()
+                    }
+                )
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()

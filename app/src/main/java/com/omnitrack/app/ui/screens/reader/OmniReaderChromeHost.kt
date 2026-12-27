@@ -1,0 +1,350 @@
+package com.omnitrack.app.ui.screens.reader
+
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.omnitrack.app.OmniTrackApplication
+import com.omnitrack.app.data.db.entity.MediaItemEntity
+import com.omnitrack.app.data.preferences.PreferenceManager
+import com.omnitrack.app.data.preferences.ReaderThemeSettings
+import com.omnitrack.app.data.reader.EpubBlock
+import com.omnitrack.app.data.reader.EpubBookSession
+import com.omnitrack.app.data.reader.ParsedChapterContent
+import com.omnitrack.app.data.reader.ReaderMenuAction
+import com.omnitrack.app.data.reader.ReaderMenuLayoutConfig
+import com.omnitrack.app.data.reader.tts.ReaderTtsController
+import com.omnitrack.app.data.reader.tts.ReaderTtsUiState
+import com.omnitrack.app.ui.screens.audiobook.AudiobookInReaderHost
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Extracted Reader Chrome (Top Bar, Bottom Bar, Customizable Menu Action Dispatcher,
+ * In-Reader Audiobook Host, and Fullscreen Menu Editor) so `OmniReaderLoadedContent` stays
+ * comfortably below Android ART's 16,384 DEX instruction JIT ceiling (0 compiler limit alerts).
+ */
+@Composable
+internal fun BoxScope.OmniReaderChromeHost(
+    context: Context,
+    scope: CoroutineScope,
+    epubUri: String,
+    mediaId: Long,
+    mediaItem: MediaItemEntity?,
+    activeSession: EpubBookSession,
+    blocks: List<EpubBlock>,
+    currentChapterIndex: Int,
+    readiumChapterIndex: Int,
+    overallProgressFraction: Float,
+    liveReaderSettings: ReaderThemeSettings,
+    onUpdateLiveSettings: (ReaderThemeSettings) -> Unit,
+    prefManager: PreferenceManager,
+    listState: LazyListState,
+    continuousLeadingOffset: Int,
+    isCurrentPositionBookmarked: Boolean,
+    showOverlay: Boolean,
+    onShowOverlayChange: (Boolean) -> Unit,
+    showTopOverflowMenu: Boolean,
+    onShowTopOverflowMenuChange: (Boolean) -> Unit,
+    showAudiobookControls: Boolean,
+    onShowAudiobookControlsChange: (Boolean) -> Unit,
+    showListenChooser: Boolean,
+    onShowListenChooserChange: (Boolean) -> Unit,
+    showMenuEditor: Boolean,
+    onShowMenuEditorChange: (Boolean) -> Unit,
+    readerFooterHeightDp: Dp,
+    readerBottomOverlayHeightDp: Dp,
+    onReaderBottomOverlayHeightChanged: (Dp) -> Unit,
+    onAudiobookDockedHeightChanged: (Dp) -> Unit,
+    ttsState: ReaderTtsUiState,
+    ttsController: ReaderTtsController,
+    showTtsControls: Boolean,
+    isTtsScreenLocked: Boolean,
+    onShowTtsControlsChange: (Boolean) -> Unit,
+    onShowTtsConfirmDialogChange: (Boolean) -> Unit,
+    onStartOrFocusReadAloud: () -> Unit,
+    onShowBookInfoChange: (Boolean) -> Unit,
+    onNavOverlayInitialTabChange: (Int?) -> Unit,
+    onSearchInitialQueryChange: (String) -> Unit,
+    onShowSearchChange: (Boolean) -> Unit,
+    onShowNameReplacementChange: (Boolean) -> Unit,
+    onShowTypographySheetChange: (Boolean) -> Unit,
+    onShowAutoScrollSheetChange: (Boolean) -> Unit,
+    onShowRsvpOverlayChange: (Boolean) -> Unit,
+    onShowPositionHistoryPopupChange: (Boolean) -> Unit,
+    onRecordCurrentPositionInHistory: () -> Unit,
+    onNavigateToChapter: (targetIdx: Int, blockIdx: Int, scrollOffsetPx: Int, scrollToBottom: Boolean) -> Unit,
+    onScrubTargetChapterLoaded: (targetCh: Int, targetBlk: Int, loaded: ParsedChapterContent) -> Unit,
+    onToggleBookmark: () -> Unit,
+    onOpenDetails: ((Long) -> Unit)?,
+    onOpenReaderSettings: () -> Unit,
+    onBack: () -> Unit,
+    readiumEnabled: Boolean,
+    showReadiumSwitch: Boolean,
+    readiumController: ReadiumCanvasController?,
+    onToggleReadiumEngine: (Boolean) -> Unit
+) {
+    val menuLayout = remember(liveReaderSettings.readerMenuLayoutJson) {
+        ReaderMenuLayoutConfig.decode(liveReaderSettings.readerMenuLayoutJson)
+    }
+    val audiobookApp = remember(context) { context.applicationContext as OmniTrackApplication }
+    val audiobookActiveNow = audiobookApp.audiobookController.uiState.value.isPlaying
+
+    val dispatchReaderMenuAction: (ReaderMenuAction) -> Unit = { action ->
+        when (action) {
+            ReaderMenuAction.READIUM -> onToggleReadiumEngine(!readiumEnabled)
+            ReaderMenuAction.REPLACE -> { onShowOverlayChange(false); onShowNameReplacementChange(true) }
+            ReaderMenuAction.ART -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(4) }
+            ReaderMenuAction.FONT -> { onShowOverlayChange(false); onShowTypographySheetChange(true) }
+            ReaderMenuAction.SEARCH -> { onShowOverlayChange(false); onSearchInitialQueryChange(""); onShowSearchChange(true) }
+            ReaderMenuAction.LISTEN -> {
+                onShowOverlayChange(false)
+                when {
+                    ttsState.isActive -> onShowTtsControlsChange(true)
+                    audiobookApp.audiobookController.uiState.value.isPlaying -> onShowAudiobookControlsChange(true)
+                    else -> onShowListenChooserChange(true)
+                }
+            }
+            ReaderMenuAction.THEME -> {
+                val (updated, label) = if (liveReaderSettings.useCinematicReaderBackground) {
+                    liveReaderSettings.copy(
+                        useCinematicReaderBackground = false,
+                        bgColorHex = "#000000",
+                        textColorHex = "#EAEAEA"
+                    ) to "OLED Black (Cinematic Off)"
+                } else {
+                    when (liveReaderSettings.bgColorHex.uppercase()) {
+                        "#000000" -> liveReaderSettings.copy(bgColorHex = "#121212", textColorHex = "#E4E4E7") to "Dark"
+                        "#121212" -> liveReaderSettings.copy(bgColorHex = "#1A1612", textColorHex = "#E8DFD1") to "Warm Dark"
+                        "#1A1612" -> liveReaderSettings.copy(bgColorHex = "#F4ECD8", textColorHex = "#2B2118") to "Sepia"
+                        "#F4ECD8" -> liveReaderSettings.copy(bgColorHex = "#FAFAFA", textColorHex = "#18181B") to "Paper"
+                        else -> liveReaderSettings.copy(
+                            useCinematicReaderBackground = true,
+                            bgColorHex = "#000000",
+                            textColorHex = "#FFFFFF"
+                        ) to "Cinematic"
+                    }
+                }
+                onUpdateLiveSettings(updated)
+                scope.launch { prefManager.setReaderThemeSettings(updated) }
+                Toast.makeText(context, "Theme: $label", Toast.LENGTH_SHORT).show()
+            }
+            ReaderMenuAction.AUTO_SCROLL -> { onShowOverlayChange(false); onShowAutoScrollSheetChange(true) }
+            ReaderMenuAction.BOOKMARKS -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(1) }
+            ReaderMenuAction.CONTENTS -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(0) }
+            ReaderMenuAction.HIGHLIGHTS -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(2) }
+            ReaderMenuAction.NOTES -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(3) }
+            ReaderMenuAction.READ_ALOUD -> {
+                onShowOverlayChange(false)
+                if (ttsState.isActive) onShowTtsControlsChange(true) else onShowTtsConfirmDialogChange(true)
+            }
+            ReaderMenuAction.AUDIOBOOK -> {
+                onShowOverlayChange(false)
+                onShowAudiobookControlsChange(true)
+            }
+            ReaderMenuAction.CINEMATIC -> {
+                val nextCin = !liveReaderSettings.useCinematicReaderBackground
+                val updated = liveReaderSettings.copy(
+                    useCinematicReaderBackground = nextCin,
+                    textColorHex = if (nextCin) "#FFFFFF" else liveReaderSettings.textColorHex
+                )
+                onUpdateLiveSettings(updated)
+                scope.launch { prefManager.setReaderThemeSettings(updated) }
+                Toast.makeText(context, if (nextCin) "Cinematic Backdrop: ON" else "Cinematic Backdrop: OFF", Toast.LENGTH_SHORT).show()
+            }
+            ReaderMenuAction.CONTINUOUS -> {
+                val nextCont = !liveReaderSettings.continuousChapterScroll
+                val updated = liveReaderSettings.copy(continuousChapterScroll = nextCont)
+                onUpdateLiveSettings(updated)
+                scope.launch { prefManager.setReaderThemeSettings(updated) }
+                val note = if (nextCont && readiumEnabled) " (applies in Normal mode)" else ""
+                Toast.makeText(context, "Continuous Scroll: ${if (nextCont) "ON" else "OFF"}$note", Toast.LENGTH_SHORT).show()
+            }
+            ReaderMenuAction.RSVP -> { onShowOverlayChange(false); onShowRsvpOverlayChange(true) }
+            ReaderMenuAction.BOOK_INFO -> { onShowOverlayChange(false); onShowBookInfoChange(true) }
+            ReaderMenuAction.DETAILS -> {
+                onShowOverlayChange(false)
+                if (mediaId > 0L && onOpenDetails != null) {
+                    onOpenDetails(mediaId)
+                } else {
+                    Toast.makeText(context, "Link this book to a Library entry to view Details", Toast.LENGTH_SHORT).show()
+                }
+            }
+            ReaderMenuAction.KEEP_AWAKE -> {
+                val updated = liveReaderSettings.copy(keepScreenAwake = !liveReaderSettings.keepScreenAwake)
+                onUpdateLiveSettings(updated)
+                scope.launch { prefManager.setReaderThemeSettings(updated) }
+            }
+            ReaderMenuAction.QUICK_BOOKMARK -> onToggleBookmark()
+            ReaderMenuAction.HISTORY -> { onShowOverlayChange(false); onShowPositionHistoryPopupChange(true) }
+            ReaderMenuAction.PREV_CHAPTER -> {
+                if (currentChapterIndex > 0) {
+                    onNavigateToChapter(currentChapterIndex - 1, 0, 0, false)
+                } else {
+                    Toast.makeText(context, "Already on first chapter", Toast.LENGTH_SHORT).show()
+                }
+            }
+            ReaderMenuAction.NEXT_CHAPTER -> {
+                if (currentChapterIndex < activeSession.chapters.lastIndex) {
+                    onNavigateToChapter(currentChapterIndex + 1, 0, 0, false)
+                } else {
+                    Toast.makeText(context, "Already on last chapter", Toast.LENGTH_SHORT).show()
+                }
+            }
+            ReaderMenuAction.SETTINGS -> { onShowOverlayChange(false); onOpenReaderSettings() }
+        }
+    }
+
+    ReaderTopBarOverlay(
+        visible = showOverlay && !ttsState.isActive,
+        bookTitle = activeSession.title,
+        keepScreenAwake = liveReaderSettings.keepScreenAwake,
+        showOverflowMenu = showTopOverflowMenu,
+        onToggleOverflowMenu = onShowTopOverflowMenuChange,
+        onBack = onBack,
+        onOpenBookInfo = { onShowOverlayChange(false); onShowBookInfoChange(true) },
+        onToggleKeepScreenAwake = {
+            val updated = liveReaderSettings.copy(keepScreenAwake = !liveReaderSettings.keepScreenAwake)
+            onUpdateLiveSettings(updated)
+            scope.launch { prefManager.setReaderThemeSettings(updated) }
+        },
+        onOpenReaderSettings = {
+            onShowOverlayChange(false)
+            onOpenReaderSettings()
+        },
+        menuLayout = menuLayout,
+        onDispatchAction = dispatchReaderMenuAction,
+        onOpenEditMenu = {
+            onShowOverlayChange(false)
+            onShowMenuEditorChange(true)
+        },
+        readiumEnabled = readiumEnabled,
+        showReadiumSwitch = showReadiumSwitch,
+        cinematicEnabled = liveReaderSettings.useCinematicReaderBackground,
+        continuousEnabled = liveReaderSettings.continuousChapterScroll,
+        modifier = Modifier.align(Alignment.TopCenter)
+    )
+
+    ReaderBottomControlsOverlay(
+        visible = showOverlay && !ttsState.isActive,
+        overallProgressFraction = overallProgressFraction,
+        chapters = activeSession.chapters,
+        currentChapterIndex = currentChapterIndex,
+        isCurrentPositionBookmarked = isCurrentPositionBookmarked,
+        onPrevChapter = {
+            if (currentChapterIndex > 0) {
+                onNavigateToChapter(currentChapterIndex - 1, 0, 0, false)
+            }
+        },
+        onNextChapter = {
+            if (currentChapterIndex < activeSession.chapters.lastIndex) {
+                onNavigateToChapter(currentChapterIndex + 1, 0, 0, false)
+            }
+        },
+        onCommitScrubFraction = { frac ->
+            onRecordCurrentPositionInHistory()
+            if (readiumEnabled) {
+                readiumController?.goFraction(frac)
+            } else {
+                val totalCh = activeSession.chapters.size.coerceAtLeast(1)
+                val exactPos = frac.coerceIn(0f, 0.9999f) * totalCh
+                val targetCh = exactPos.toInt().coerceIn(0, totalCh - 1)
+                val innerFrac = exactPos - targetCh
+                if (targetCh != currentChapterIndex) {
+                    scope.launch {
+                        val loaded = withContext(Dispatchers.IO) { activeSession.loadChapter(targetCh) }
+                        val targetBlk = if (loaded.blocks.isNotEmpty()) {
+                            (innerFrac * loaded.blocks.size).toInt().coerceIn(0, loaded.blocks.lastIndex)
+                        } else 0
+                        onScrubTargetChapterLoaded(targetCh, targetBlk, loaded)
+                        launch(Dispatchers.IO) { activeSession.prefetchAdjacent(targetCh) }
+                    }
+                } else if (blocks.isNotEmpty()) {
+                    val targetBlk = (innerFrac * blocks.size).toInt().coerceIn(0, blocks.lastIndex)
+                    scope.launch { listState.scrollToItem(continuousLeadingOffset + targetBlk) }
+                }
+            }
+        },
+        onOpenMore = { onShowOverlayChange(false); onOpenReaderSettings() },
+        onOpenNameReplacement = { onShowOverlayChange(false); onShowNameReplacementChange(true) },
+        onOpenArt = { onShowOverlayChange(false); onNavOverlayInitialTabChange(4) },
+        onOpenFont = { onShowOverlayChange(false); onShowTypographySheetChange(true) },
+        onOpenSearch = { onShowOverlayChange(false); onSearchInitialQueryChange(""); onShowSearchChange(true) },
+        onSpeak = {
+            onShowOverlayChange(false)
+            when {
+                ttsState.isActive -> onShowTtsControlsChange(true)
+                audiobookApp.audiobookController.uiState.value.isPlaying -> onShowAudiobookControlsChange(true)
+                else -> onShowListenChooserChange(true)
+            }
+        },
+        onSpeakLongClick = {
+            onShowOverlayChange(false)
+            onShowListenChooserChange(true)
+        },
+        speakActive = ttsState.isActive || audiobookActiveNow,
+        onCycleTheme = { dispatchReaderMenuAction(ReaderMenuAction.THEME) },
+        onOpenAutoScroll = { onShowOverlayChange(false); onShowAutoScrollSheetChange(true) },
+        onOpenBookmarks = { onShowOverlayChange(false); onNavOverlayInitialTabChange(1) },
+        onOpenContents = { onShowOverlayChange(false); onNavOverlayInitialTabChange(0) },
+        showReadiumSwitch = showReadiumSwitch,
+        readiumEnabled = readiumEnabled,
+        cinematicEnabled = liveReaderSettings.useCinematicReaderBackground,
+        continuousEnabled = liveReaderSettings.continuousChapterScroll,
+        keepAwakeEnabled = liveReaderSettings.keepScreenAwake,
+        ttsActive = ttsState.isActive,
+        audiobookActive = audiobookActiveNow,
+        onToggleReadium = onToggleReadiumEngine,
+        menuLayout = menuLayout,
+        onDispatchAction = dispatchReaderMenuAction,
+        onBottomBarHeightChanged = onReaderBottomOverlayHeightChanged,
+        modifier = Modifier.align(Alignment.BottomCenter)
+    )
+
+    val coverFallback = activeSession.coverPath?.takeIf { it.isNotBlank() }
+        ?: mediaItem?.customCoverPath?.takeIf { it.isNotBlank() }
+        ?: mediaItem?.coverUrl?.takeIf { it.isNotBlank() }
+
+    AudiobookInReaderHost(
+        epubUri = epubUri,
+        mediaId = mediaId,
+        epubChapters = activeSession.chapters,
+        currentReaderChapterIndex = if (readiumEnabled) readiumChapterIndex else currentChapterIndex,
+        totalReaderChapters = activeSession.chapters.size,
+        fallbackCoverModel = coverFallback,
+        showControls = showAudiobookControls,
+        onShowControlsChange = onShowAudiobookControlsChange,
+        showListenChooser = showListenChooser,
+        onShowListenChooserChange = onShowListenChooserChange,
+        onStartOrFocusTts = onStartOrFocusReadAloud,
+        onReaderNavigateToChapter = { targetCh -> onNavigateToChapter(targetCh, 0, 0, false) },
+        onDockedBarHeightChanged = onAudiobookDockedHeightChanged,
+        readerFooterHeightDp = readerFooterHeightDp,
+        readerBottomOverlayHeightDp = if (showOverlay && !ttsState.isActive) readerBottomOverlayHeightDp else 0.dp,
+        bottomFooterVisible = !(ttsState.isActive && showTtsControls) && !isTtsScreenLocked,
+        ttsActive = ttsState.isActive,
+        onStopTts = { ttsController.stop() }
+    )
+
+    if (showMenuEditor) {
+        ReaderMenuEditorSheet(
+            currentConfig = menuLayout,
+            coverModel = coverFallback,
+            useCinematicBackdrop = liveReaderSettings.useCinematicReaderBackground,
+            onSave = { saved ->
+                val updated = liveReaderSettings.copy(readerMenuLayoutJson = saved.encode())
+                onUpdateLiveSettings(updated)
+                scope.launch { prefManager.setReaderThemeSettings(updated) }
+            },
+            onDismiss = { onShowMenuEditorChange(false) }
+        )
+    }
+}

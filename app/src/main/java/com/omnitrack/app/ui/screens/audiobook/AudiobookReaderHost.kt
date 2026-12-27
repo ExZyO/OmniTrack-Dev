@@ -480,7 +480,9 @@ fun BoxScope.AudiobookInReaderHost(
 @Composable
 fun AudiobookGlobalFullPlayerOverlay(
     visible: Boolean,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenEbook: ((epubUri: String, mediaId: Long) -> Unit)? = null,
+    onOpenMediaDetails: ((mediaId: Long) -> Unit)? = null
 ) {
     if (!visible) return
     val context = LocalContext.current
@@ -501,6 +503,29 @@ fun AudiobookGlobalFullPlayerOverlay(
 
     val activeMediaId = playerState.mediaId
     val activeEpubUri = playerState.epubUri
+    val linkedEpubsForMedia by remember(activeMediaId) {
+        if (activeMediaId != null && activeMediaId > 0L) repository.observeLocalEpubsForMedia(activeMediaId) else flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+    val resolvedEpubUri = remember(activeEpubUri, linkedEpubsForMedia) {
+        activeEpubUri?.takeIf { it.isNotBlank() } ?: linkedEpubsForMedia.firstOrNull()?.uri?.takeIf { it.isNotBlank() }
+    }
+    val linkEpubLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { pickedUri ->
+        if (pickedUri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(pickedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val uriStr = pickedUri.toString()
+        val abUri = playerState.audiobookUri
+        scope.launch {
+            if (!abUri.isNullOrBlank()) {
+                repository.updateAudiobookLinks(abUri, activeMediaId, uriStr)
+            }
+            onDismiss()
+            onOpenEbook?.invoke(uriStr, activeMediaId ?: -1L)
+        }
+    }
     val siblingByMedia by remember(activeMediaId) {
         if (activeMediaId != null && activeMediaId > 0L) repository.observeAudiobooksForMedia(activeMediaId) else flowOf(emptyList())
     }.collectAsState(initial = emptyList())
@@ -591,6 +616,25 @@ fun AudiobookGlobalFullPlayerOverlay(
             },
             onAddAudiobookFiles = if (activeMediaId != null || !activeEpubUri.isNullOrBlank()) {
                 { addGlobalLauncher.launch(arrayOf("audio/*", "*/*")) }
+            } else null,
+            onOpenEbook = if (onOpenEbook != null && !resolvedEpubUri.isNullOrBlank()) {
+                {
+                    val abUri = playerState.audiobookUri
+                    if (activeEpubUri.isNullOrBlank() && !abUri.isNullOrBlank()) {
+                        scope.launch { repository.updateAudiobookLinks(abUri, activeMediaId, resolvedEpubUri) }
+                    }
+                    onDismiss()
+                    onOpenEbook(resolvedEpubUri, activeMediaId ?: -1L)
+                }
+            } else null,
+            onLinkEbookFile = if (onOpenEbook != null && resolvedEpubUri.isNullOrBlank()) {
+                { linkEpubLauncher.launch(arrayOf("application/epub+zip", "*/*")) }
+            } else null,
+            onOpenMediaDetails = if (onOpenMediaDetails != null && activeMediaId != null && activeMediaId > 0L) {
+                {
+                    onDismiss()
+                    onOpenMediaDetails(activeMediaId)
+                }
             } else null,
             onUnlinkVolume = { vol ->
                 scope.launch {

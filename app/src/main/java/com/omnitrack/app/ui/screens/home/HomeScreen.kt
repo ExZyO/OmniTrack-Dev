@@ -218,6 +218,7 @@ fun HomeScreen(
     onNavigateToCatalogAddons: () -> Unit = {},
     onOpenOnboarding: () -> Unit = {},
     onOpenAboutLicenses: () -> Unit = {},
+    onOpenBuiltInReader: (epubUri: String, mediaId: Long) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -857,12 +858,37 @@ fun HomeScreen(
                     .fillMaxWidth()
             ) {
                 if (globalAudioState.hasActiveBook) {
+                    val hasLinkedBookTarget = !globalAudioState.epubUri.isNullOrBlank() ||
+                        (globalAudioState.mediaId != null && globalAudioState.mediaId > 0L)
                     com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalMiniBar(
                         state = globalAudioState,
                         settings = globalAudioSettings,
                         onTogglePlayPause = { homeApp.audiobookController.togglePlayPause() },
                         onSkipBack = { homeApp.audiobookController.skipBack() },
-                        onOpenFullPlayer = { homeApp.audiobookController.openGlobalFullPlayer() }
+                        onOpenFullPlayer = { homeApp.audiobookController.openGlobalFullPlayer() },
+                        onOpenEbook = if (hasLinkedBookTarget) {
+                            {
+                                val directUri = globalAudioState.epubUri?.takeIf { it.isNotBlank() }
+                                val mId = globalAudioState.mediaId ?: -1L
+                                if (directUri != null) {
+                                    onOpenBuiltInReader(directUri, mId)
+                                } else if (mId > 0L) {
+                                    coroutineScope.launch {
+                                        val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            runCatching { homeApp.repository.getLocalEpubsForMediaOnce(mId).firstOrNull()?.uri }.getOrNull()
+                                        }
+                                        if (!found.isNullOrBlank()) {
+                                            globalAudioState.audiobookUri?.let { abUri ->
+                                                homeApp.repository.updateAudiobookLinks(abUri, mId, found)
+                                            }
+                                            onOpenBuiltInReader(found, mId)
+                                        } else {
+                                            onItemClick(mId)
+                                        }
+                                    }
+                                }
+                            }
+                        } else null
                     )
                 }
                 OmniFloatingNavBar(

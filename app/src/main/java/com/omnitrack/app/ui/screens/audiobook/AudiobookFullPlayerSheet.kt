@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -124,6 +125,9 @@ fun AudiobookFullPlayerSheet(
     onAssignVolumeStartChapter: ((uri: String, startReaderChIdx: Int) -> Unit)? = null,
     onAutoAlignVolumes: ((List<LocalAudiobookEntity>) -> Unit)? = null,
     onAddAudiobookFiles: (() -> Unit)? = null,
+    onOpenEbook: (() -> Unit)? = null,
+    onLinkEbookFile: (() -> Unit)? = null,
+    onOpenMediaDetails: (() -> Unit)? = null,
     onReplaceAudiobookFile: (() -> Unit)? = null,
     onUnlinkActiveVolume: (() -> Unit)? = null,
     onUnlinkVolume: ((LocalAudiobookEntity) -> Unit)? = null,
@@ -203,6 +207,16 @@ fun AudiobookFullPlayerSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                if (!isInsideReader && onOpenEbook != null) {
+                    IconButton(onClick = onOpenEbook) {
+                        Icon(
+                            imageVector = Icons.Filled.MenuBook,
+                            contentDescription = "Open ebook",
+                            tint = AccentGold,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
                 Box {
                     IconButton(onClick = { showOverflowMenu = true }) {
                         Icon(
@@ -222,6 +236,9 @@ fun AudiobookFullPlayerSheet(
                         onSetSyncMode = onSetSyncMode,
                         onUpdateSettings = onUpdateSettings,
                         onOpenVolumePicker = { chaptersTabInitial = 2 },
+                        onOpenEbook = if (!isInsideReader) onOpenEbook else null,
+                        onLinkEbookFile = if (!isInsideReader) onLinkEbookFile else null,
+                        onOpenMediaDetails = if (!isInsideReader) onOpenMediaDetails else null,
                         onAddAudiobookFiles = onAddAudiobookFiles,
                         onReplaceAudiobookFile = onReplaceAudiobookFile,
                         onUnlinkActiveVolume = onUnlinkActiveVolume,
