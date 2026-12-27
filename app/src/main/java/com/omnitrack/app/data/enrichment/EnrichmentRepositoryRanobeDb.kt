@@ -1,4 +1,4 @@
-﻿package com.omnitrack.app.data.enrichment
+package com.omnitrack.app.data.enrichment
 
 import com.omnitrack.app.util.AppLogger
 import com.omnitrack.app.data.db.entity.MediaItemEntity
@@ -52,6 +52,7 @@ import kotlinx.serialization.json.putJsonObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+import com.omnitrack.app.data.enrichment.EnrichmentRepository.*
 internal suspend fun EnrichmentRepository.resolveWikidataNativeTitlesImpl(title: String): WikidataNativeTitles? = withContext(Dispatchers.IO) {
     val cleanQuery = stripNovelEditionSuffix(title)
     if (cleanQuery.isBlank()) return@withContext null
@@ -156,7 +157,7 @@ internal suspend fun EnrichmentRepository.fetchRanobeDbSeriesDetailsImpl(
         NetworkPacer.withGeneralPacing {
             try {
                 val subSeriesRegex = Regex(
-                    """\s*[:\-â€“â€”]\s*(?:Year|Part|Act)\s*\d+.*$|\s*[:\-â€“â€”]\s*\d+-nensei.*$""",
+                    """\s*[:\-–—]\s*(?:Year|Part|Act)\s*\d+.*$|\s*[:\-–—]\s*\d+-nensei.*$""",
                     RegexOption.IGNORE_CASE
                 )
                 val baseQuery = cleanQuery.replace(subSeriesRegex, "").trim()
@@ -253,8 +254,8 @@ internal suspend fun EnrichmentRepository.fetchRanobeDbSeriesDetailsImpl(
 
                         val volMatch = Regex("""(?:Vol\.?|Volume)\s*(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE).find(bTitle)
                             ?: romajiOrig?.let { Regex("""(?:Vol\.?|Volume)\s*(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE).find(it) }
-                            ?: Regex("""(?:\d+å¹´ç”Ÿç·¨|ç¬¬)\s*(\d+(?:\.\d+)?)""").find(bTitle)
-                            ?: titleOrig?.let { Regex("""(?:\d+å¹´ç”Ÿç·¨|ç¬¬)\s*(\d+(?:\.\d+)?)""").find(it) }
+                            ?: Regex("""(?:\d+年生編|第)\s*(\d+(?:\.\d+)?)""").find(bTitle)
+                            ?: titleOrig?.let { Regex("""(?:\d+年生編|第)\s*(\d+(?:\.\d+)?)""").find(it) }
                             ?: Regex("""\s(\d+(?:\.\d+)?)\s*$""").find(bTitle)
                         val label = volMatch?.groupValues?.getOrNull(1)?.let { "Vol. $it" }
 

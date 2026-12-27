@@ -1,4 +1,4 @@
-﻿package com.omnitrack.app.ui.screens.settings
+package com.omnitrack.app.ui.screens.settings
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -387,7 +387,7 @@ internal fun LivePresentationMockup(
                     textAlign = if (isCenteredText) TextAlign.Center else TextAlign.Start
                 )
                 Text(
-                    text = "ANIME Â· 2022 Â· STUDIO TRIGGER",
+                    text = "ANIME · 2022 · STUDIO TRIGGER",
                     color = TextSecondary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,

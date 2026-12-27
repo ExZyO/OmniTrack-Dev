@@ -1,4 +1,4 @@
-﻿package com.omnitrack.app.ui.screens.settings
+package com.omnitrack.app.ui.screens.settings
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -204,7 +204,7 @@ internal fun VisualPresentationLocalizationAndContentSections(
                                 )
                             }
                             Text(
-                                text = if (applyingLibraryEnglish) "Updatingâ€¦" else "Apply",
+                                text = if (applyingLibraryEnglish) "Updating…" else "Apply",
                                 color = AccentGold,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold

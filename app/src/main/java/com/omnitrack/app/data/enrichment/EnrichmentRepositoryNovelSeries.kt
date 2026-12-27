@@ -1,4 +1,4 @@
-﻿package com.omnitrack.app.data.enrichment
+package com.omnitrack.app.data.enrichment
 
 import com.omnitrack.app.util.AppLogger
 import com.omnitrack.app.data.db.entity.MediaItemEntity
@@ -52,6 +52,7 @@ import kotlinx.serialization.json.putJsonObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+import com.omnitrack.app.data.enrichment.EnrichmentRepository.*
 internal suspend fun EnrichmentRepository.fetchAniListAdaptationBridgeImpl(
     title: String,
     nativeTitle: String? = null
@@ -217,16 +218,16 @@ internal suspend fun EnrichmentRepository.fetchNovelVolumesAndChaptersImpl(
                 val titleBlob = "${item.title} ${item.nativeTitle.orEmpty()}"
                 val requestedYear = (
                     Regex("""(?:Year|Part)\s*(\d+)""", RegexOption.IGNORE_CASE).find(titleBlob)
-                        ?: Regex("""(\d+)(?:å¹´ç”Ÿç·¨|-nensei)""", RegexOption.IGNORE_CASE).find(titleBlob)
+                        ?: Regex("""(\d+)(?:年生編|-nensei)""", RegexOption.IGNORE_CASE).find(titleBlob)
                     )?.groupValues?.getOrNull(1)?.toIntOrNull()
 
                 fun bookMatchesYear(v: RanobeDbVolume, year: Int): Boolean {
-                    val yrRegex = Regex("""(?:Year|Part)\s*$year\b|${year}å¹´ç”Ÿç·¨|${year}-nensei""", RegexOption.IGNORE_CASE)
+                    val yrRegex = Regex("""(?:Year|Part)\s*$year\b|${year}年生編|${year}-nensei""", RegexOption.IGNORE_CASE)
                     return listOfNotNull(v.title, v.titleOrig, v.romajiOrig).any { yrRegex.containsMatchIn(it) }
                 }
 
                 fun bookHasLaterYear(v: RanobeDbVolume): Boolean {
-                    val laterRegex = Regex("""(?:Year|Part)\s*[2-9]\b|[2-9]å¹´ç”Ÿç·¨|[2-9]-nensei""", RegexOption.IGNORE_CASE)
+                    val laterRegex = Regex("""(?:Year|Part)\s*[2-9]\b|[2-9]年生編|[2-9]-nensei""", RegexOption.IGNORE_CASE)
                     return listOfNotNull(v.title, v.titleOrig, v.romajiOrig).any { laterRegex.containsMatchIn(it) }
                 }
 
@@ -357,7 +358,7 @@ internal suspend fun EnrichmentRepository.fetchNovelVolumesAndChaptersImpl(
                         seasonsList.add(
                             com.omnitrack.app.data.model.MediaSeason(
                                 seasonNumber = book,
-                                name = "Book $book ($chCursorâ€“$end)",
+                                name = "Book $book ($chCursor–$end)",
                                 episodeCount = (end - chCursor + 1).coerceAtLeast(1),
                                 posterUrl = null
                             )

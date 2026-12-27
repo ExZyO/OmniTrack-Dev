@@ -1,4 +1,4 @@
-﻿package com.omnitrack.app.data.enrichment
+package com.omnitrack.app.data.enrichment
 
 import com.omnitrack.app.util.AppLogger
 import com.omnitrack.app.data.db.entity.MediaItemEntity
@@ -52,6 +52,7 @@ import kotlinx.serialization.json.putJsonObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+import com.omnitrack.app.data.enrichment.EnrichmentRepository.*
 internal fun formatAniListDate(year: Int?, month: Int?, day: Int?): String? {
     if (year == null && month == null && day == null) return null
     val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -467,8 +468,8 @@ internal suspend fun EnrichmentRepository.fetchVoiceActorDetailsImpl(staffId: Lo
 
                 val yearsList = staff["yearsActive"]?.jsonArray.orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull?.toIntOrNull() }
                 val yearsStr = when {
-                    yearsList.size >= 2 -> "${yearsList.first()} â€“ ${yearsList.last()}"
-                    yearsList.size == 1 -> "${yearsList.first()} â€“ present"
+                    yearsList.size >= 2 -> "${yearsList.first()} – ${yearsList.last()}"
+                    yearsList.size == 1 -> "${yearsList.first()} – present"
                     else -> null
                 }
 

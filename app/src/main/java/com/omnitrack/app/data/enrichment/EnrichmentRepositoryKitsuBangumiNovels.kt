@@ -1,4 +1,4 @@
-﻿package com.omnitrack.app.data.enrichment
+package com.omnitrack.app.data.enrichment
 
 import com.omnitrack.app.util.AppLogger
 import com.omnitrack.app.data.db.entity.MediaItemEntity
@@ -52,6 +52,7 @@ import kotlinx.serialization.json.putJsonObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+import com.omnitrack.app.data.enrichment.EnrichmentRepository.*
 internal suspend fun EnrichmentRepository.fetchKitsuNovelDetailsImpl(title: String): KitsuNovelDetails? = withContext(Dispatchers.IO) {
     val cleanQuery = stripNovelEditionSuffix(title)
     if (cleanQuery.isBlank()) return@withContext null
@@ -141,12 +142,12 @@ internal suspend fun EnrichmentRepository.fetchBangumiNovelDetails(
         if (targetId == null) {
             val cleanQuery = stripNovelEditionSuffix(title)
             val staticAlias = mapOf(
-                "lord of the mysteries" to "è¯¡ç§˜ä¹‹ä¸»",
-                "reverend insanity" to "è›ŠçœŸäºº",
-                "omniscient reader" to "å…¨çŸ¥è¯»è€…è§†è§’",
-                "omniscient reader's viewpoint" to "å…¨çŸ¥è¯»è€…è§†è§’",
-                "coiling dragon" to "ç›˜é¾™",
-                "solo leveling" to "ë‚˜ í˜¼ìžë§Œ ë ˆë²¨ì—…"
+                "lord of the mysteries" to "诡秘之主",
+                "reverend insanity" to "蛊真人",
+                "omniscient reader" to "全知读者视角",
+                "omniscient reader's viewpoint" to "全知读者视角",
+                "coiling dragon" to "盘龙",
+                "solo leveling" to "나 혼자만 레벨업"
             )[cleanQuery.lowercase()]
             val queries = buildList {
                 nativeTitle.cleanString()?.let { add(it) }
@@ -208,7 +209,7 @@ internal suspend fun EnrichmentRepository.fetchBangumiNovelDetails(
                 val infobox = root["infobox"]?.jsonArray.orEmpty()
                 for (entry in infobox) {
                     val k = entry.jsonObject["key"].cleanString() ?: continue
-                    if (k in listOf("å‡ºç‰ˆç¤¾", "è¿žè½½å¹³å°", "è¿žè½½ç½‘ç«™", "è¿žè½½æ‚å¿—", "æ–‡åº“")) {
+                    if (k in listOf("出版社", "连载平台", "连载网站", "连载杂志", "文库")) {
                         val vEl = entry.jsonObject["value"]
                         if (vEl is kotlinx.serialization.json.JsonPrimitive) {
                             vEl.cleanString()?.let { pubs.add(it) }

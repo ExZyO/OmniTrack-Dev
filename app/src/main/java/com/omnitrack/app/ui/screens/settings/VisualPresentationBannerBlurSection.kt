@@ -1,4 +1,4 @@
-﻿package com.omnitrack.app.ui.screens.settings
+package com.omnitrack.app.ui.screens.settings
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring

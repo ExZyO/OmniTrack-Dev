@@ -1,4 +1,4 @@
-﻿package com.omnitrack.app.data.enrichment
+package com.omnitrack.app.data.enrichment
 
 import com.omnitrack.app.util.AppLogger
 import com.omnitrack.app.data.db.entity.MediaItemEntity
@@ -52,6 +52,7 @@ import kotlinx.serialization.json.putJsonObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+import com.omnitrack.app.data.enrichment.EnrichmentRepository.*
 internal suspend fun EnrichmentRepository.fetchAniListUserProfileImpl(
     username: String? = null,
     userId: Int? = null,

@@ -1,4 +1,4 @@
-﻿package com.omnitrack.app.ui.screens.settings
+package com.omnitrack.app.ui.screens.settings
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -175,7 +175,7 @@ fun VisualPresentationScreen(
             )
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
 
-            // Section 1: Details Page Presentation (Pure visual wireframes â€” no text labels)
+            // Section 1: Details Page Presentation (Pure visual wireframes — no text labels)
             PresentationSectionTitle("DETAILS PAGE LAYOUT")
             Row(
                 modifier = Modifier.fillMaxWidth(),

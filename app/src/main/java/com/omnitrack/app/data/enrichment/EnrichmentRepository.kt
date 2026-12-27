@@ -1,4 +1,4 @@
-﻿package com.omnitrack.app.data.enrichment
+package com.omnitrack.app.data.enrichment
 
 import com.omnitrack.app.util.AppLogger
 import com.omnitrack.app.data.db.entity.MediaItemEntity
@@ -749,7 +749,7 @@ class EnrichmentRepository(
                 )
 
                 for (searchQ in searchTitles) {
-                    // 1. Search TV & Movie â€” prefer animated (genre 16) matches so anime movies never bind to unrelated live-action TV
+                    // 1. Search TV & Movie — prefer animated (genre 16) matches so anime movies never bind to unrelated live-action TV
                     val tvUrl = "https://api.themoviedb.org/3/search/tv?api_key=$apiKey&query=${URLEncoder.encode(searchQ, "UTF-8")}"
                     val tvReq = Request.Builder().url(tvUrl).get().build()
                     val bestAnimatedTvId = client.newCall(tvReq).execute().use { resp ->
@@ -767,7 +767,7 @@ class EnrichmentRepository(
                     }
                     if (bestAnimatedTvId != null) return@withTmdbPacing Pair(bestAnimatedTvId, false)
 
-                    // 2. Search Movie (for anime movies) â€” prefer animated movie matches
+                    // 2. Search Movie (for anime movies) — prefer animated movie matches
                     val movieUrl = "https://api.themoviedb.org/3/search/movie?api_key=$apiKey&query=${URLEncoder.encode(searchQ, "UTF-8")}"
                     val movieReq = Request.Builder().url(movieUrl).get().build()
                     val bestAnimatedMovieId = client.newCall(movieReq).execute().use { resp ->
@@ -2403,11 +2403,11 @@ class EnrichmentRepository(
         if (trimmed.isEmpty()) return trimmed
         val stripped = trimmed
             .replace(
-                Regex("(?i)(?:\\s*[:\\-â€“]\\s*|\\s+)(?:(?:the\\s+)?final\\s+season|season\\s*\\d+|\\d+(?:st|nd|rd|th)\\s+season|part\\s*\\d+|cour\\s*\\d+).*$"),
+                Regex("(?i)(?:\\s*[:\\-–]\\s*|\\s+)(?:(?:the\\s+)?final\\s+season|season\\s*\\d+|\\d+(?:st|nd|rd|th)\\s+season|part\\s*\\d+|cour\\s*\\d+).*$"),
                 ""
             )
             .trim()
-            .trimEnd(':', '-', 'â€“')
+            .trimEnd(':', '-', '–')
             .trim()
         return stripped.takeIf { it.length >= 2 } ?: trimmed
     }
@@ -2430,7 +2430,7 @@ class EnrichmentRepository(
             return compact to words
         }
         val (compactBase, baseWords) = tokenize(baseTitle)
-        val dashPrefixRaw = Regex("""^(.+?)\s+[-â€“]\s*.*$""").find(baseTitle.trim())?.groupValues?.getOrNull(1)?.trim()
+        val dashPrefixRaw = Regex("""^(.+?)\s+[-–]\s*.*$""").find(baseTitle.trim())?.groupValues?.getOrNull(1)?.trim()
         val prefixCompact = dashPrefixRaw?.let { tokenize(it).first }?.takeIf { it.length >= 6 }
 
         for (rawCand in candidates) {
@@ -2524,7 +2524,7 @@ class EnrichmentRepository(
                             t.contains("${seasonNumber}th") ||
                             t.contains("season $seasonNumber") ||
                             t.contains(" $seasonNumber") ||
-                            t.contains("ç¬¬${seasonNumber}æœŸ") ||
+                            t.contains("第${seasonNumber}期") ||
                             t.contains("s$seasonNumber")
                         }
                         if (isSeasonMatch && hasPoster) {
@@ -2658,7 +2658,7 @@ class EnrichmentRepository(
             """.trimIndent()
 
             val baseTitle = extractSeriesBaseTitle(title)
-            val cleanTitle = title.replace(Regex("[:\\-_â€“]"), " ").trim()
+            val cleanTitle = title.replace(Regex("[:\\-_–]"), " ").trim()
             val searchQueries = mutableListOf<String>()
             if (seasonNumber != null && seasonNumber > 1) {
                 searchQueries.add("$baseTitle Season $seasonNumber")
@@ -2910,7 +2910,7 @@ class EnrichmentRepository(
             }
             if (!title.isNullOrBlank()) {
                 val strippedTitle = title.replace(Regex("""\s*\((Light Novel|Web Novel|Novel|LN|WN)\)\s*$""", RegexOption.IGNORE_CASE), "").trim()
-                val cleanTitle = strippedTitle.replace(Regex("[:\\-_â€“]"), " ").trim()
+                val cleanTitle = strippedTitle.replace(Regex("[:\\-_–]"), " ").trim()
                 val baseTitle = extractSeriesBaseTitle(strippedTitle)
                 candidateVars.add(buildJsonObject {
                     put("search", strippedTitle)
@@ -3845,41 +3845,26 @@ class EnrichmentRepository(
         mangaUpdatesId: String? = null,
         aliases: List<String> = emptyList()
     ): MangaSeriesContent = fetchMangaVolumesAndChaptersImpl(
-        title = title,
-        anilistId = anilistId,
-        malId = malId,
-        mangadexId = mangadexId,
-        knownTotalChapters = knownTotalChapters,
-        knownTotalVolumes = knownTotalVolumes,
-        fallbackCoverUrl = fallbackCoverUrl,
-        englishTitle = englishTitle,
-        romajiTitle = romajiTitle,
-        nativeTitle = nativeTitle,
-        currentProgressFloor = currentProgressFloor,
-        mangaUpdatesId = mangaUpdatesId,
-        aliases = aliases
+        title = title, anilistId = anilistId, malId = malId, mangadexId = mangadexId,
+        knownTotalChapters = knownTotalChapters, knownTotalVolumes = knownTotalVolumes,
+        fallbackCoverUrl = fallbackCoverUrl, englishTitle = englishTitle,
+        romajiTitle = romajiTitle, nativeTitle = nativeTitle,
+        currentProgressFloor = currentProgressFloor, mangaUpdatesId = mangaUpdatesId, aliases = aliases
     )
 
-    suspend fun resolveWikidataNativeTitles(title: String): WikidataNativeTitles? =
-        resolveWikidataNativeTitlesImpl(title)
+    suspend fun resolveWikidataNativeTitles(title: String): WikidataNativeTitles? = resolveWikidataNativeTitlesImpl(title)
 
-    suspend fun fetchRanobeDbSeriesDetails(
-        title: String,
-        nativeTitle: String? = null
-    ): RanobeDbSeriesDetails? = fetchRanobeDbSeriesDetailsImpl(title, nativeTitle)
+    suspend fun fetchRanobeDbSeriesDetails(title: String, nativeTitle: String? = null): RanobeDbSeriesDetails? =
+        fetchRanobeDbSeriesDetailsImpl(title, nativeTitle)
 
     fun getCachedRanobeBookDetail(bookId: Long): RanobeDbBookDetail? = ranobeDbBookCache[bookId]
 
-    suspend fun fetchRanobeDbBookDetails(bookId: Long): RanobeDbBookDetail? =
-        fetchRanobeDbBookDetailsImpl(bookId)
+    suspend fun fetchRanobeDbBookDetails(bookId: Long): RanobeDbBookDetail? = fetchRanobeDbBookDetailsImpl(bookId)
 
-    suspend fun fetchKitsuNovelDetails(title: String): KitsuNovelDetails? =
-        fetchKitsuNovelDetailsImpl(title)
+    suspend fun fetchKitsuNovelDetails(title: String): KitsuNovelDetails? = fetchKitsuNovelDetailsImpl(title)
 
-    suspend fun fetchAniListAdaptationBridge(
-        title: String,
-        nativeTitle: String? = null
-    ): AnimeEnrichedDetails? = fetchAniListAdaptationBridgeImpl(title, nativeTitle)
+    suspend fun fetchAniListAdaptationBridge(title: String, nativeTitle: String? = null): AnimeEnrichedDetails? =
+        fetchAniListAdaptationBridgeImpl(title, nativeTitle)
 
     fun clearNovelSeriesCacheFor(item: MediaItemEntity) {
         val cleanTitle = stripNovelEditionSuffix(item.title).lowercase()
@@ -3887,70 +3872,44 @@ class EnrichmentRepository(
         novelSeriesContentCache.keys.removeAll { it.startsWith(prefix) || (cleanTitle.isNotBlank() && it.contains(cleanTitle)) }
     }
 
-    suspend fun fetchNovelVolumesAndChapters(
-        item: MediaItemEntity,
-        knownTotalChapters: Int? = null,
-        knownTotalVolumes: Int? = null
-    ): NovelSeriesContent = fetchNovelVolumesAndChaptersImpl(item, knownTotalChapters, knownTotalVolumes)
+    suspend fun fetchNovelVolumesAndChapters(item: MediaItemEntity, knownTotalChapters: Int? = null, knownTotalVolumes: Int? = null): NovelSeriesContent =
+        fetchNovelVolumesAndChaptersImpl(item, knownTotalChapters, knownTotalVolumes)
 
-    suspend fun fetchKitsuNovelReactions(kitsuId: String): List<NovelReviewItem> =
-        fetchKitsuNovelReactionsImpl(kitsuId)
+    suspend fun fetchKitsuNovelReactions(kitsuId: String): List<NovelReviewItem> = fetchKitsuNovelReactionsImpl(kitsuId)
 
-    suspend fun fetchJikanMangaReviews(malId: Long): List<NovelReviewItem> =
-        fetchJikanMangaReviewsImpl(malId)
+    suspend fun fetchJikanMangaReviews(malId: Long): List<NovelReviewItem> = fetchJikanMangaReviewsImpl(malId)
 
-    suspend fun fetchAnimeCharacterDetail(characterId: Long): AnimeCharacterDetail? =
-        fetchAnimeCharacterDetailImpl(characterId)
+    suspend fun fetchAnimeCharacterDetail(characterId: Long): AnimeCharacterDetail? = fetchAnimeCharacterDetailImpl(characterId)
 
-    suspend fun fetchVoiceActorDetails(staffId: Long): AnimeVoiceActorDetail? =
-        fetchVoiceActorDetailsImpl(staffId)
+    suspend fun fetchVoiceActorDetails(staffId: Long): AnimeVoiceActorDetail? = fetchVoiceActorDetailsImpl(staffId)
 
-    suspend fun fetchAniListUserProfile(
-        username: String? = null,
-        userId: Int? = null,
-        userAuthToken: String? = null
-    ): UserProfileData? = fetchAniListUserProfileImpl(username, userId, userAuthToken)
+    suspend fun fetchAniListUserProfile(username: String? = null, userId: Int? = null, userAuthToken: String? = null): UserProfileData? =
+        fetchAniListUserProfileImpl(username, userId, userAuthToken)
 
-    suspend fun fetchUserMediaList(userId: Int, isAnime: Boolean): List<UserMediaListItem> =
-        fetchUserMediaListImpl(userId, isAnime)
+    suspend fun fetchUserMediaList(userId: Int, isAnime: Boolean): List<UserMediaListItem> = fetchUserMediaListImpl(userId, isAnime)
 
-    suspend fun toggleFollowUser(userId: Int, userAuthToken: String): Boolean =
-        toggleFollowUserImpl(userId, userAuthToken)
+    suspend fun toggleFollowUser(userId: Int, userAuthToken: String): Boolean = toggleFollowUserImpl(userId, userAuthToken)
 
-    suspend fun sendDirectMessage(recipientId: Int, message: String, userAuthToken: String): Boolean =
-        sendDirectMessageImpl(recipientId, message, userAuthToken)
+    suspend fun sendDirectMessage(recipientId: Int, message: String, userAuthToken: String): Boolean = sendDirectMessageImpl(recipientId, message, userAuthToken)
 
-    suspend fun fetchAniListSeasonId(
-        baseTitle: String,
-        seasonNumber: Int,
-        rootAniListId: Long? = null
-    ): Long? = fetchAniListSeasonIdImpl(baseTitle, seasonNumber, rootAniListId)
+    suspend fun fetchAniListSeasonId(baseTitle: String, seasonNumber: Int, rootAniListId: Long? = null): Long? =
+        fetchAniListSeasonIdImpl(baseTitle, seasonNumber, rootAniListId)
 
-    suspend fun fetchAniZipClearlogo(anilistId: Long, tmdbKey: String? = null): String? =
-        fetchAniZipClearlogoImpl(anilistId, tmdbKey)
+    suspend fun fetchAniZipClearlogo(anilistId: Long, tmdbKey: String? = null): String? = fetchAniZipClearlogoImpl(anilistId, tmdbKey)
 
-    suspend fun searchAniListForAnime(title: String, nativeTitle: String? = null): Long? =
-        searchAniListForAnimeImpl(title, nativeTitle)
+    suspend fun searchAniListForAnime(title: String, nativeTitle: String? = null): Long? = searchAniListForAnimeImpl(title, nativeTitle)
 
-    suspend fun fetchAniZipMapping(anilistId: Long): AniZipMappingInfo? =
-        fetchAniZipMappingImpl(anilistId)
+    suspend fun fetchAniZipMapping(anilistId: Long): AniZipMappingInfo? = fetchAniZipMappingImpl(anilistId)
 
-    suspend fun fetchAniZipTmdbId(anilistId: Long): Long? =
-        fetchAniZipTmdbIdImpl(anilistId)
+    suspend fun fetchAniZipTmdbId(anilistId: Long): Long? = fetchAniZipTmdbIdImpl(anilistId)
 
-    suspend fun fetchAniZipTvdbId(anilistId: Long): Long? =
-        fetchAniZipTvdbIdImpl(anilistId)
+    suspend fun fetchAniZipTvdbId(anilistId: Long): Long? = fetchAniZipTvdbIdImpl(anilistId)
 
-    suspend fun fetchAniZipImdbId(anilistId: Long): String? =
-        fetchAniZipImdbIdImpl(anilistId)
+    suspend fun fetchAniZipImdbId(anilistId: Long): String? = fetchAniZipImdbIdImpl(anilistId)
 
-    suspend fun fetchAniZipEpisodes(anilistId: Long): List<com.omnitrack.app.data.model.MediaEpisode> =
-        fetchAniZipEpisodesImpl(anilistId)
+    suspend fun fetchAniZipEpisodes(anilistId: Long): List<com.omnitrack.app.data.model.MediaEpisode> = fetchAniZipEpisodesImpl(anilistId)
 
-    suspend fun fetchEpisodeFillers(
-        malId: Long,
-        showTitle: String? = null
-    ): Map<Int, com.omnitrack.app.data.model.EpisodeFillerInfo> =
+    suspend fun fetchEpisodeFillers(malId: Long, showTitle: String? = null): Map<Int, com.omnitrack.app.data.model.EpisodeFillerInfo> =
         fetchEpisodeFillersImpl(malId, showTitle)
 
     suspend fun fetchHeroMultiRatings(
@@ -3972,22 +3931,9 @@ class EnrichmentRepository(
         mdblistApiKey: String = PreferenceManager.cachedMdblistApiKey,
         omdbApiKey: String = PreferenceManager.cachedOmdbApiKey
     ): CachedMultiRatings = fetchHeroMultiRatingsImpl(
-        mediaType = mediaType,
-        title = title,
-        nativeTitle = nativeTitle,
-        anilistId = anilistId,
-        malId = malId,
-        tmdbId = tmdbId,
-        imdbId = imdbId,
-        bangumiId = bangumiId,
-        steamAppId = steamAppId,
-        igdbId = igdbId,
-        vndbId = vndbId,
-        hardcoverId = hardcoverId,
-        openLibraryId = openLibraryId,
-        bookAuthor = bookAuthor,
-        tmdbApiKey = tmdbApiKey,
-        mdblistApiKey = mdblistApiKey,
-        omdbApiKey = omdbApiKey
+        mediaType = mediaType, title = title, nativeTitle = nativeTitle, anilistId = anilistId, malId = malId,
+        tmdbId = tmdbId, imdbId = imdbId, bangumiId = bangumiId, steamAppId = steamAppId, igdbId = igdbId,
+        vndbId = vndbId, hardcoverId = hardcoverId, openLibraryId = openLibraryId, bookAuthor = bookAuthor,
+        tmdbApiKey = tmdbApiKey, mdblistApiKey = mdblistApiKey, omdbApiKey = omdbApiKey
     )
 }
