@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,8 +59,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.omnitrack.app.ui.components.SPLASH_ACCENT_MATCH_THEME
-import com.omnitrack.app.ui.theme.AccentArctic
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.HsvColor
@@ -73,6 +72,10 @@ import com.omnitrack.app.ui.theme.TextSecondary
 import com.omnitrack.app.ui.theme.toHsv
 import com.omnitrack.app.ui.theme.toThemeColorOrNull
 import com.omnitrack.app.ui.theme.toThemeHex
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 
 @Composable
 fun ThemeColorPickerSection(
@@ -213,109 +216,11 @@ fun ThemeColorPickerSection(
 
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
 
-        // Separate Startup Splash Accent Color + Instant Live Replay Preview
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                Text(
-                    text = "STARTUP SPLASH COLOR",
-                    color = TextSecondary,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.9.sp
-                )
-                Text(
-                    text = "Pick an independent color for the launch animation or match your app theme",
-                    color = TextSecondary.copy(alpha = 0.72f),
-                    fontSize = 11.5.sp
-                )
-            }
-            if (onPreviewSplash != null) {
-                Text(
-                    text = "Preview",
-                    color = AccentGold,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable { onPreviewSplash() }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
-        }
-        val splashPresets = remember {
-            listOf(
-                "" to "Default",
-                SPLASH_ACCENT_MATCH_THEME to "Match",
-                "#00E5FF" to "Cyan",
-                "#E8C26A" to "Gold",
-                "#E5484D" to "Crimson",
-                "#22C55E" to "Emerald",
-                "#A855F7" to "Violet",
-                "#3B82F6" to "Ocean",
-                "#E8A598" to "Rose",
-                "#FFFFFF" to "White"
-            )
-        }
-        val currentSplashHex = themeSettings.splashAccentHex.trim().uppercase()
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            splashPresets.forEach { (hex, label) ->
-                val isSelected = currentSplashHex == hex
-                val swatchColor = when {
-                    hex.isEmpty() -> AccentArctic
-                    hex == SPLASH_ACCENT_MATCH_THEME -> AccentGold
-                    else -> hex.toThemeColorOrNull() ?: AccentArctic
-                }
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSelected) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.03f))
-                        .border(
-                            width = if (isSelected) 1.2.dp else 0.5.dp,
-                            color = if (isSelected) swatchColor else Color.White.copy(alpha = 0.08f),
-                            shape = RoundedCornerShape(8.dp)
-                        )
-                        .clickable { onSplashAccentHexChange(hex) }
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(swatchColor),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = "Selected",
-                                tint = if (swatchColor.luminance() > 0.5f) Color.Black else Color.White,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = label,
-                        color = if (isSelected) TextPrimary else TextSecondary,
-                        fontSize = 10.5.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
+        StartupSplashColorSection(
+            splashAccentHex = themeSettings.splashAccentHex,
+            onSplashAccentHexChange = onSplashAccentHexChange,
+            onPreviewSplash = onPreviewSplash
+        )
     }
 }
 
@@ -479,7 +384,7 @@ private fun OmniThemeChip(
     }
 }
 
-private fun customThemeRingBrush(): Brush = Brush.sweepGradient(
+internal fun customThemeRingBrush(): Brush = Brush.sweepGradient(
     listOf(
         Color(0xFFFF004D),
         Color(0xFFFFD23F),
@@ -491,30 +396,81 @@ private fun customThemeRingBrush(): Brush = Brush.sweepGradient(
     )
 )
 
+internal fun sanitizeHexInput(raw: String): String {
+    val trimmed = raw.trim().uppercase()
+    if (trimmed.isEmpty()) return ""
+    val hasHash = trimmed.startsWith("#")
+    val hexDigits = trimmed.removePrefix("#").filter { it in '0'..'9' || it in 'A'..'F' }.take(6)
+    return if (hasHash) "#$hexDigits" else hexDigits
+}
+
+internal fun wheelPointToHueSaturation(dx: Float, dy: Float, radius: Float): Pair<Float, Float> {
+    if (radius <= 0f) return 0f to 0f
+    val angleDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+    val hue = ((angleDeg % 360f) + 360f) % 360f
+    val saturation = (hypot(dx.toDouble(), dy.toDouble()).toFloat() / radius).coerceIn(0f, 1f)
+    return hue to saturation
+}
+
+internal fun hueSaturationToWheelOffset(hue: Float, saturation: Float, radius: Float): Pair<Float, Float> {
+    val rad = Math.toRadians(hue.toDouble())
+    val clampedRadius = saturation.coerceIn(0f, 1f) * radius.coerceAtLeast(0f)
+    return (cos(rad).toFloat() * clampedRadius) to (sin(rad).toFloat() * clampedRadius)
+}
+
 @Composable
-private fun CustomThemeColorPicker(
+internal fun CustomThemeColorPicker(
     label: String,
     selectedColor: Color,
-    onColorSelected: (Color) -> Unit
+    onColorSelected: (Color) -> Unit,
+    expandedOverride: Boolean? = null,
+    onExpandedChange: ((Boolean) -> Unit)? = null,
+    showQuickPresets: Boolean = true,
+    placeholderHex: String = "#E8C26A"
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var internalExpanded by rememberSaveable(label) { mutableStateOf(false) }
+    val expanded = expandedOverride ?: internalExpanded
+    val setExpanded: (Boolean) -> Unit = { next ->
+        if (onExpandedChange != null) onExpandedChange(next) else internalExpanded = next
+    }
     var isDragging by remember { mutableStateOf(false) }
-    var hexValue by remember { mutableStateOf(selectedColor.toThemeHex()) }
-    var hsv by remember { mutableStateOf(selectedColor.toHsv()) }
+    var hexValue by rememberSaveable(label) { mutableStateOf(selectedColor.toThemeHex()) }
+    var hsv by remember {
+        val seed = hexValue.toThemeColorOrNull() ?: selectedColor
+        mutableStateOf(seed.toHsv())
+    }
+    val lastEmitMsRef = remember { longArrayOf(0L) }
+    val lastCommittedHexRef = remember { arrayOf(selectedColor.toThemeHex()) }
+    val currentOnColorSelected by rememberUpdatedState(onColorSelected)
+
+    fun commitColor(color: Color, force: Boolean = false) {
+        val hex = color.toThemeHex()
+        if (hex == lastCommittedHexRef[0]) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastEmitMsRef[0] < 75L) return
+        lastEmitMsRef[0] = now
+        lastCommittedHexRef[0] = hex
+        currentOnColorSelected(color)
+    }
 
     LaunchedEffect(selectedColor) {
-        if (!isDragging && selectedColor.toThemeHex() != hsv.toColor().toThemeHex()) {
+        val externalHex = selectedColor.toThemeHex()
+        lastCommittedHexRef[0] = externalHex
+        if (!isDragging && externalHex != hsv.toColor().toThemeHex()) {
             hsv = selectedColor.toHsv()
-            hexValue = selectedColor.toThemeHex()
+            hexValue = externalHex
         }
     }
+
+    val displayColor = if (isDragging) hsv.toColor() else selectedColor
+    val isHexError = hexValue.isNotEmpty() && hexValue.toThemeColorOrNull() == null
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(6.dp))
-                .clickable { expanded = !expanded }
+                .clickable { setExpanded(!expanded) }
                 .padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -527,7 +483,7 @@ private fun CustomThemeColorPicker(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "${selectedColor.toThemeHex()} \u00B7 Tap to open HSV & Hex tuner",
+                    text = "${displayColor.toThemeHex()} \u00B7 Tap to adjust color",
                     fontSize = 11.sp,
                     color = TextSecondary,
                     fontFamily = FontFamily.Monospace
@@ -543,7 +499,7 @@ private fun CustomThemeColorPicker(
                         .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                         .padding(3.dp)
                         .clip(CircleShape)
-                        .background(selectedColor)
+                        .background(displayColor)
                 )
                 Icon(
                     imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
@@ -554,41 +510,42 @@ private fun CustomThemeColorPicker(
             }
         }
 
-        // Quick preset circles
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OmniQuickAccentColor.entries.forEach { option ->
-                val selected = option.color.toThemeHex() == selectedColor.toThemeHex()
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .semantics { contentDescription = option.label }
-                        .border(
-                            width = if (selected) 2.dp else 0.8.dp,
-                            color = if (selected) Color.White else Color.White.copy(alpha = 0.16f),
-                            shape = CircleShape
-                        )
-                        .padding(3.dp)
-                        .clip(CircleShape)
-                        .background(option.color)
-                        .clickable {
-                            hsv = option.color.toHsv()
-                            hexValue = option.color.toThemeHex()
-                            onColorSelected(option.color)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (selected) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = null,
-                            tint = if (option.color.luminance() > 0.52f) Color.Black else Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
+        if (showQuickPresets) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OmniQuickAccentColor.entries.forEach { option ->
+                    val selected = option.color.toThemeHex() == displayColor.toThemeHex()
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .semantics { contentDescription = option.label }
+                            .border(
+                                width = if (selected) 2.dp else 0.8.dp,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.16f),
+                                shape = CircleShape
+                            )
+                            .padding(3.dp)
+                            .clip(CircleShape)
+                            .background(option.color)
+                            .clickable {
+                                hsv = option.color.toHsv()
+                                hexValue = option.color.toThemeHex()
+                                commitColor(option.color, force = true)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = if (option.color.luminance() > 0.52f) Color.Black else Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -603,41 +560,55 @@ private fun CustomThemeColorPicker(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                SaturationValuePicker(
+                CircularHsvColorWheel(
                     hsv = hsv,
-                    onDragStateChange = { dragging -> isDragging = dragging },
+                    onDragStateChange = { dragging ->
+                        isDragging = dragging
+                        if (!dragging) {
+                            commitColor(hsv.toColor(), force = true)
+                        }
+                    },
                     onHsvChanged = { updated ->
                         hsv = updated
                         val c = updated.toColor()
                         hexValue = c.toThemeHex()
-                        onColorSelected(c)
+                        commitColor(c, force = false)
                     }
                 )
-                HuePicker(
-                    hue = hsv.hue,
-                    onDragStateChange = { dragging -> isDragging = dragging },
-                    onHueChanged = { hue ->
-                        val updated = hsv.copy(hue = hue)
+                BrightnessPicker(
+                    hsv = hsv,
+                    onDragStateChange = { dragging ->
+                        isDragging = dragging
+                        if (!dragging) {
+                            commitColor(hsv.toColor(), force = true)
+                        }
+                    },
+                    onValueChanged = { value ->
+                        val updated = hsv.copy(value = value)
                         hsv = updated
                         val c = updated.toColor()
                         hexValue = c.toThemeHex()
-                        onColorSelected(c)
+                        commitColor(c, force = false)
                     }
                 )
                 OutlinedTextField(
                     value = hexValue,
                     onValueChange = { input ->
-                        val normalized = input.take(7).uppercase()
-                        hexValue = normalized
-                        normalized.toThemeColorOrNull()?.let { parsed ->
+                        val sanitized = sanitizeHexInput(input)
+                        hexValue = sanitized
+                        sanitized.toThemeColorOrNull()?.let { parsed ->
                             hsv = parsed.toHsv()
-                            onColorSelected(parsed)
+                            commitColor(parsed, force = true)
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Hex Color (#RRGGBB)", fontSize = 11.5.sp) },
-                    placeholder = { Text("#E8C26A") },
+                    isError = isHexError,
+                    label = { Text("Hex color", fontSize = 11.5.sp) },
+                    placeholder = { Text(placeholderHex) },
+                    supportingText = if (isHexError) {
+                        { Text("Enter a 6-digit hex code like $placeholderHex", fontSize = 11.sp) }
+                    } else null,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = AccentGold,
                         unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
@@ -651,165 +622,3 @@ private fun CustomThemeColorPicker(
     }
 }
 
-@Composable
-private fun SaturationValuePicker(
-    hsv: HsvColor,
-    onDragStateChange: (Boolean) -> Unit,
-    onHsvChanged: (HsvColor) -> Unit
-) {
-    val currentHsv by rememberUpdatedState(hsv)
-    val currentOnHsvChanged by rememberUpdatedState(onHsvChanged)
-    val currentOnDragState by rememberUpdatedState(onDragStateChange)
-
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(168.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    currentOnDragState(true)
-                    val w = size.width.toFloat().coerceAtLeast(1f)
-                    val h = size.height.toFloat().coerceAtLeast(1f)
-                    fun emitAt(pos: Offset) {
-                        currentOnHsvChanged(
-                            currentHsv.copy(
-                                saturation = (pos.x / w).coerceIn(0f, 1f),
-                                value = (1f - pos.y / h).coerceIn(0f, 1f)
-                            )
-                        )
-                    }
-                    emitAt(down.position)
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                                ?: break
-                            if (!change.pressed) {
-                                change.consume()
-                                break
-                            }
-                            change.consume()
-                            emitAt(change.position)
-                        }
-                    } finally {
-                        currentOnDragState(false)
-                    }
-                }
-            }
-    ) {
-        drawRect(
-            brush = Brush.horizontalGradient(
-                listOf(Color.White, HsvColor(hsv.hue, 1f, 1f).toColor())
-            )
-        )
-        drawRect(
-            brush = Brush.verticalGradient(listOf(Color.Transparent, Color.Black))
-        )
-        val cx = hsv.saturation.coerceIn(0f, 1f) * size.width
-        val cy = (1f - hsv.value.coerceIn(0f, 1f)) * size.height
-        val liveColor = hsv.toColor()
-        drawCircle(
-            color = Color.Black.copy(alpha = 0.72f),
-            radius = 9.5.dp.toPx(),
-            center = Offset(cx, cy),
-            style = Stroke(width = 2.dp.toPx())
-        )
-        drawCircle(
-            color = liveColor,
-            radius = 7.dp.toPx(),
-            center = Offset(cx, cy)
-        )
-        drawCircle(
-            color = Color.White,
-            radius = 8.dp.toPx(),
-            center = Offset(cx, cy),
-            style = Stroke(width = 2.dp.toPx())
-        )
-    }
-}
-
-@Composable
-private fun HuePicker(
-    hue: Float,
-    onDragStateChange: (Boolean) -> Unit,
-    onHueChanged: (Float) -> Unit
-) {
-    val currentOnHueChanged by rememberUpdatedState(onHueChanged)
-    val currentOnDragState by rememberUpdatedState(onDragStateChange)
-
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(30.dp)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    currentOnDragState(true)
-                    val w = size.width.toFloat().coerceAtLeast(1f)
-                    fun emitHue(x: Float) {
-                        currentOnHueChanged((x / w).coerceIn(0f, 1f) * 359.9f)
-                    }
-                    emitHue(down.position.x)
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                                ?: break
-                            if (!change.pressed) {
-                                change.consume()
-                                break
-                            }
-                            change.consume()
-                            emitHue(change.position.x)
-                        }
-                    } finally {
-                        currentOnDragState(false)
-                    }
-                }
-            }
-    ) {
-        val trackHeight = 16.dp.toPx()
-        val trackTop = (size.height - trackHeight) / 2f
-        val radius = 6.dp.toPx()
-        drawRoundRect(
-            brush = Brush.horizontalGradient(
-                listOf(
-                    Color.Red,
-                    Color.Yellow,
-                    Color.Green,
-                    Color.Cyan,
-                    Color.Blue,
-                    Color.Magenta,
-                    Color.Red
-                )
-            ),
-            topLeft = Offset(0f, trackTop),
-            size = Size(size.width, trackHeight),
-            cornerRadius = CornerRadius(radius, radius)
-        )
-        val markerX = (hue / 360f).coerceIn(0f, 1f) * size.width
-        val pureHueColor = HsvColor(hue, 1f, 1f).toColor()
-        drawCircle(
-            color = Color.Black.copy(alpha = 0.72f),
-            radius = 9.5.dp.toPx(),
-            center = Offset(markerX, size.height / 2f)
-        )
-        drawCircle(
-            color = pureHueColor,
-            radius = 8.dp.toPx(),
-            center = Offset(markerX, size.height / 2f)
-        )
-        drawCircle(
-            color = Color.White,
-            radius = 8.dp.toPx(),
-            center = Offset(markerX, size.height / 2f),
-            style = Stroke(width = 2.dp.toPx())
-        )
-    }
-}

@@ -4,6 +4,7 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Custom Splash Colour:** Startup splash colour now has a Custom option with circular colour wheel, brightness slider and hex input; duplicate Cyan preset removed (existing Cyan picks keep their colour as Custom).
 - **Easy Fixes: Blue Splash, Dictionary Choice, Audiobook Bar Close, Footer Clearance, Artwork Refresh:**
   - **Startup splash is blue by default** (custom splash colours kept; "Match" is now its own option).
   - **Dict. button choice:** new reader setting to Google "define + word" instead of Wiktionary (off by default).
