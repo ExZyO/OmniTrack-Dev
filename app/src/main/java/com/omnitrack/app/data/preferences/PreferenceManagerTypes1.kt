@@ -367,6 +367,8 @@ data class InstalledCatalogAddon(
 )
 
 
+@Immutable
+@Serializable
 data class CatalogAddonsSettings(
     val addons: List<InstalledCatalogAddon> = emptyList(),
     val useAddonsForDetailsMeta: Boolean = true,
