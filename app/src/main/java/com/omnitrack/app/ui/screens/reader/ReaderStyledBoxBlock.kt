@@ -32,6 +32,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -287,6 +288,8 @@ internal fun ReaderStyledBoxBlock(
 
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var textRootPos by remember { mutableStateOf(Offset.Zero) }
+    val boxTextMeasurer = rememberTextMeasurer()
+    val boxDynamicBgCache = remember { DynamicTextBgLayoutCache() }
     val latestSelectionProvider by rememberUpdatedState(selectionProvider)
     val latestTtsSentenceProvider by rememberUpdatedState(ttsSentenceRangeProvider)
     val latestTtsWordProvider by rememberUpdatedState(ttsWordRangeProvider)
@@ -408,7 +411,9 @@ internal fun ReaderStyledBoxBlock(
                         ttsSentenceRange = latestTtsSentenceProvider(),
                         ttsWordRange = latestTtsWordProvider(),
                         ttsHighlightColor = ttsHighlightColor,
-                        isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor)
+                        isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor),
+                        textMeasurer = boxTextMeasurer,
+                        dynamicBgCache = boxDynamicBgCache
                     )
                 }
                 .pointerInput(blockIndex, combinedText) {

@@ -9,6 +9,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -16,6 +17,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -158,6 +161,185 @@ internal fun buildCompositedHighlightSegments(
     return result
 }
 
+/**
+ * Builds a metric-identical `AnnotatedString` with transparent glyphs and a single
+ * `SpanStyle(background)` on `[rangeStart, rangeEnd)` so Android's `TextLine.draw()` paints
+ * active selection, TTS sentence fills, and TTS word fills at 0.0px glyph-exact bounds on
+ * justified, indented, and hyphenated lines (never dropping line-final words).
+ */
+internal fun buildTextBgOverlayAnnotated(
+    baseAnnotated: AnnotatedString,
+    rangeStart: Int,
+    rangeEnd: Int,
+    bgColor: Color
+): AnnotatedString {
+    val len = baseAnnotated.length
+    val s = rangeStart.coerceIn(0, len)
+    val e = rangeEnd.coerceIn(s, len)
+    return buildAnnotatedString {
+        append(baseAnnotated.text)
+        baseAnnotated.paragraphStyles.forEach { p ->
+            addStyle(p.item, p.start.coerceIn(0, len), p.end.coerceIn(0, len))
+        }
+        baseAnnotated.spanStyles.forEach { sp ->
+            val st = sp.item
+            val hasMetrics = st.fontSize != TextUnit.Unspecified ||
+                st.fontWeight != null ||
+                st.fontStyle != null ||
+                st.fontSynthesis != null ||
+                st.fontFamily != null ||
+                st.fontFeatureSettings != null ||
+                st.letterSpacing != TextUnit.Unspecified ||
+                st.baselineShift != null ||
+                st.textGeometricTransform != null ||
+                st.localeList != null
+            if (hasMetrics) {
+                addStyle(
+                    SpanStyle(
+                        fontSize = st.fontSize,
+                        fontWeight = st.fontWeight,
+                        fontStyle = st.fontStyle,
+                        fontSynthesis = st.fontSynthesis,
+                        fontFamily = st.fontFamily,
+                        fontFeatureSettings = st.fontFeatureSettings,
+                        letterSpacing = st.letterSpacing,
+                        baselineShift = st.baselineShift,
+                        textGeometricTransform = st.textGeometricTransform,
+                        localeList = st.localeList
+                    ),
+                    sp.start.coerceIn(0, len),
+                    sp.end.coerceIn(0, len)
+                )
+            }
+        }
+        addStyle(SpanStyle(color = Color.Transparent), 0, len)
+        if (e > s) {
+            addStyle(SpanStyle(background = bgColor), s, e)
+        }
+    }
+}
+
+private class SingleRangeTextBgSlot {
+    private var lastBase: TextLayoutResult? = null
+    private var lastStart: Int = -1
+    private var lastEnd: Int = -1
+    private var lastBgArgb: Int = 0
+    private var cachedLayout: TextLayoutResult? = null
+
+    fun resolve(
+        baseLayout: TextLayoutResult,
+        start: Int,
+        end: Int,
+        bgColor: Color,
+        textMeasurer: TextMeasurer
+    ): TextLayoutResult? {
+        val baseAnnotated = baseLayout.layoutInput.text
+        val len = baseAnnotated.length
+        val s = start.coerceIn(0, len)
+        val e = end.coerceIn(s, len)
+        if (e <= s) return null
+        val bgArgb = bgColor.toArgb()
+        if (lastBase === baseLayout && lastStart == s && lastEnd == e && lastBgArgb == bgArgb) {
+            return cachedLayout
+        }
+        val overlayAnn = buildTextBgOverlayAnnotated(baseAnnotated, s, e, bgColor)
+        val inp = baseLayout.layoutInput
+        val measured = runCatching {
+            textMeasurer.measure(
+                text = overlayAnn,
+                style = inp.style.copy(
+                    color = Color.Transparent,
+                    background = Color.Unspecified,
+                    textDecoration = TextDecoration.None
+                ),
+                overflow = inp.overflow,
+                softWrap = inp.softWrap,
+                maxLines = inp.maxLines,
+                constraints = inp.constraints,
+                layoutDirection = inp.layoutDirection,
+                density = inp.density,
+                fontFamilyResolver = inp.fontFamilyResolver
+            )
+        }.getOrNull() ?: return null
+        lastBase = baseLayout
+        lastStart = s
+        lastEnd = e
+        lastBgArgb = bgArgb
+        cachedLayout = measured
+        return measured
+    }
+}
+
+/**
+ * Per-block draw-phase cache holding separate measured `TextLayoutResult` overlays for TTS
+ * sentence, TTS spoken word, and active selection so 120Hz handle dragging and Read Aloud
+ * ticks repaint without recomposition or redundant measurements.
+ */
+internal class DynamicTextBgLayoutCache {
+    private val ttsSentenceSlot = SingleRangeTextBgSlot()
+    private val ttsWordSlot = SingleRangeTextBgSlot()
+    private val selectionSlot = SingleRangeTextBgSlot()
+
+    fun resolveTtsSentence(
+        baseLayout: TextLayoutResult,
+        start: Int,
+        end: Int,
+        bgColor: Color,
+        textMeasurer: TextMeasurer
+    ): TextLayoutResult? = ttsSentenceSlot.resolve(baseLayout, start, end, bgColor, textMeasurer)
+
+    fun resolveTtsWord(
+        baseLayout: TextLayoutResult,
+        start: Int,
+        end: Int,
+        bgColor: Color,
+        textMeasurer: TextMeasurer
+    ): TextLayoutResult? = ttsWordSlot.resolve(baseLayout, start, end, bgColor, textMeasurer)
+
+    fun resolveSelection(
+        baseLayout: TextLayoutResult,
+        start: Int,
+        end: Int,
+        bgColor: Color,
+        textMeasurer: TextMeasurer
+    ): TextLayoutResult? = selectionSlot.resolve(baseLayout, start, end, bgColor, textMeasurer)
+}
+
+/**
+ * Pure JVM-testable horizontal justification mapper: on Android `StaticLayout` with
+ * `JUSTIFICATION_MODE_INTER_WORD`, `getPathForRange`/`getBoundingBox` can report unjustified
+ * x-coordinates narrower than `getLineRight(line) - getLineLeft(line)`. When the justified line
+ * spans more than 2.5px wider than the unjustified span, linearly map `[unjustLineLeft, unjustLineRight]`
+ * onto `[actualLineLeft, actualLineRight]` (snapping start/end segments to exact line edges).
+ */
+internal fun scaleUnjustifiedHorizontalRange(
+    segLeft: Float,
+    segRight: Float,
+    unjustLineLeft: Float,
+    unjustLineRight: Float,
+    actualLineLeft: Float,
+    actualLineRight: Float,
+    isAtLineStart: Boolean,
+    isAtLineEnd: Boolean
+): Pair<Float, Float> {
+    val actualSpan = actualLineRight - actualLineLeft
+    val unjustSpan = unjustLineRight - unjustLineLeft
+    if (actualSpan <= 1f || unjustSpan <= 1f) return segLeft to segRight
+    if (actualSpan - unjustSpan <= 2.5f) return segLeft to segRight
+    val scale = actualSpan / unjustSpan
+    val mappedLeft = if (isAtLineStart) {
+        actualLineLeft
+    } else {
+        (actualLineLeft + (segLeft - unjustLineLeft) * scale).coerceIn(actualLineLeft, actualLineRight)
+    }
+    val mappedRight = if (isAtLineEnd) {
+        actualLineRight
+    } else {
+        (actualLineLeft + (segRight - unjustLineLeft) * scale).coerceIn(mappedLeft, actualLineRight)
+    }
+    return mappedLeft to mappedRight
+}
+
 internal fun DrawScope.drawHighlightsSelectionAndTts(
     layout: TextLayoutResult,
     textLength: Int,
@@ -170,7 +352,9 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
     ttsWordRange: IntRange?,
     ttsHighlightColor: Color,
     skipSavedHighlightFills: Boolean = false,
-    isDarkCanvas: Boolean = true
+    isDarkCanvas: Boolean = true,
+    textMeasurer: TextMeasurer? = null,
+    dynamicBgCache: DynamicTextBgLayoutCache? = null
 ) {
     if (textLength <= 0 || layout.lineCount <= 0) return
     val cornerRadiusPx = 4.dp.toPx()
@@ -241,25 +425,39 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
         }
     }
 
-    // 2. Active TTS sentence background
+    // 2. Active TTS sentence background (TextLine.draw() overlay for 0.0px justified parity)
     if (ttsSentenceRange != null && !ttsSentenceRange.isEmpty()) {
         val ts = (ttsSentenceRange.first + offsetShift).coerceIn(0, textLength)
         val te = (ttsSentenceRange.last + 1 + offsetShift).coerceIn(ts, textLength)
         if (te > ts) {
-            drawPerLineRoundedHighlight(layout, ts, te, ttsHighlightColor, cornerRadiusPx, padHPx, padVPx)
+            val ttsSentLayout = if (textMeasurer != null && dynamicBgCache != null) {
+                dynamicBgCache.resolveTtsSentence(layout, ts, te, ttsHighlightColor, textMeasurer)
+            } else null
+            if (ttsSentLayout != null) {
+                drawText(textLayoutResult = ttsSentLayout)
+            } else {
+                drawPerLineRoundedHighlight(layout, ts, te, ttsHighlightColor, cornerRadiusPx, padHPx, padVPx)
+            }
         }
     }
 
-    // 3. Active TTS spoken word background
+    // 3. Active TTS spoken word background (TextLine.draw() overlay for 0.0px justified parity)
     if (ttsWordRange != null && !ttsWordRange.isEmpty()) {
         val ws = (ttsWordRange.first + offsetShift).coerceIn(0, textLength)
         val we = (ttsWordRange.last + 1 + offsetShift).coerceIn(ws, textLength)
         if (we > ws) {
-            drawPerLineRoundedHighlight(layout, ws, we, TTS_WORD_ACTIVE_TEAL, cornerRadiusPx, padHPx, padVPx)
+            val ttsWordLayout = if (textMeasurer != null && dynamicBgCache != null) {
+                dynamicBgCache.resolveTtsWord(layout, ws, we, TTS_WORD_ACTIVE_TEAL, textMeasurer)
+            } else null
+            if (ttsWordLayout != null) {
+                drawText(textLayoutResult = ttsWordLayout)
+            } else {
+                drawPerLineRoundedHighlight(layout, ws, we, TTS_WORD_ACTIVE_TEAL, cornerRadiusPx, padHPx, padVPx)
+            }
         }
     }
 
-    // 4. Active selection (on top of saved highlights & TTS)
+    // 4. Active selection (TextLine.draw() overlay on top of saved highlights & TTS)
     val sel = activeSelection?.takeIf { blockIndex in it.blockIndex..it.endBlockIndex } ?: return
     val rawS = if (blockIndex == sel.blockIndex) sel.startOffset else 0
     val rawE = if (blockIndex == sel.endBlockIndex) sel.endBlockOffset else rawTextLength
@@ -268,22 +466,31 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
     if (e <= s) return
     val selColor = Color(sel.colorArgb)
     val selStyle = if (sel.style == "SOLID") "HIGHLIGHT" else sel.style
+    val selFillAlpha = when (selStyle) {
+        "UNDERLINE" -> 0.16f
+        "WAVY" -> 0.14f
+        "STRIKE" -> 0.16f
+        else -> 0.78f
+    }
+    val selBgLayout = if (textMeasurer != null && dynamicBgCache != null) {
+        dynamicBgCache.resolveSelection(
+            baseLayout = layout,
+            start = s,
+            end = e,
+            bgColor = selColor.copy(alpha = selFillAlpha),
+            textMeasurer = textMeasurer
+        )
+    } else null
+    if (selBgLayout != null) {
+        drawText(textLayoutResult = selBgLayout)
+    } else {
+        drawPerLineRoundedHighlight(layout, s, e, selColor.copy(alpha = selFillAlpha), cornerRadiusPx, padHPx, padVPx)
+    }
     when (selStyle) {
-        "UNDERLINE" -> {
-            drawPerLineRoundedHighlight(layout, s, e, selColor.copy(alpha = 0.16f), cornerRadiusPx, padHPx, padVPx)
-            drawPerLineUnderlineOrStrike(layout, s, e, selColor, isStrike = false, strokeWidthPx = 2.dp.toPx())
-        }
-        "WAVY" -> {
-            drawPerLineRoundedHighlight(layout, s, e, selColor.copy(alpha = 0.14f), cornerRadiusPx, padHPx, padVPx)
-            drawWavyUnderline(layout, s, e, selColor)
-        }
-        "STRIKE" -> {
-            drawPerLineRoundedHighlight(layout, s, e, selColor.copy(alpha = 0.16f), cornerRadiusPx, padHPx, padVPx)
-            drawPerLineUnderlineOrStrike(layout, s, e, selColor, isStrike = true, strokeWidthPx = 2.dp.toPx())
-        }
-        else -> {
-            drawPerLineRoundedHighlight(layout, s, e, selColor.copy(alpha = 0.78f), cornerRadiusPx, padHPx, padVPx)
-        }
+        "UNDERLINE" -> drawPerLineUnderlineOrStrike(layout, s, e, selColor, isStrike = false, strokeWidthPx = 2.dp.toPx())
+        "WAVY" -> drawWavyUnderline(layout, s, e, selColor)
+        "STRIKE" -> drawPerLineUnderlineOrStrike(layout, s, e, selColor, isStrike = true, strokeWidthPx = 2.dp.toPx())
+        else -> Unit
     }
 }
 
@@ -422,6 +629,9 @@ internal fun measureLineSegmentHorizontalBounds(
     // includes a vertex at x=0 on line+1, collapsing pathBounds.left to 0 (highlighting the
     // entire first line!). Guard both by checking line crossing and verifying vertical bounds.
     val crossesNextLine = eExcl < textLength && layout.getLineForOffset(eExcl) != line
+    var rawLeft = Float.NaN
+    var rawRight = Float.NaN
+    var usedPath = false
     if (!crossesNextLine) {
         val pathBounds = runCatching { layout.getPathForRange(s, eExcl).getBounds() }.getOrNull()
         if (pathBounds != null &&
@@ -430,7 +640,9 @@ internal fun measureLineSegmentHorizontalBounds(
             pathBounds.top >= lineTop - 2f &&
             pathBounds.bottom <= lineBottom + 2f
         ) {
-            return pathBounds.left to pathBounds.right
+            rawLeft = pathBounds.left
+            rawRight = pathBounds.right
+            usedPath = true
         }
     } else if (eExcl - 1 > s) {
         val prefixBounds = runCatching { layout.getPathForRange(s, eExcl - 1).getBounds() }.getOrNull()
@@ -443,14 +655,62 @@ internal fun measureLineSegmentHorizontalBounds(
         ) {
             val left = minOf(prefixBounds.left, lastBox.left)
             val right = maxOf(prefixBounds.right, lastBox.right)
-            if (right > left + 0.5f) return left to right
+            if (right > left + 0.5f) {
+                rawLeft = left
+                rawRight = right
+            }
         }
     }
-    val sBox = runCatching { layout.getBoundingBox(s) }.getOrNull() ?: return null
-    val eBox = runCatching { layout.getBoundingBox(eExcl - 1) }.getOrNull() ?: return null
-    val left = minOf(sBox.left, eBox.left)
-    val right = maxOf(sBox.right, eBox.right)
-    return if (right > left) left to right else null
+    if (rawLeft.isNaN() || rawRight.isNaN() || rawRight <= rawLeft) {
+        val sBox = runCatching { layout.getBoundingBox(s) }.getOrNull() ?: return null
+        val eBox = runCatching { layout.getBoundingBox(eExcl - 1) }.getOrNull() ?: return null
+        rawLeft = minOf(sBox.left, eBox.left)
+        rawRight = maxOf(sBox.right, eBox.right)
+        if (rawRight <= rawLeft) return null
+    }
+    // Correct unjustified StaticLayout getPathForRange/getBoundingBox coordinates on justified lines
+    // so multi-line segments never stop 1-2 words short of the right margin.
+    val lineStart = layout.getLineStart(line).coerceIn(0, textLength - 1)
+    val visEndExcl = layout.getLineEnd(line, visibleEnd = true).coerceIn(lineStart, textLength)
+    val rawEndExcl = layout.getLineEnd(line, visibleEnd = false).coerceIn(lineStart, textLength)
+    val lastVis = ((if (visEndExcl > lineStart) visEndExcl else rawEndExcl) - 1).coerceIn(lineStart, textLength - 1)
+    val actualLineLeft = layout.getLineLeft(line)
+    val actualLineRight = layout.getLineRight(line)
+    var unjustLeft = Float.NaN
+    var unjustRight = Float.NaN
+    if (usedPath) {
+        val fullEndExcl = (lastVis + 1).coerceIn(lineStart + 1, textLength)
+        val fullCrosses = fullEndExcl < textLength && layout.getLineForOffset(fullEndExcl) != line
+        if (!fullCrosses) {
+            val fullPath = runCatching { layout.getPathForRange(lineStart, fullEndExcl).getBounds() }.getOrNull()
+            if (fullPath != null && !fullPath.isEmpty && fullPath.top >= lineTop - 2f && fullPath.bottom <= lineBottom + 2f) {
+                unjustLeft = fullPath.left
+                unjustRight = fullPath.right
+            }
+        }
+    }
+    if (unjustLeft.isNaN() || unjustRight.isNaN()) {
+        val lsBox = runCatching { layout.getBoundingBox(lineStart) }.getOrNull()
+        val leBox = runCatching { layout.getBoundingBox(lastVis) }.getOrNull()
+        if (lsBox != null && leBox != null) {
+            unjustLeft = minOf(lsBox.left, leBox.left)
+            unjustRight = maxOf(lsBox.right, leBox.right)
+        }
+    }
+    if (!unjustLeft.isNaN() && !unjustRight.isNaN()) {
+        val (scaledL, scaledR) = scaleUnjustifiedHorizontalRange(
+            segLeft = rawLeft,
+            segRight = rawRight,
+            unjustLineLeft = unjustLeft,
+            unjustLineRight = unjustRight,
+            actualLineLeft = actualLineLeft,
+            actualLineRight = actualLineRight,
+            isAtLineStart = s <= lineStart,
+            isAtLineEnd = (eExcl - 1) >= lastVis
+        )
+        if (scaledR > scaledL) return scaledL to scaledR
+    }
+    return rawLeft to rawRight
 }
 
 internal fun distanceToRect(point: Offset, rect: Rect): Float {

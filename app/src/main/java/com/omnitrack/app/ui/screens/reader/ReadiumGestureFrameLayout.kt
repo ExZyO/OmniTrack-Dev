@@ -47,7 +47,7 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
     var onUserScrolled: (() -> Unit)? = null
     var onJsSelectionChanging: (() -> Unit)? = null
     var onJsSelectionChanged: ((String) -> Unit)? = null
-    var onJsSelectionDragEdge: ((Int, Float, Float, Float, String) -> Unit)? = null
+    var onJsSelectionDragEdge: ((Int, Float, Float, Float, String, String) -> Unit)? = null
     var onJsScrollProgress: ((Double) -> Unit)? = null
     var isSelectionHandleDragging: () -> Boolean = { false }
     var jsAtTopSnapshot: () -> Boolean = { false }
@@ -87,8 +87,8 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
         onChanging = { onJsSelectionChanging?.invoke() },
         onChanged = { payload -> onJsSelectionChanged?.invoke(payload) },
         onScrollProg = { prog -> onJsScrollProgress?.invoke(prog) },
-        onDragEdge = { dir, prox, xf, yf, movedEnd ->
-            onJsSelectionDragEdge?.invoke(dir, prox, xf, yf, movedEnd)
+        onDragEdge = { dir, prox, xf, yf, movedEnd, diag ->
+            onJsSelectionDragEdge?.invoke(dir, prox, xf, yf, movedEnd, diag)
         }
     )
 
@@ -512,6 +512,17 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
      * ViewPager2 pages keep their WebViews shown but off-center, so the
      * centered one wins. Null when no WebView qualifies.
      */
+    /** Native Android WebView scroll fallback when JS window.scrollBy is throttled during handle drag. */
+    internal fun scrollActiveWebViewByPx(dyPx: Int): Boolean {
+        if (dyPx == 0) return false
+        val wv = findCenteredShownWebView() ?: return false
+        val dir = if (dyPx > 0) 1 else -1
+        if (!wv.canScrollVertically(dir)) return false
+        val before = wv.scrollY
+        wv.scrollBy(0, dyPx)
+        return wv.scrollY != before
+    }
+
     private fun findCenteredShownWebView(): WebView? {
         val candidates = mutableListOf<WebView>()
         collectShownWebViews(this, candidates)

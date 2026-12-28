@@ -325,6 +325,8 @@ private fun DropCapInteractiveSegment(
 ) {
     var segLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var segRootPos by remember { mutableStateOf(Offset.Zero) }
+    val segTextMeasurer = rememberTextMeasurer()
+    val segDynamicBgCache = remember { DynamicTextBgLayoutCache() }
     val latestSelectionProvider by rememberUpdatedState(selectionProvider)
     val latestTtsSentenceProvider by rememberUpdatedState(ttsSentenceRangeProvider)
     val latestTtsWordProvider by rememberUpdatedState(ttsWordRangeProvider)
@@ -368,7 +370,9 @@ private fun DropCapInteractiveSegment(
                     ttsSentenceRange = latestTtsSentenceProvider(),
                     ttsWordRange = latestTtsWordProvider(),
                     ttsHighlightColor = ttsHighlightColor,
-                    isDarkCanvas = isDarkCanvas
+                    isDarkCanvas = isDarkCanvas,
+                    textMeasurer = segTextMeasurer,
+                    dynamicBgCache = segDynamicBgCache
                 )
             }
             .pointerInput(blockIndex, fullRawText, rawStartOffset) {

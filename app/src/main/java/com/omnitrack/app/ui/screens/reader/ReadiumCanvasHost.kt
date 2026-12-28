@@ -75,6 +75,7 @@ import com.omnitrack.app.data.reader.ReadiumEpubEngine
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import com.omnitrack.app.data.reader.ReadiumParityLogic
 import com.omnitrack.app.data.reader.ReadiumTransformConfig
+import com.omnitrack.app.util.AppLogger
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -525,14 +526,31 @@ class ReadiumReaderController {
         xFrac: Float,
         yFrac: Float,
         movedEnd: String
-    ): Boolean {
+    ): String {
         lastProgrammaticScrollMs = System.currentTimeMillis()
         val endArg = if (movedEnd == "start") "'start'" else "'end'"
-        val res = evaluateJs(
+        val raw = evaluateJs(
             "(function(){return (typeof window.__otAutoScrollExtend==='function')" +
                 "?window.__otAutoScrollExtend($stepPx,$xFrac,$yFrac,$endArg):'miss';})()"
+        )
+        return runCatching {
+            if (raw.isNullOrBlank() || raw == "null") "miss"
+            else (JSONTokener(raw).nextValue() as? String) ?: raw.trim('"')
+        }.getOrDefault("miss")
+    }
+
+    suspend fun extendSelectionAtJs(
+        xFrac: Float,
+        yFrac: Float,
+        movedEnd: String,
+        dir: Int
+    ): Boolean {
+        val endArg = if (movedEnd == "start") "'start'" else "'end'"
+        val res = evaluateJs(
+            "(function(){return (typeof window.__otExtendSelectionAt==='function')" +
+                "?String(window.__otExtendSelectionAt($xFrac,$yFrac,$endArg,$dir)):'0';})()"
         ).orEmpty()
-        return res.contains("ok")
+        return res.contains("1")
     }
 
     /**
@@ -1598,6 +1616,22 @@ fun ReadiumCanvasHost(
     }
 
     var gestureFrameRef by remember { mutableStateOf<ReadiumGestureFrameLayout?>(null) }
+    val bridgeOnChangingRef = remember { java.util.concurrent.atomic.AtomicReference<() -> Unit>({}) }
+    val bridgeOnChangedRef = remember { java.util.concurrent.atomic.AtomicReference<(String) -> Unit>({}) }
+    val bridgeOnScrollProgRef = remember { java.util.concurrent.atomic.AtomicReference<(Double) -> Unit>({}) }
+    val bridgeOnDragEdgeRef = remember {
+        java.util.concurrent.atomic.AtomicReference<(Int, Float, Float, Float, String, String) -> Unit>({ _, _, _, _, _, _ -> })
+    }
+    val hostSelectionBridge = remember {
+        OmniTrackSelectionBridge(
+            onChanging = { bridgeOnChangingRef.get().invoke() },
+            onChanged = { payload -> bridgeOnChangedRef.get().invoke(payload) },
+            onScrollProg = { prog -> bridgeOnScrollProgRef.get().invoke(prog) },
+            onDragEdge = { dir, prox, xf, yf, movedEnd, diag ->
+                bridgeOnDragEdgeRef.get().invoke(dir, prox, xf, yf, movedEnd, diag)
+            }
+        )
+    }
     val swipeOffsetX = remember { Animatable(0f) }
     val swipeAlpha = remember { Animatable(1f) }
 
@@ -2002,10 +2036,9 @@ fun ReadiumCanvasHost(
                     decorationTemplates = buildOmniTrackDecorationTemplates(
                         isDarkCanvas = isDarkBackground(effectiveBgState.value, settingsState.value)
                     )
-                    // Registered before loadUrl() on every chapter WebView.
-                    gestureFrameRef?.selectionBridge?.let { bridge ->
-                        registerJavascriptInterface("OmniTrackSelectionBridge") { _ -> bridge }
-                    }
+                    // Registered unconditionally before loadUrl() on every chapter WebView.
+                    AppLogger.d("ReadiumEdgeScroll", "registerJavascriptInterface OmniTrackSelectionBridge")
+                    registerJavascriptInterface("OmniTrackSelectionBridge") { _ -> hostSelectionBridge }
                     // Host already applies status/nav bar padding.
                     shouldApplyInsetsPadding = false
                     // First-party scroll-mode swipe lock (since
@@ -2490,30 +2523,41 @@ fun ReadiumCanvasHost(
     }
 
     SideEffect {
+        // Fires ONLY on onDestroyActionMode (selection dismissed), never on onGetContentRect.
         EmptySelectionActionModeCallback.onSelectionHandleReleased = {
             if (edgeScrollDir != 0 || controller.isDraggingSelectionHandle) {
-                stopSelectionEdgeAutoScroll(emitSettled = true)
+                AppLogger.d("ReadiumEdgeScroll", "stop reason=action_mode_destroyed")
+                stopSelectionEdgeAutoScroll(emitSettled = false)
             }
         }
-        gestureFrameRef?.onJsSelectionChanging = {
+        val handleChanging: () -> Unit = {
             controller.isDraggingSelectionHandle = true
             onSelectionChangingState.value()
         }
-        gestureFrameRef?.onJsSelectionDragEdge = { dir, prox, xf, yf, movedEnd ->
+        val handleDragEdge: (Int, Float, Float, Float, String, String) -> Unit = { dir, prox, xf, yf, movedEnd, diag ->
             lastEdgeDragEventMs = System.currentTimeMillis()
             if (dir != 0 && prox > 0f && settingsState.value.readiumScrollMode) {
+                val prevDir = edgeScrollDir
+                controller.selectionActive = true
                 controller.isDraggingSelectionHandle = true
                 edgeScrollDir = dir
                 edgeScrollProx = prox
                 edgeScrollXFrac = xf
                 edgeScrollYFrac = yf
                 edgeScrollMovedEnd = movedEnd
+                if (prevDir != dir) {
+                    AppLogger.d(
+                        "ReadiumEdgeScroll",
+                        "bridge edge dir=$dir prox=${"%.2f".format(prox)} xf=${"%.2f".format(xf)} yf=${"%.2f".format(yf)} end=$movedEnd $diag"
+                    )
+                }
             } else if (edgeScrollDir != 0) {
+                AppLogger.d("ReadiumEdgeScroll", "stop reason=dir_zero $diag")
                 edgeScrollDir = 0
                 edgeScrollProx = 0f
             }
         }
-        gestureFrameRef?.onJsSelectionChanged = { payload ->
+        val handleChanged: (String) -> Unit = { payload ->
             jsSelectionBridgeSeen = true
             if (edgeScrollDir == 0) {
                 controller.isDraggingSelectionHandle = false
@@ -2522,7 +2566,7 @@ fun ReadiumCanvasHost(
                 handleDecodedSelection(payload)
             }
         }
-        gestureFrameRef?.onJsScrollProgress = { liveProg ->
+        val handleScrollProg: (Double) -> Unit = { liveProg ->
             if (controller.landingRequest == null) {
                 refs.chapterProgression = liveProg
                 controller.chapterProgression = liveProg
@@ -2530,40 +2574,69 @@ fun ReadiumCanvasHost(
                 onLiveChapterProgressionState.value(liveProg)
             }
         }
+        bridgeOnChangingRef.set(handleChanging)
+        bridgeOnDragEdgeRef.set(handleDragEdge)
+        bridgeOnChangedRef.set(handleChanged)
+        bridgeOnScrollProgRef.set(handleScrollProg)
+        gestureFrameRef?.onJsSelectionChanging = handleChanging
+        gestureFrameRef?.onJsSelectionDragEdge = handleDragEdge
+        gestureFrameRef?.onJsSelectionChanged = handleChanged
+        gestureFrameRef?.onJsScrollProgress = handleScrollProg
     }
 
     // Smooth edge auto-scroll while dragging a Readium selection handle near viewport top/bottom.
     LaunchedEffect(navigatorState, edgeScrollDir) {
         if (navigatorState == null || edgeScrollDir == 0) return@LaunchedEffect
+        AppLogger.d("ReadiumEdgeScroll", "loop start dir=$edgeScrollDir prox=${"%.2f".format(edgeScrollProx)} end=$edgeScrollMovedEnd")
+        var tick = 0
         while (isActive && edgeScrollDir != 0) {
-            if (!settingsState.value.readiumScrollMode || !controller.selectionActive) {
+            if (!settingsState.value.readiumScrollMode) {
+                AppLogger.d("ReadiumEdgeScroll", "stop reason=not_scroll_mode")
                 stopSelectionEdgeAutoScroll(emitSettled = false)
                 break
             }
-            // Safety watchdog so a quirk in any WebView build can never runaway-scroll after release.
-            if (System.currentTimeMillis() - lastEdgeDragEventMs > 2500L) {
+            // Stop cleanly if finger is lifted straight off the edge without moving out of the zone.
+            val idleMs = System.currentTimeMillis() - lastEdgeDragEventMs
+            if (idleMs > 1800L) {
+                AppLogger.d("ReadiumEdgeScroll", "stop reason=idle_watchdog(${idleMs}ms) ticks=$tick")
                 stopSelectionEdgeAutoScroll(emitSettled = true)
                 break
             }
             val stepPx = computeReadiumEdgeScrollStep(
                 edgeDir = edgeScrollDir,
                 edgeProximity = edgeScrollProx,
-                minStepPx = 3.5f,
+                minStepPx = 4f,
                 maxStepPx = 18f
             )
             if (stepPx != 0.0) {
-                val moved = controller.autoScrollAndExtendSelectionJs(
+                val res = controller.autoScrollAndExtendSelectionJs(
                     stepPx = stepPx,
                     xFrac = edgeScrollXFrac,
                     yFrac = edgeScrollYFrac,
                     movedEnd = edgeScrollMovedEnd
                 )
-                if (!moved) {
+                tick++
+                if (tick == 1 || tick % 25 == 0) {
+                    AppLogger.d("ReadiumEdgeScroll", "tick=$tick step=${"%.1f".format(stepPx)} res=$res")
+                }
+                if (res.startsWith("stuck:")) {
+                    val density = gestureFrameRef?.resources?.displayMetrics?.density ?: 3f
+                    val nativeMoved = gestureFrameRef?.scrollActiveWebViewByPx((stepPx * density).roundToInt()) == true
+                    if (nativeMoved) {
+                        controller.extendSelectionAtJs(edgeScrollXFrac, edgeScrollYFrac, edgeScrollMovedEnd, edgeScrollDir)
+                        if (tick == 1) AppLogger.d("ReadiumEdgeScroll", "native WebView.scrollBy fallback moved")
+                    } else {
+                        AppLogger.d("ReadiumEdgeScroll", "stop reason=$res(native_stuck)")
+                        stopSelectionEdgeAutoScroll(emitSettled = true)
+                        break
+                    }
+                } else if (!res.startsWith("ok:")) {
+                    AppLogger.d("ReadiumEdgeScroll", "stop reason=$res ticks=$tick")
                     stopSelectionEdgeAutoScroll(emitSettled = true)
                     break
                 }
             }
-            delay(24L)
+            delay(28L)
         }
     }
 
@@ -2803,6 +2876,10 @@ fun ReadiumCanvasHost(
                             onCommitTtsScrubState.value()
                         }
                         wrapper.onUserTouchDown = {
+                            if (edgeScrollDir != 0) {
+                                AppLogger.d("ReadiumEdgeScroll", "stop reason=touch_down")
+                                stopSelectionEdgeAutoScroll(emitSettled = false)
+                            }
                             controller.cancelLanding()
                             dismissCover()
                         }

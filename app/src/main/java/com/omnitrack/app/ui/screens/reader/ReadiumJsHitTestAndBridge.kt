@@ -175,7 +175,7 @@ internal class OmniTrackSelectionBridge(
     private val onChanging: () -> Unit,
     private val onChanged: (String) -> Unit,
     private val onScrollProg: (Double) -> Unit,
-    private val onDragEdge: (dir: Int, prox: Float, xFrac: Float, yFrac: Float, movedEnd: String) -> Unit = { _, _, _, _, _ -> }
+    private val onDragEdge: (dir: Int, prox: Float, xFrac: Float, yFrac: Float, movedEnd: String, diag: String) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -191,6 +191,18 @@ internal class OmniTrackSelectionBridge(
 
     @JavascriptInterface
     fun onSelectionDragEdge(dir: Int, prox: Float, xFrac: Float, yFrac: Float, movedEnd: String) {
+        onSelectionDragEdgeDiag(dir, prox, xFrac, yFrac, movedEnd, "")
+    }
+
+    @JavascriptInterface
+    fun onSelectionDragEdgeDiag(
+        dir: Int,
+        prox: Float,
+        xFrac: Float,
+        yFrac: Float,
+        movedEnd: String,
+        diag: String
+    ) {
         val safeEnd = if (movedEnd == "start") "start" else "end"
         mainHandler.post {
             onDragEdge(
@@ -198,7 +210,8 @@ internal class OmniTrackSelectionBridge(
                 if (prox.isFinite()) prox.coerceIn(0f, 1f) else 0f,
                 if (xFrac.isFinite()) xFrac.coerceIn(0f, 1f) else 0.5f,
                 if (yFrac.isFinite()) yFrac.coerceIn(0f, 1f) else 0.5f,
-                safeEnd
+                safeEnd,
+                diag
             )
         }
     }

@@ -18,6 +18,7 @@ import androidx.fragment.app.FragmentManager
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.ReadiumEpubEngine
 import com.omnitrack.app.data.reader.ReadiumParityLogic
+import com.omnitrack.app.util.AppLogger
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.Decoration
 import org.readium.r2.navigator.epub.EpubPreferences
@@ -45,6 +46,7 @@ internal object EmptySelectionActionModeCallback : ActionMode.Callback2() {
 
     override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
         menu?.clear()
+        AppLogger.d("ReadiumEdgeScroll", "ActionMode created")
         return true
     }
     override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
@@ -53,13 +55,51 @@ internal object EmptySelectionActionModeCallback : ActionMode.Callback2() {
     }
     override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = false
     override fun onGetContentRect(mode: ActionMode?, view: android.view.View?, outRect: android.graphics.Rect?) {
+        // Android's FloatingActionMode calls onGetContentRect() on every invalidateContentRect()
+        // during handle dragging / synthetic selection updates — never cancel edge auto-scroll here.
         super.onGetContentRect(mode, view, outRect)
-        // Chromium hides the floating ActionMode during SELECTION_HANDLE_DRAG_STARTED and
-        // calls onGetContentRect() immediately on SELECTION_HANDLE_DRAG_STOPPED.
-        onSelectionHandleReleased?.invoke()
+        AppLogger.d("ReadiumEdgeScroll", "onGetContentRect rect=$outRect")
     }
     override fun onDestroyActionMode(mode: ActionMode?) {
+        AppLogger.d("ReadiumEdgeScroll", "ActionMode destroyed")
         onSelectionHandleReleased?.invoke()
+    }
+}
+
+internal data class ReadiumEdgeZoneHit(
+    val dir: Int,
+    val proximity: Float,
+    val targetYCss: Float
+)
+
+/**
+ * Pure JVM-testable edge-zone detector matching the injected Readium JS math in CSS px:
+ * triggers upward (`-1`) when `rectTopCss < ez` and downward (`+1`) when
+ * `viewportHeightCss - rectBottomCss < ez`, with proximity ramping 0..1 toward the edge.
+ */
+internal fun evaluateReadiumEdgeZone(
+    rectTopCss: Float,
+    rectBottomCss: Float,
+    viewportHeightCss: Float,
+    edgeZoneMinCss: Float = 120f,
+    edgeZoneMaxCss: Float = 180f,
+    edgeZoneFraction: Float = 0.22f
+): ReadiumEdgeZoneHit {
+    if (viewportHeightCss <= 0f || rectBottomCss <= rectTopCss) {
+        return ReadiumEdgeZoneHit(0, 0f, viewportHeightCss * 0.5f)
+    }
+    val ez = (viewportHeightCss * edgeZoneFraction).coerceIn(edgeZoneMinCss, edgeZoneMaxCss)
+    val maxY = (viewportHeightCss - 12f).coerceAtLeast(12f)
+    return when {
+        rectTopCss < ez -> {
+            val prox = ((ez - rectTopCss) / ez).coerceIn(0f, 1f)
+            ReadiumEdgeZoneHit(-1, prox, rectTopCss.coerceIn(12f, maxY))
+        }
+        viewportHeightCss - rectBottomCss < ez -> {
+            val prox = ((ez - (viewportHeightCss - rectBottomCss)) / ez).coerceIn(0f, 1f)
+            ReadiumEdgeZoneHit(1, prox, rectBottomCss.coerceIn(12f, maxY))
+        }
+        else -> ReadiumEdgeZoneHit(0, 0f, viewportHeightCss * 0.5f)
     }
 }
 
@@ -71,7 +111,7 @@ internal object EmptySelectionActionModeCallback : ActionMode.Callback2() {
 internal fun computeReadiumEdgeScrollStep(
     edgeDir: Int,
     edgeProximity: Float,
-    minStepPx: Float = 3.5f,
+    minStepPx: Float = 4f,
     maxStepPx: Float = 18f
 ): Double {
     if (edgeDir == 0 || edgeProximity <= 0f || !edgeProximity.isFinite()) return 0.0

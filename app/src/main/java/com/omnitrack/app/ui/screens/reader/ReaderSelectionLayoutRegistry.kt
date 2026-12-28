@@ -86,17 +86,41 @@ class ReaderSelectionLayoutRegistry {
         }
     }
 
+    private fun justifiedCharBox(layout: TextLayoutResult, charIdx: Int, textLen: Int): Rect? {
+        if (textLen <= 0 || layout.lineCount <= 0) return null
+        val safeIdx = charIdx.coerceIn(0, textLen - 1)
+        val box = runCatching { layout.getBoundingBox(safeIdx) }.getOrNull() ?: return null
+        val line = layout.getLineForOffset(safeIdx).coerceIn(0, layout.lineCount - 1)
+        val lineStart = layout.getLineStart(line).coerceIn(0, textLen - 1)
+        val visEndExcl = layout.getLineEnd(line, visibleEnd = true).coerceIn(lineStart, textLen)
+        val rawEndExcl = layout.getLineEnd(line, visibleEnd = false).coerceIn(lineStart, textLen)
+        val lastVis = ((if (visEndExcl > lineStart) visEndExcl else rawEndExcl) - 1).coerceIn(lineStart, textLen - 1)
+        val lsBox = runCatching { layout.getBoundingBox(lineStart) }.getOrNull() ?: return box
+        val leBox = runCatching { layout.getBoundingBox(lastVis) }.getOrNull() ?: return box
+        val (mappedL, mappedR) = scaleUnjustifiedHorizontalRange(
+            segLeft = box.left,
+            segRight = box.right,
+            unjustLineLeft = minOf(lsBox.left, leBox.left),
+            unjustLineRight = maxOf(lsBox.right, leBox.right),
+            actualLineLeft = layout.getLineLeft(line),
+            actualLineRight = layout.getLineRight(line),
+            isAtLineStart = safeIdx == lineStart,
+            isAtLineEnd = safeIdx >= lastVis
+        )
+        return Rect(mappedL, box.top, mappedR, box.bottom)
+    }
+
     private fun boundingBoxInRoot(snap: BlockLayoutSnapshot, rawCharIdx: Int): Pair<Offset, Rect>? {
         val seg = segmentForRawOffset(snap, rawCharIdx)
         if (seg != null) {
             val segLen = (seg.rawEndOffset - seg.rawStartOffset).coerceAtLeast(1)
             val localIdx = (rawCharIdx - seg.rawStartOffset + seg.offsetShift).coerceIn(0, segLen - 1)
-            val box = runCatching { seg.layout.getBoundingBox(localIdx) }.getOrNull() ?: return null
+            val box = justifiedCharBox(seg.layout, localIdx, segLen) ?: return null
             return seg.rootTopLeft to box
         }
-        val maxIdx = (snap.rawText.length + snap.offsetShift - 1).coerceAtLeast(0)
-        val charIdx = (rawCharIdx + snap.offsetShift).coerceIn(0, maxIdx)
-        val box = runCatching { snap.layout.getBoundingBox(charIdx) }.getOrNull() ?: return null
+        val annLen = (snap.rawText.length + snap.offsetShift).coerceAtLeast(1)
+        val charIdx = (rawCharIdx + snap.offsetShift).coerceIn(0, annLen - 1)
+        val box = justifiedCharBox(snap.layout, charIdx, annLen) ?: return null
         return snap.rootTopLeft to box
     }
 

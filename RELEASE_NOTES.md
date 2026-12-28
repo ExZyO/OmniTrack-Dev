@@ -4,6 +4,9 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Fixed Native Selection/TTS Gaps at Line Ends and Readium Handle Auto-Scroll:**
+  - **Continuous Selection and Read-Aloud Fill:** Multi-line selections and TTS sentence/word highlighting on justified/indented text now cover every character through line-final words, with no right-margin gaps.
+  - **Readium Edge Auto-Scroll Works on Device:** Dragging a selection handle into the top/bottom edge zone now scrolls smoothly and extends the selection, stopping on release, with debug logging for edge detection.
 - **Fixed Note Underline Alignment, Moon+ Note Anchoring, and Readium Pinch Position:**
   - **Yellow Underline Exactly Under the Word:** Native note underlines now render through the same text-drawing pass as highlight fills, so they align pixel-for-pixel on justified, indented, and hyphenated lines.
   - **Imported Moon+ Notes Anchor Correctly:** Reconciliation now uses Moon+ position hints and replace rules, repeated phrases with curly apostrophes resolve to the intended occurrence, and highlights are never stolen onto a nearby chapter when their own chapter contains them.

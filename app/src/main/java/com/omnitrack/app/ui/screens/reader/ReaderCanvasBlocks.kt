@@ -230,6 +230,8 @@ fun ReaderChapterBlockItem(
             }
             var headingLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
             var headingRootPos by remember { mutableStateOf(Offset.Zero) }
+            val headingTextMeasurer = rememberTextMeasurer()
+            val headingDynamicBgCache = remember { DynamicTextBgLayoutCache() }
             val latestHeadingSelectionProvider by rememberUpdatedState(selectionProvider)
             val latestHeadingTtsSentenceProvider by rememberUpdatedState(ttsSentenceRangeProvider)
             val latestHeadingTtsWordProvider by rememberUpdatedState(ttsWordRangeProvider)
@@ -335,7 +337,9 @@ fun ReaderChapterBlockItem(
                             ttsSentenceRange = latestHeadingTtsSentenceProvider(),
                             ttsWordRange = latestHeadingTtsWordProvider(),
                             ttsHighlightColor = ttsHighlightColor,
-                            isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor)
+                            isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor),
+                            textMeasurer = headingTextMeasurer,
+                            dynamicBgCache = headingDynamicBgCache
                         )
                     }
                     .pointerInput(blockIndex, headingText) {
@@ -646,6 +650,8 @@ fun ReaderChapterBlockItem(
 
             var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
             var textRootPos by remember { mutableStateOf(Offset.Zero) }
+            val paraTextMeasurer = rememberTextMeasurer()
+            val paraDynamicBgCache = remember { DynamicTextBgLayoutCache() }
             val latestSelectionProvider by rememberUpdatedState(selectionProvider)
             val latestTtsSentenceProvider by rememberUpdatedState(ttsSentenceRangeProvider)
             val latestTtsWordProvider by rememberUpdatedState(ttsWordRangeProvider)
@@ -860,7 +866,9 @@ fun ReaderChapterBlockItem(
                                 ttsWordRange = latestTtsWordProvider(),
                                 ttsHighlightColor = ttsHighlightColor,
                                 skipSavedHighlightFills = true,
-                                isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor)
+                                isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor),
+                                textMeasurer = paraTextMeasurer,
+                                dynamicBgCache = paraDynamicBgCache
                             )
                         }
                         .drawWithContent {
