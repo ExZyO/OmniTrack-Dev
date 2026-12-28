@@ -37,6 +37,8 @@ import java.io.IOException
 
 // Split from PreferenceManager.kt (pure move, no behaviour change).
 
+@Immutable
+@Serializable
 data class CachedMultiRatings(
     val imdbScore: Float? = null,
     val tmdbScore: Float? = null,
