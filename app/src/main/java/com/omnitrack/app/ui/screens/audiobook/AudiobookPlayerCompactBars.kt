@@ -344,6 +344,17 @@ fun AudiobookMinimalStrip(
                     modifier = Modifier.size(20.dp)
                 )
             }
+            if (onStopAndClose != null) {
+                IconButton(onClick = onStopAndClose, modifier = Modifier.size(44.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Close audiobook player",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
         }
     }
 }
@@ -451,17 +462,6 @@ fun AudiobookGlobalMiniBar(
                     modifier = Modifier.size(20.dp)
                 )
             }
-            if (onStopAndClose != null) {
-                IconButton(onClick = onStopAndClose, modifier = Modifier.size(44.dp)) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Close audiobook player",
-                        tint = TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
         }
     }
 }
