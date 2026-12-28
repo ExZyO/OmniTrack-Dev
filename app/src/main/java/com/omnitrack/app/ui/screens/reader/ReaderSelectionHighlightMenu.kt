@@ -370,22 +370,28 @@ fun ReaderSelectionToolbar(
                     val selected = activeColorArgb == argb
                     Box(
                         modifier = Modifier
-                            .size(width = 38.dp, height = 18.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Color(argb))
-                            .then(
-                                if (selected) Modifier.border(2.dp, Color.White, RoundedCornerShape(9.dp))
-                                else Modifier
-                            )
+                            .size(width = 44.dp, height = 44.dp)
                             .clickable {
                                 activeColorArgb = argb
                                 onStyleColorChange(activeStyle, argb)
-                            }
-                    )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 38.dp, height = 18.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Color(argb))
+                                .then(
+                                    if (selected) Modifier.border(2.dp, Color.White, RoundedCornerShape(9.dp))
+                                    else Modifier
+                                )
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
-                        .size(26.dp)
+                        .size(44.dp)
                         .clickable { showCustomColorPicker = true },
                     contentAlignment = Alignment.Center
                 ) {

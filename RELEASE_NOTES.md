@@ -4,6 +4,7 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Reader Touch Polish:** Note underlines are thicker and easier to see, and highlight colour pills have larger touch areas so taps land first time.
 - **Fixed Native Selection/TTS Gaps at Line Ends and Readium Handle Auto-Scroll:**
   - **Continuous Selection and Read-Aloud Fill:** Multi-line selections and TTS sentence/word highlighting on justified/indented text now cover every character through line-final words, with no right-margin gaps.
   - **Readium Edge Auto-Scroll Works on Device:** Dragging a selection handle into the top/bottom edge zone now scrolls smoothly and extends the selection, stopping on release, with debug logging for edge detection.

@@ -420,7 +420,7 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
                 drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = lineStrokePx)
             }
             else -> if (!skipSavedHighlightFills) {
-                drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = 1.4.dp.toPx())
+                drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = 2.2.dp.toPx())
             }
         }
     }
