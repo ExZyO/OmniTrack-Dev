@@ -360,9 +360,7 @@ internal fun BoxScope.OmniReaderChromeHost(
         modifier = Modifier.align(Alignment.BottomCenter)
     )
 
-    val coverFallback = activeSession.coverPath?.takeIf { it.isNotBlank() }
-        ?: mediaItem?.customCoverPath?.takeIf { it.isNotBlank() }
-        ?: mediaItem?.coverUrl?.takeIf { it.isNotBlank() }
+    val coverFallback = resolveReaderCinematicCoverModel(mediaItem, activeSession.coverPath)
 
     AudiobookInReaderHost(
         epubUri = epubUri,

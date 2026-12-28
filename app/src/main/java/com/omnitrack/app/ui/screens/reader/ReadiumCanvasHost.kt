@@ -53,6 +53,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -1508,6 +1510,7 @@ fun ReadiumCanvasHost(
     isAutoScrolling: Boolean = false,
     onAutoScrollChapterEnd: () -> Unit = {},
     onStopAutoScroll: () -> Unit = {},
+    onFooterHeightChanged: (androidx.compose.ui.unit.Dp) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -2759,6 +2762,7 @@ fun ReadiumCanvasHost(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipToBounds()
                     .graphicsLayer {
                         translationX = swipeOffsetX.value
                         alpha = swipeAlpha.value
@@ -3133,6 +3137,7 @@ fun ReadiumCanvasHost(
                     .roundToInt().coerceAtLeast(1)
                 val bookMinsLeft = ((effectiveTotalWords * (1f - progression)) / 260.0)
                     .roundToInt().coerceAtLeast(1)
+                val footerDensity = androidx.compose.ui.platform.LocalDensity.current
                 ReaderBottomStatusFooter(
                     chapterTitle = chapterTitles.getOrNull(chapterIndexState)
                         ?: "Chapter ${chapterIndexState + 1}",
@@ -3142,7 +3147,11 @@ fun ReadiumCanvasHost(
                     chPages = chPages,
                     currentPage = currentPage,
                     totalPages = totalPages,
-                    backgroundColor = if (cinematic) Color.Transparent else Color(containerBgArgb)
+                    backgroundColor = if (cinematic) Color.Transparent else Color(containerBgArgb),
+                    modifier = Modifier.onGloballyPositioned { coords ->
+                        val hDp = with(footerDensity) { coords.size.height.toDp() }
+                        if (hDp > 0.dp) onFooterHeightChanged(hDp)
+                    }
                 )
             }
         }

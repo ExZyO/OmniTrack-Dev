@@ -201,6 +201,23 @@ fun resolveSelectionHighlightSave(
     return ResolvedHighlightSave(entity = entity, isUpdatingExisting = updateExisting)
 }
 
+internal fun buildDictionaryLookupUrl(
+    selectedText: String,
+    useGoogleDefine: Boolean
+): String? {
+    val trimmed = selectedText.trim()
+    if (trimmed.isEmpty()) return null
+    return if (useGoogleDefine) {
+        val collapsed = trimmed.replace(Regex("\\s+"), " ")
+        val cleaned = collapsed.trim { !it.isLetterOrDigit() }.ifBlank { collapsed }
+        val encoded = java.net.URLEncoder.encode("define $cleaned", "UTF-8")
+        "https://www.google.com/search?q=$encoded"
+    } else {
+        val word = trimmed.substringBefore(' ')
+        if (word.isBlank()) null else "https://en.wiktionary.org/wiki/$word"
+    }
+}
+
 /**
  * Compact 3-tier floating selection toolbar anchored directly above/below the selected text
  * on the reading canvas (no RangeSlider or duplicate preview):

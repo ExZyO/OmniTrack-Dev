@@ -3989,22 +3989,16 @@ class DetailViewModel(
                 val keep = setOfNotNull(item.coverUrl, item.bannerUrl, newCoverUrl)
                 deleteLocalArtFileIfNeeded(item.customCoverPath, keep)
             }
+            com.omnitrack.app.data.artwork.ArtworkCacheInvalidator.invalidate(null, item.customCoverPath, item.coverUrl, newCoverUrl)
             val nextRole = if (item.artworkRole == "BANNER_AS_COVER") "DEFAULT" else item.artworkRole
             if (item.id > 0) {
                 val latest = repository.getMediaById(item.id).firstOrNull() ?: item
-                repository.updateMedia(
-                    latest.copy(
-                        customCoverPath = newCoverUrl,
-                        artworkRole = nextRole
-                    )
-                )
+                val updated = latest.copy(customCoverPath = newCoverUrl, artworkRole = nextRole)
+                repository.updateMedia(updated)
+                latestRoomItemCache[updated.id] = updated
+                recentRoomItems.put(updated.id, updated)
             }
-            updatePreviewEntity {
-                it.copy(
-                    customCoverPath = newCoverUrl,
-                    artworkRole = nextRole
-                )
-            }
+            updatePreviewEntity { it.copy(customCoverPath = newCoverUrl, artworkRole = nextRole) }
         }
     }
 
@@ -4015,26 +4009,16 @@ class DetailViewModel(
                 val keep = setOfNotNull(item.coverUrl, item.bannerUrl, newBannerUrl)
                 deleteLocalArtFileIfNeeded(item.customBannerPath, keep)
             }
-            val nextRole = if (item.artworkRole == "DISABLE_BANNER" || item.artworkRole == "COVER_AS_BANNER") {
-                "DEFAULT"
-            } else {
-                item.artworkRole
-            }
+            com.omnitrack.app.data.artwork.ArtworkCacheInvalidator.invalidate(null, item.customBannerPath, item.bannerUrl, newBannerUrl)
+            val nextRole = if (item.artworkRole == "DISABLE_BANNER" || item.artworkRole == "COVER_AS_BANNER") "DEFAULT" else item.artworkRole
             if (item.id > 0) {
                 val latest = repository.getMediaById(item.id).firstOrNull() ?: item
-                repository.updateMedia(
-                    latest.copy(
-                        customBannerPath = newBannerUrl,
-                        artworkRole = nextRole
-                    )
-                )
+                val updated = latest.copy(customBannerPath = newBannerUrl, artworkRole = nextRole)
+                repository.updateMedia(updated)
+                latestRoomItemCache[updated.id] = updated
+                recentRoomItems.put(updated.id, updated)
             }
-            updatePreviewEntity {
-                it.copy(
-                    customBannerPath = newBannerUrl,
-                    artworkRole = nextRole
-                )
-            }
+            updatePreviewEntity { it.copy(customBannerPath = newBannerUrl, artworkRole = nextRole) }
         }
     }
 
@@ -4045,10 +4029,14 @@ class DetailViewModel(
                 val keep = setOfNotNull(item.coverUrl, item.bannerUrl, path)
                 deleteLocalArtFileIfNeeded(item.customCoverPath, keep)
             }
+            com.omnitrack.app.data.artwork.ArtworkCacheInvalidator.invalidate(context, item.customCoverPath, item.coverUrl, path)
             val nextRole = if (path != null && item.artworkRole == "BANNER_AS_COVER") "DEFAULT" else item.artworkRole
             if (item.id > 0) {
                 val latest = repository.getMediaById(item.id).firstOrNull() ?: item
-                repository.updateMedia(latest.copy(customCoverPath = path, artworkRole = nextRole))
+                val updated = latest.copy(customCoverPath = path, artworkRole = nextRole)
+                repository.updateMedia(updated)
+                latestRoomItemCache[updated.id] = updated
+                recentRoomItems.put(updated.id, updated)
             }
             updatePreviewEntity { it.copy(customCoverPath = path, artworkRole = nextRole) }
         }
@@ -4061,6 +4049,7 @@ class DetailViewModel(
                 val keep = setOfNotNull(item.coverUrl, item.bannerUrl, path)
                 deleteLocalArtFileIfNeeded(item.customBannerPath, keep)
             }
+            com.omnitrack.app.data.artwork.ArtworkCacheInvalidator.invalidate(context, item.customBannerPath, item.bannerUrl, path)
             val nextRole = when {
                 path == "NONE" -> "DISABLE_BANNER"
                 path != null && (item.artworkRole == "DISABLE_BANNER" || item.artworkRole == "COVER_AS_BANNER") -> "DEFAULT"
@@ -4069,7 +4058,10 @@ class DetailViewModel(
             }
             if (item.id > 0) {
                 val latest = repository.getMediaById(item.id).firstOrNull() ?: item
-                repository.updateMedia(latest.copy(customBannerPath = path, artworkRole = nextRole))
+                val updated = latest.copy(customBannerPath = path, artworkRole = nextRole)
+                repository.updateMedia(updated)
+                latestRoomItemCache[updated.id] = updated
+                recentRoomItems.put(updated.id, updated)
             }
             updatePreviewEntity { it.copy(customBannerPath = path, artworkRole = nextRole) }
         }
@@ -4094,9 +4086,7 @@ class DetailViewModel(
                         }.getOrNull()?.takeIf { it.isNotBlank() }
                     } else null
                 } else null
-                if (restoredEpubCover != null) {
-                    com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(restoredEpubCover)
-                }
+                com.omnitrack.app.data.artwork.ArtworkCacheInvalidator.invalidate(context, latest.customCoverPath, latest.coverUrl, restoredEpubCover)
                 val updated = latest.copy(
                     coverUrl = restoredEpubCover ?: latest.coverUrl,
                     customCoverPath = null,
@@ -4119,9 +4109,13 @@ class DetailViewModel(
             } else {
                 item.artworkRole
             }
+            com.omnitrack.app.data.artwork.ArtworkCacheInvalidator.invalidate(context, item.customBannerPath, item.bannerUrl)
             if (item.id > 0) {
                 val latest = repository.getMediaById(item.id).firstOrNull() ?: item
-                repository.updateMedia(latest.copy(customBannerPath = null, artworkRole = nextRole))
+                val updated = latest.copy(customBannerPath = null, artworkRole = nextRole)
+                repository.updateMedia(updated)
+                latestRoomItemCache[updated.id] = updated
+                recentRoomItems.put(updated.id, updated)
             }
             updatePreviewEntity { it.copy(customBannerPath = null, artworkRole = nextRole) }
         }
@@ -5526,6 +5520,7 @@ class DetailViewModel(
                 SeriesContentMemoryCache.episodesBySeasonCache.remove(k)
             }
 
+            com.omnitrack.app.data.artwork.ArtworkCacheInvalidator.invalidate(context, live.customCoverPath, live.coverUrl, live.customBannerPath, live.bannerUrl)
             // 3. Evict remote artwork URLs from CoverCache & Coil 3 memory/disk caches (never deletes user custom files!)
             val urlsToEvict = listOfNotNull(
                 live.clearartUrl?.takeIf { it.isNotBlank() },

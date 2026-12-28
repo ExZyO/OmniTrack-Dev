@@ -232,9 +232,11 @@ fun OmniReaderOverlaysHost(
                 onSelectionDismissed()
             },
             onDictionary = { slice ->
-                val word = slice.trim().substringBefore(' ')
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://en.wiktionary.org/wiki/$word")))
+                val url = buildDictionaryLookupUrl(slice, liveReaderSettings.dictUseGoogleDefine)
+                if (url != null) {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
                 }
             },
             onSaveNote = { startOff, endOff, slice, style, colorArgb, noteText, imagePath, applyEverywhere ->

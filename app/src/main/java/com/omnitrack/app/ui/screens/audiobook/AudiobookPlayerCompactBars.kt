@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MenuBook
@@ -35,6 +36,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,11 +75,14 @@ fun AudiobookCompactDock(
     onCycleSpeed: () -> Unit,
     onOpenSleep: () -> Unit,
     onExpand: () -> Unit,
+    onStopAndClose: (() -> Unit)? = null,
     onRelocateFile: (() -> Unit)? = null,
+    onBarHeightChanged: (Dp) -> Unit = {},
     bottomFooterClearanceDp: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val surfaceBg = if (settings.useCinematicBackdrop) AmoledBlack.copy(alpha = 0.88f) else AmoledBlack
 
     Column(
@@ -84,8 +90,16 @@ fun AudiobookCompactDock(
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(bottom = bottomFooterClearanceDp)
-            .background(surfaceBg)
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(surfaceBg)
+                .onGloballyPositioned { coords ->
+                    val hDp = with(density) { coords.size.height.toDp() }
+                    if (hDp > 0.dp) onBarHeightChanged(hDp)
+                }
+        ) {
         AudiobookProgressHairline(progress = state.chapterProgressFraction)
         Column(
             modifier = Modifier
@@ -131,12 +145,22 @@ fun AudiobookCompactDock(
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                     )
                 }
-                IconButton(onClick = onExpand, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onExpand, modifier = Modifier.size(44.dp)) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowUp,
                         contentDescription = "Expand player",
                         tint = TextSecondary
                     )
+                }
+                if (onStopAndClose != null) {
+                    IconButton(onClick = onStopAndClose, modifier = Modifier.size(44.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close audiobook player",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
@@ -233,6 +257,7 @@ fun AudiobookCompactDock(
                 }
             }
         }
+        }
     }
 }
 
@@ -244,9 +269,12 @@ fun AudiobookMinimalStrip(
     onSkipBack: () -> Unit,
     onSkipForward: () -> Unit,
     onExpand: () -> Unit,
+    onStopAndClose: (() -> Unit)? = null,
+    onBarHeightChanged: (Dp) -> Unit = {},
     bottomFooterClearanceDp: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
+    val density = LocalDensity.current
     val surfaceBg = if (settings.useCinematicBackdrop) AmoledBlack.copy(alpha = 0.86f) else AmoledBlack
 
     Column(
@@ -254,8 +282,16 @@ fun AudiobookMinimalStrip(
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(bottom = bottomFooterClearanceDp)
-            .background(surfaceBg)
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(surfaceBg)
+                .onGloballyPositioned { coords ->
+                    val hDp = with(density) { coords.size.height.toDp() }
+                    if (hDp > 0.dp) onBarHeightChanged(hDp)
+                }
+        ) {
         AudiobookProgressHairline(progress = state.chapterProgressFraction)
         Row(
             modifier = Modifier
@@ -415,6 +451,17 @@ fun AudiobookGlobalMiniBar(
                     modifier = Modifier.size(20.dp)
                 )
             }
+            if (onStopAndClose != null) {
+                IconButton(onClick = onStopAndClose, modifier = Modifier.size(44.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Close audiobook player",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
         }
     }
 }

@@ -447,7 +447,7 @@ fun ReaderBottomStatusFooter(
         modifier = modifier
             .fillMaxWidth()
             .background(backgroundColor)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 4.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

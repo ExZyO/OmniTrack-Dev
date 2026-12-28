@@ -58,6 +58,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omnitrack.app.ui.components.SPLASH_ACCENT_MATCH_THEME
+import com.omnitrack.app.ui.theme.AccentArctic
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.HsvColor
@@ -247,7 +249,8 @@ fun ThemeColorPickerSection(
         }
         val splashPresets = remember {
             listOf(
-                "" to "Match",
+                "" to "Default",
+                SPLASH_ACCENT_MATCH_THEME to "Match",
                 "#00E5FF" to "Cyan",
                 "#E8C26A" to "Gold",
                 "#E5484D" to "Crimson",
@@ -268,7 +271,11 @@ fun ThemeColorPickerSection(
         ) {
             splashPresets.forEach { (hex, label) ->
                 val isSelected = currentSplashHex == hex
-                val swatchColor = if (hex.isEmpty()) AccentGold else (hex.toThemeColorOrNull() ?: AccentGold)
+                val swatchColor = when {
+                    hex.isEmpty() -> AccentArctic
+                    hex == SPLASH_ACCENT_MATCH_THEME -> AccentGold
+                    else -> hex.toThemeColorOrNull() ?: AccentArctic
+                }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),

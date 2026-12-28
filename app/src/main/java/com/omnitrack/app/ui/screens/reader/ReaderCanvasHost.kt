@@ -190,6 +190,7 @@ fun ReaderCanvasHost(
     modifier: Modifier = Modifier
 ) {
     val blocks = activeChapter.blocks
+    var measuredFooterHeightDp by remember { mutableStateOf(44.dp) }
     val textAlign = if (liveReaderSettings.textJustified) TextAlign.Justify else TextAlign.Start
     val baseFontStyle = if (liveReaderSettings.italicBody) FontStyle.Italic else FontStyle.Normal
     // Real print first-line indentation is applied via Compose ParagraphStyle(textIndent)
@@ -826,11 +827,13 @@ fun ReaderCanvasHost(
                     }
                     .displayCutoutPadding()
                     .padding(
-                        bottom = when {
-                            ttsState.isActive && showTtsControls && !isTtsScreenLocked -> 216.dp
-                            activeJumpSession != null -> 86.dp + audiobookDockedHeightDp
-                            else -> 34.dp + audiobookDockedHeightDp
-                        }
+                        bottom = computeNativeCanvasBottomPaddingDp(
+                            footerHeightDp = measuredFooterHeightDp,
+                            footerVisible = !(ttsState.isActive && showTtsControls) && !isTtsScreenLocked,
+                            hasActiveJumpBar = activeJumpSession != null,
+                            audiobookDockedHeightDp = audiobookDockedHeightDp,
+                            ttsControlsVisible = ttsState.isActive && showTtsControls && !isTtsScreenLocked
+                        )
                     ),
                 contentPadding = PaddingValues(
                     start = liveReaderSettings.horizontalMarginDp.dp,
@@ -987,7 +990,12 @@ fun ReaderCanvasHost(
             ReaderRollingBlindOverlay(progressFraction = rollingBlindFraction)
         }
 
-        // Pinch-to-zoom live font-size HUD at the bottom
+        // Pinch-to-zoom live font-size HUD at the bottom (clears docked audiobook & jump bar)
+        val pinchBottomDp = computePinchHudBottomPaddingDp(
+            footerHeightDp = measuredFooterHeightDp,
+            audiobookDockedHeightDp = audiobookDockedHeightDp,
+            hasActiveJumpBar = activeJumpSession != null
+        )
         AnimatedVisibility(
             visible = pinchHudFontSize != null,
             enter = fadeIn(),
@@ -995,7 +1003,7 @@ fun ReaderCanvasHost(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 48.dp)
+                .padding(bottom = pinchBottomDp)
         ) {
             Box(
                 modifier = Modifier
@@ -1065,7 +1073,14 @@ fun ReaderCanvasHost(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 36.dp)
+                    .then(if (audiobookDockedHeightDp > 0.dp) Modifier.navigationBarsPadding() else Modifier)
+                    .padding(
+                        bottom = computeJumpBarBottomPaddingDp(
+                            footerHeightDp = measuredFooterHeightDp,
+                            audiobookDockedHeightDp = audiobookDockedHeightDp,
+                            defaultUndockedDp = 36.dp
+                        )
+                    )
             )
         }
 
@@ -1106,7 +1121,10 @@ fun ReaderCanvasHost(
                     .align(Alignment.BottomCenter)
                     .onGloballyPositioned { coords ->
                         val hDp = with(densityLocal) { coords.size.height.toDp() }
-                        if (hDp > 0.dp) onFooterHeightChanged(hDp)
+                        if (hDp > 0.dp) {
+                            measuredFooterHeightDp = hDp
+                            onFooterHeightChanged(hDp)
+                        }
                     }
             )
         }

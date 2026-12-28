@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +41,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 
 enum class BackgroundMode(val displayName: String) {
@@ -49,6 +51,8 @@ enum class BackgroundMode(val displayName: String) {
 }
 
 private val backdropCache = android.util.LruCache<String, ImageBitmap>(24)
+private val backdropLocalStamps = ConcurrentHashMap<String, String>()
+private val backdropInvalidationEpoch = MutableStateFlow(0)
 
 private val backdropScrim = Brush.verticalGradient(
     0f to Color.Black.copy(alpha = 0.34f),
@@ -64,10 +68,40 @@ private val backdropScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
  * Concurrent calls for the same art coalesce onto one in-flight job (sibling prewarm
  * vs committed swipe), and the 128px software decode never enters Coil's memory cache.
  */
+/**
+ * Evicts blurred backdrop bitmaps from memory so changed covers/banners update immediately.
+ */
+fun invalidateArtworkBackdrop(vararg imageUrls: String?) {
+    var changed = false
+    imageUrls.forEach { raw ->
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isNotEmpty()) {
+            val canonical = LosslessCoverMapper.toLosslessUrl(trimmed)
+            listOf(trimmed, canonical).distinct().forEach { k ->
+                if (backdropCache.remove(k) != null) changed = true
+                backdropLocalStamps.remove(k)
+                backdropInFlight.remove(k)?.cancel()
+            }
+            changed = true
+        }
+    }
+    if (changed) {
+        backdropInvalidationEpoch.value = backdropInvalidationEpoch.value + 1
+    }
+}
+
 suspend fun prefetchArtworkBackdrop(context: Context, imageUrl: String?): ImageBitmap? {
     val rawUrl = imageUrl?.takeIf { it.isNotBlank() } ?: return null
     // Canonical key: sibling pre-warm and main entry may pass thumb/lossless variants of same art
     val cacheKey = LosslessCoverMapper.toLosslessUrl(rawUrl)
+    val isLocal = CoverGlowCache.isLocalFilePath(rawUrl)
+    if (isLocal) {
+        val liveStamp = withContext(Dispatchers.IO) { CoverGlowCache.readLocalFileStamp(rawUrl) }
+        if (backdropCache.get(cacheKey) != null && liveStamp != null && backdropLocalStamps[cacheKey] != liveStamp) {
+            backdropCache.remove(cacheKey)
+            backdropLocalStamps.remove(cacheKey)
+        }
+    }
     backdropCache.get(cacheKey)?.let { return it }
     val appContext = context.applicationContext
     val deferred = backdropInFlight.computeIfAbsent(cacheKey) {
@@ -79,6 +113,8 @@ suspend fun prefetchArtworkBackdrop(context: Context, imageUrl: String?): ImageB
 
 private suspend fun loadArtworkBackdrop(context: Context, rawUrl: String, cacheKey: String): ImageBitmap? {
     backdropCache.get(cacheKey)?.let { return it }
+    val isLocal = CoverGlowCache.isLocalFilePath(rawUrl)
+    val liveStamp = if (isLocal) CoverGlowCache.readLocalFileStamp(rawUrl) else null
     val model = com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(rawUrl, preferGridThumbnail = true)
         ?: LosslessCoverMapper.toGridThumbnailUrl(rawUrl)
     val request = ImageRequest.Builder(context)
@@ -88,6 +124,7 @@ private suspend fun loadArtworkBackdrop(context: Context, rawUrl: String, cacheK
         .allowHardware(false)
         // Never pollute/evict Coil's shared RAM cache with the 128px blur source
         .memoryCachePolicy(CachePolicy.DISABLED)
+        .diskCachePolicy(if (isLocal) CachePolicy.DISABLED else CachePolicy.ENABLED)
         .build()
     val result = try {
         SingletonImageLoader.get(context).execute(request) as? SuccessResult
@@ -127,6 +164,7 @@ private suspend fun loadArtworkBackdrop(context: Context, rawUrl: String, cacheK
     } ?: return null
 
     backdropCache.put(cacheKey, blurred)
+    if (liveStamp != null) backdropLocalStamps[cacheKey] = liveStamp
     return blurred
 }
 
@@ -139,17 +177,23 @@ private suspend fun loadArtworkBackdrop(context: Context, rawUrl: String, cacheK
 @Composable
 fun rememberArtworkBackdrop(imageUrl: String?, enabled: Boolean = true): ImageBitmap? {
     val context = LocalContext.current
+    val invalidationEpoch by backdropInvalidationEpoch.collectAsState()
     val cacheKey = remember(imageUrl) { imageUrl?.takeIf { it.isNotBlank() }?.let { LosslessCoverMapper.toLosslessUrl(it) } }
     // Not keyed by cacheKey: keep previous entry's backdrop until new one is ready (zero-flash gesture switch)
     var image by remember {
         mutableStateOf(if (enabled && cacheKey != null) backdropCache.get(cacheKey) else null)
     }
-    LaunchedEffect(cacheKey, enabled, context) {
+    LaunchedEffect(cacheKey, enabled, context, invalidationEpoch) {
         if (!enabled || cacheKey == null) {
             image = null
             return@LaunchedEffect
         }
-        backdropCache.get(cacheKey)?.let { image = it; return@LaunchedEffect }
+        val isLocal = CoverGlowCache.isLocalFilePath(imageUrl)
+        val cached = backdropCache.get(cacheKey)
+        if (cached != null && !isLocal) {
+            image = cached
+            return@LaunchedEffect
+        }
         // Assign even on failure: a broken/offline backdrop must not keep
         // showing the previous entry's blurred cover permanently.
         image = prefetchArtworkBackdrop(context, imageUrl)

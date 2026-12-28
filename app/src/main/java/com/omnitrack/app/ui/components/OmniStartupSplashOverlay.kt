@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.withFrameNanos
+import com.omnitrack.app.ui.theme.AccentArctic
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.toThemeColorOrNull
@@ -46,6 +47,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private var hasPlayedColdStartSplash = false
+
+internal const val SPLASH_ACCENT_MATCH_THEME = "MATCH"
+
+internal fun resolveStartupSplashAccent(
+    splashAccentHex: String,
+    themeAccent: Color = AccentGold,
+    defaultAccent: Color = AccentArctic
+): Color {
+    val trimmed = splashAccentHex.trim()
+    if (trimmed.isEmpty()) return defaultAccent
+    if (trimmed.equals(SPLASH_ACCENT_MATCH_THEME, ignoreCase = true)) return themeAccent
+    return trimmed.toThemeColorOrNull() ?: defaultAccent
+}
 
 /**
  * Flagship 1.2-second animated cold-start splash screen for OmniTrack:
@@ -73,8 +87,9 @@ fun OmniStartupSplashOverlay(
     if (!visible) return
 
     val density = LocalDensity.current
-    val accent = remember(splashAccentHex, AccentGold) {
-        splashAccentHex.toThemeColorOrNull() ?: AccentGold
+    val themeAccent = AccentGold
+    val accent = remember(splashAccentHex, themeAccent) {
+        resolveStartupSplashAccent(splashAccentHex, themeAccent = themeAccent)
     }
     val letters = remember { "OMNITRACK".toList() }
 

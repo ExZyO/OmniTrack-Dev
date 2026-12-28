@@ -6,6 +6,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
@@ -77,7 +79,10 @@ internal fun BoxScope.OmniReaderReadiumCanvasSection(
     onReadiumJumpToTarget: (ReaderJumpTarget, String, Boolean, Boolean) -> Unit,
     onSearchInitialQueryChange: (String) -> Unit,
     onShowSearchChange: (Boolean) -> Unit,
-    onNavOverlayInitialTabChange: (Int?) -> Unit
+    onNavOverlayInitialTabChange: (Int?) -> Unit,
+    audiobookDockedHeightDp: Dp = 0.dp,
+    readerFooterHeightDp: Dp = 44.dp,
+    onFooterHeightChanged: (Dp) -> Unit = {}
 ) {
     ReadiumCanvasHost(
         epubUri = epubUri,
@@ -102,6 +107,7 @@ internal fun BoxScope.OmniReaderReadiumCanvasSection(
         onLocatorChanged = onReadiumLocatorChanged,
         onLiveChapterProgressionChanged = onReadiumLiveChapterProgressionChanged,
         onFallbackToNative = onReadiumFallbackToNative,
+        onFooterHeightChanged = onFooterHeightChanged,
         chapterWordCounts = bookIndex?.chapterWordCounts?.toList() ?: emptyList(),
         highlights = highlights,
         onHighlightTap = { hl, anchorOffset, anchorBottomY ->
@@ -232,7 +238,9 @@ internal fun BoxScope.OmniReaderReadiumCanvasSection(
         onSearchInitialQueryChange = onSearchInitialQueryChange,
         onShowSearchChange = onShowSearchChange,
         onNavOverlayInitialTabChange = onNavOverlayInitialTabChange,
-        onNavigateToChapter = onNavigateToChapter
+        onNavigateToChapter = onNavigateToChapter,
+        audiobookDockedHeightDp = audiobookDockedHeightDp,
+        readerFooterHeightDp = readerFooterHeightDp
     )
 }
 

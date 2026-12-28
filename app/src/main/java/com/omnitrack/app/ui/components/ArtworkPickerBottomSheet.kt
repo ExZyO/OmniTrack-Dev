@@ -83,6 +83,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -1056,6 +1057,7 @@ fun ArtworkPickerBottomSheet(
                                                 }
                                         ) {
                                             if (framingPreviewModel != null) {
+                                                key(framingPreviewModel) {
                                                 AsyncImage(
                                                     model = framingPreviewModel,
                                                     contentDescription = "Banner Framing Preview",
@@ -1073,6 +1075,7 @@ fun ArtworkPickerBottomSheet(
                                                             translationY = -fy * size.height * (effZoom - 1f) * 0.5f
                                                         }
                                                 )
+                                                }
                                             }
                                             // Bottom safe-zone fade hint matching real Hero vignette
                                             Box(

@@ -203,10 +203,14 @@ fun BoxScope.AudiobookInReaderHost(
         !expandedFullSheet &&
         settings.playerStyle != AudiobookPlayerStyle.FULL_SHEET &&
         (showControls || playerState.isPlaying)
-    val dockedHeightDp = when {
+    var measuredDockedBarHeightDp by remember(settings.playerStyle) { mutableStateOf(0.dp) }
+    val fallbackDockedHeightDp = when {
         !dockedVisible -> 0.dp
-        settings.playerStyle == AudiobookPlayerStyle.MINIMAL_STRIP -> 58.dp
-        else -> 114.dp
+        settings.playerStyle == AudiobookPlayerStyle.MINIMAL_STRIP -> 62.dp
+        else -> 122.dp
+    }
+    val dockedHeightDp = if (!dockedVisible) 0.dp else {
+        measuredDockedBarHeightDp.takeIf { it > 0.dp } ?: fallbackDockedHeightDp
     }
     LaunchedEffect(dockedHeightDp) {
         onDockedBarHeightChanged(dockedHeightDp)
@@ -441,6 +445,12 @@ fun BoxScope.AudiobookInReaderHost(
             modifier = Modifier.fillMaxSize()
         )
     } else if (dockedVisible) {
+        val handleStopAndClose = {
+            expandedFullSheet = false
+            showCompactSleepSheet = false
+            onShowControlsChange(false)
+            controller.stopAndClose()
+        }
         val cycleSpeed = {
             val presets = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
             val next = presets.firstOrNull { it > playerState.playbackSpeed + 0.05f } ?: presets.first()
@@ -455,6 +465,8 @@ fun BoxScope.AudiobookInReaderHost(
                     onSkipBack = { controller.skipBack() },
                     onSkipForward = { controller.skipForward() },
                     onExpand = { expandedFullSheet = true },
+                    onStopAndClose = handleStopAndClose,
+                    onBarHeightChanged = { measuredDockedBarHeightDp = it },
                     bottomFooterClearanceDp = animatedClearanceDp,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
@@ -471,7 +483,9 @@ fun BoxScope.AudiobookInReaderHost(
                     onCycleSpeed = cycleSpeed,
                     onOpenSleep = { showCompactSleepSheet = true },
                     onExpand = { expandedFullSheet = true },
+                    onStopAndClose = handleStopAndClose,
                     onRelocateFile = { relocateAudioLauncher.launch(arrayOf("audio/*", "*/*")) },
+                    onBarHeightChanged = { measuredDockedBarHeightDp = it },
                     bottomFooterClearanceDp = animatedClearanceDp,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )

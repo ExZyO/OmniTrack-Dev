@@ -4,6 +4,13 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Easy Fixes: Blue Splash, Dictionary Choice, Audiobook Bar Close, Footer Clearance, Artwork Refresh:**
+  - **Startup splash is blue by default** (custom splash colours kept; "Match" is now its own option).
+  - **Dict. button choice:** new reader setting to Google "define + word" instead of Wiktionary (off by default).
+  - **Search arrows and font-size indicator sit above the docked audiobook bar** in both readers, using the bar's real measured height.
+  - **Reading text stops cleanly above the bottom footer** (no more "mins left" overlap) in Native and Readium.
+  - **Close (X) button on the docked audiobook bar** (both bar styles); the book stays open.
+  - **Cinematic background follows cover changes** and **custom gallery banners switch immediately** — artwork, glow, backdrop and focus caches now invalidate on cover/banner change, local files are stamp-checked, and custom artwork saves write-before-delete with unique names.
 - **Reader Touch Polish:** Note underlines are thicker and easier to see, and highlight colour pills have larger touch areas so taps land first time.
 - **Fixed Native Selection/TTS Gaps at Line Ends and Readium Handle Auto-Scroll:**
   - **Continuous Selection and Read-Aloud Fill:** Multi-line selections and TTS sentence/word highlighting on justified/indented text now cover every character through line-final words, with no right-margin gaps.

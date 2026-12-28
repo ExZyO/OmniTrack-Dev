@@ -37,6 +37,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -53,6 +54,7 @@ private const val PERSIST_DEBOUNCE_MS = 1_500L
  */
 object CoverGlowCache {
     private val memoryCache = LruCache<String, Int>(MAX_PALETTE_ENTRIES)
+    private val localStampCache = ConcurrentHashMap<String, String>()
     private val paletteMutex = Mutex()
 
     @Suppress("OPT_IN_USAGE")
@@ -72,10 +74,102 @@ object CoverGlowCache {
     private var workerJob: Job? = null
     private var persistJob: Job? = null
 
+    internal fun isLocalFilePath(raw: String?): Boolean {
+        val trimmed = raw?.trim().orEmpty()
+        return trimmed.startsWith("/") || trimmed.startsWith("file://", ignoreCase = true)
+    }
+
+    internal fun localFileOf(raw: String?): File? {
+        val trimmed = raw?.trim().orEmpty()
+        val path = when {
+            trimmed.startsWith("file://", ignoreCase = true) -> trimmed.substring("file://".length)
+            trimmed.startsWith("/") -> trimmed
+            else -> return null
+        }
+        return path.takeIf { it.isNotBlank() }?.let(::File)
+    }
+
+    internal fun readLocalFileStamp(raw: String?): String? {
+        val file = localFileOf(raw) ?: return null
+        if (!file.isFile) return null
+        val len = file.length()
+        if (len <= 0L) return null
+        return "${file.lastModified()}:$len"
+    }
+
+    internal fun parsePaletteTsvLine(line: String): Triple<String, Int, String?>? {
+        val firstTab = line.indexOf('\t')
+        if (firstTab <= 0 || firstTab >= line.lastIndex) return null
+        val rgb = line.substring(0, firstTab).toLongOrNull(16)?.toInt() ?: return null
+        val secondTab = line.indexOf('\t', firstTab + 1)
+        val key: String
+        val stamp: String?
+        if (secondTab > firstTab) {
+            key = line.substring(firstTab + 1, secondTab)
+            stamp = line.substring(secondTab + 1).takeIf { it.isNotEmpty() }
+        } else {
+            key = line.substring(firstTab + 1)
+            stamp = null
+        }
+        if (key.isEmpty()) return null
+        return Triple(key, rgb, stamp)
+    }
+
+    internal fun formatPaletteTsvLine(key: String, rgb: Int, stamp: String?): String? {
+        if (key.isEmpty() || key.contains('\n') || key.contains('\r') || key.contains('\t')) return null
+        val hex = Integer.toHexString(rgb)
+        val safeStamp = stamp?.takeIf { it.isNotEmpty() && !it.contains('\t') && !it.contains('\n') && !it.contains('\r') }
+        return if (safeStamp != null) "$hex\t$key\t$safeStamp" else "$hex\t$key"
+    }
+
     fun normalizeKey(imageUrl: String?): String? =
         imageUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { LosslessCoverMapper.toLosslessUrl(it) }
 
     fun getCachedRgb(cacheKey: String): Int? = memoryCache.get(cacheKey)
+
+    internal fun getCachedLocalStamp(cacheKey: String): String? = localStampCache[cacheKey]
+
+    /**
+     * Evicts cached cover palette colors from both L1 memory and L2 disk immediately so
+     * cover/banner replacements take effect right away and survive force-stop.
+     */
+    fun invalidate(context: Context? = null, vararg imageUrls: String?) {
+        val keys = HashSet<String>()
+        imageUrls.forEach { raw ->
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isNotEmpty()) {
+                keys.add(trimmed)
+                normalizeKey(trimmed)?.let { keys.add(it) }
+            }
+        }
+        if (keys.isEmpty()) return
+        keys.forEach { k ->
+            memoryCache.remove(k)
+            localStampCache.remove(k)
+        }
+        synchronized(queueLock) {
+            keys.forEach { pendingKeys.remove(it) }
+            if (pendingQueue.isNotEmpty()) {
+                val iter = pendingQueue.iterator()
+                while (iter.hasNext()) {
+                    if (iter.next().first in keys) iter.remove()
+                }
+            }
+        }
+        hydrationEpoch.value = hydrationEpoch.value + 1
+        val appContext = context?.applicationContext ?: return
+        synchronized(queueLock) {
+            persistJob?.cancel()
+            persistJob = scope.launch {
+                if (hydrationStarted.get()) hydrationDone.await()
+                keys.forEach { k ->
+                    memoryCache.remove(k)
+                    localStampCache.remove(k)
+                }
+                persistSnapshot(appContext)
+            }
+        }
+    }
 
     /** Call once early (e.g. Application.onCreate or first screen) to hydrate L1 from disk on IO. */
     fun warmUp(context: Context) {
@@ -87,14 +181,22 @@ object CoverGlowCache {
                 if (file.isFile) {
                     val lines = file.readLines(Charsets.UTF_8)
                     val startIdx = (lines.size - MAX_PALETTE_ENTRIES).coerceAtLeast(0)
+                    var prunedStale = false
                     for (i in startIdx until lines.size) {
-                        val line = lines[i]
-                        val tab = line.indexOf('\t')
-                        if (tab <= 0 || tab >= line.lastIndex) continue
-                        // RGB hex has alpha FF, so it overflows signed Int parsing; go via Long.
-                        val rgb = line.substring(0, tab).toLongOrNull(16)?.toInt() ?: continue
-                        val key = line.substring(tab + 1)
-                        if (key.isNotEmpty()) memoryCache.put(key, rgb)
+                        val parsed = parsePaletteTsvLine(lines[i]) ?: continue
+                        val (key, rgb, savedStamp) = parsed
+                        if (isLocalFilePath(key)) {
+                            val liveStamp = readLocalFileStamp(key)
+                            if (liveStamp == null || (savedStamp != null && savedStamp != liveStamp)) {
+                                prunedStale = true
+                                continue
+                            }
+                            localStampCache[key] = liveStamp
+                        }
+                        memoryCache.put(key, rgb)
+                    }
+                    if (prunedStale) {
+                        persistSnapshot(appContext)
                     }
                 }
             } catch (_: Exception) {
@@ -154,11 +256,22 @@ object CoverGlowCache {
         sourceUrl: String,
         allowNetwork: Boolean
     ): Int? {
-        memoryCache.get(cacheKey)?.let { return it }
+        val isLocal = isLocalFilePath(sourceUrl)
+        if (!isLocal) {
+            memoryCache.get(cacheKey)?.let { return it }
+        }
         return paletteMutex.withLock {
-            memoryCache.get(cacheKey)?.let { return@withLock it }
             withContext(Dispatchers.IO) {
                 try {
+                    val liveStamp = if (isLocal) readLocalFileStamp(sourceUrl) else null
+                    val existingRgb = memoryCache.get(cacheKey)
+                    if (existingRgb != null && (!isLocal || (liveStamp != null && localStampCache[cacheKey] == liveStamp))) {
+                        return@withContext existingRgb
+                    }
+                    if (isLocal && existingRgb != null) {
+                        memoryCache.remove(cacheKey)
+                        localStampCache.remove(cacheKey)
+                    }
                     val model: Any = ArtworkModelResolver.toCoilModel(sourceUrl, preferGridThumbnail = true)
                         ?: LosslessCoverMapper.toGridThumbnailUrl(sourceUrl)
                     val request = ImageRequest.Builder(context)
@@ -168,7 +281,7 @@ object CoverGlowCache {
                         .allowHardware(false)
                         // Never pollute Coil's RAM cache with 96px software bitmaps used only for Palette
                         .memoryCachePolicy(CachePolicy.DISABLED)
-                        .diskCachePolicy(CachePolicy.READ_ONLY)
+                        .diskCachePolicy(if (isLocal) CachePolicy.DISABLED else CachePolicy.READ_ONLY)
                         .networkCachePolicy(if (allowNetwork) CachePolicy.ENABLED else CachePolicy.DISABLED)
                         .build()
 
@@ -190,6 +303,9 @@ object CoverGlowCache {
                             ?: palette.mutedSwatch?.rgb
                         if (targetRgb != null) {
                             memoryCache.put(cacheKey, targetRgb)
+                            if (liveStamp != null) {
+                                localStampCache[cacheKey] = liveStamp
+                            }
                             schedulePersist(context.applicationContext)
                         }
                         targetRgb
@@ -246,10 +362,8 @@ object CoverGlowCache {
             val tmp = File(target.parentFile, "$PALETTE_FILE_NAME.tmp")
             tmp.bufferedWriter(Charsets.UTF_8).use { writer ->
                 for ((k, rgb) in snapshot) {
-                    if (k.contains('\n') || k.contains('\r') || k.contains('\t')) continue
-                    writer.write(Integer.toHexString(rgb))
-                    writer.write('\t'.code)
-                    writer.write(k)
+                    val formatted = formatPaletteTsvLine(k, rgb, localStampCache[k]) ?: continue
+                    writer.write(formatted)
                     writer.write('\n'.code)
                 }
             }
@@ -291,7 +405,7 @@ fun rememberCoverDominantColor(
         mutableStateOf(instantCachedRgb?.let(::Color) ?: fallbackColor)
     }
 
-    LaunchedEffect(cacheKey, instantCachedRgb) {
+    LaunchedEffect(cacheKey, instantCachedRgb, hydrationEpoch) {
         if (cacheKey == null || imageUrl.isNullOrBlank()) {
             lastColorState.value = fallbackColor
             return@LaunchedEffect
@@ -299,6 +413,24 @@ fun rememberCoverDominantColor(
 
         if (instantCachedRgb != null) {
             lastColorState.value = Color(instantCachedRgb)
+            if (CoverGlowCache.isLocalFilePath(imageUrl)) {
+                val stale = withContext(Dispatchers.IO) {
+                    val liveStamp = CoverGlowCache.readLocalFileStamp(imageUrl)
+                    val cachedStamp = CoverGlowCache.getCachedLocalStamp(cacheKey)
+                    liveStamp != null && cachedStamp != liveStamp
+                }
+                if (stale) {
+                    val refreshed = CoverGlowCache.extractAndStore(
+                        context = context,
+                        cacheKey = cacheKey,
+                        sourceUrl = imageUrl,
+                        allowNetwork = false
+                    )
+                    if (refreshed != null) {
+                        lastColorState.value = Color(refreshed)
+                    }
+                }
+            }
             return@LaunchedEffect
         }
 

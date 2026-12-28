@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -138,16 +139,19 @@ internal fun DetailClassicHeaderSection(
             val classicContext = LocalContext.current
             val bannerRequest = remember(backdropTargetUrl, classicContext) {
                 val (bannerW, bannerH) = com.omnitrack.app.ui.components.computeHeroBannerBoundsPx(classicContext)
+                val isLocalBanner = backdropTargetUrl.startsWith("/") || backdropTargetUrl.startsWith("file:", ignoreCase = true) || backdropTargetUrl.startsWith("content:", ignoreCase = true)
                 ImageRequest.Builder(classicContext)
                     .data(ArtworkModelResolver.toCoilModel(backdropTargetUrl) ?: backdropTargetUrl)
                     .size(bannerW, bannerH)
                     .scale(coil3.size.Scale.FILL)
                     .precision(coil3.size.Precision.INEXACT)
+                    .diskCachePolicy(if (isLocalBanner) coil3.request.CachePolicy.DISABLED else coil3.request.CachePolicy.ENABLED)
                     .memoryCacheKey("detail_banner:$backdropTargetUrl")
                     .placeholderMemoryCacheKey(CoverArtworkCacheKeys.getSlotKey(backdropTargetUrl))
                     .crossfade(false)
                     .build()
             }
+            key(backdropTargetUrl) {
             AsyncImage(
                 model = bannerRequest,
                 contentDescription = null,
@@ -189,6 +193,7 @@ internal fun DetailClassicHeaderSection(
                     .then(if (bannerBlurDp > 0) Modifier.blur(bannerBlurDp.dp) else Modifier),
                 contentScale = ContentScale.Crop
             )
+            }
         }
     } else {
         Spacer(
@@ -329,6 +334,7 @@ internal fun DetailClassicHeaderSection(
                             .crossfade(false)
                             .build()
                     }
+                    key(activeClassicCover) {
                     AsyncImage(
                         model = classicCoverReq,
                         contentDescription = item.title,
@@ -381,6 +387,7 @@ internal fun DetailClassicHeaderSection(
                             }
                         }
                     )
+                    }
                 }
             }
         }

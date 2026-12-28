@@ -683,7 +683,10 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onReadiumJumpToTarget = { t, q, cs, ww -> readiumJumpToTarget(t, q, cs, ww) },
             onSearchInitialQueryChange = onSearchInitialQueryChange,
             onShowSearchChange = onShowSearchChange,
-            onNavOverlayInitialTabChange = onNavOverlayInitialTabChange
+            onNavOverlayInitialTabChange = onNavOverlayInitialTabChange,
+            audiobookDockedHeightDp = audiobookDockedHeightDp,
+            readerFooterHeightDp = readerFooterHeightDp,
+            onFooterHeightChanged = { readerFooterHeightDp = it }
         )
     } else {
     ReaderCanvasHost(

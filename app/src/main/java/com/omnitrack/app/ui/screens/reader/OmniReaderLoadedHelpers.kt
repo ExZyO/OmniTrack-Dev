@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.data.reader.CompiledReplaceRule
@@ -169,6 +170,45 @@ internal fun performReadiumTextJump(
     }
 }
 
+internal fun computeJumpBarBottomPaddingDp(
+    footerHeightDp: Dp,
+    audiobookDockedHeightDp: Dp,
+    defaultUndockedDp: Dp
+): Dp = if (audiobookDockedHeightDp > 0.dp) {
+    footerHeightDp.coerceAtLeast(42.dp) + audiobookDockedHeightDp + 6.dp
+} else {
+    footerHeightDp.coerceAtLeast(defaultUndockedDp)
+}
+
+internal fun computePinchHudBottomPaddingDp(
+    footerHeightDp: Dp,
+    audiobookDockedHeightDp: Dp,
+    hasActiveJumpBar: Boolean
+): Dp {
+    if (audiobookDockedHeightDp > 0.dp) {
+        val base = footerHeightDp.coerceAtLeast(42.dp) + audiobookDockedHeightDp
+        return base + if (hasActiveJumpBar) 62.dp else 10.dp
+    }
+    return if (hasActiveJumpBar) {
+        footerHeightDp.coerceAtLeast(40.dp) + 56.dp
+    } else {
+        48.dp
+    }
+}
+
+internal fun computeNativeCanvasBottomPaddingDp(
+    footerHeightDp: Dp,
+    footerVisible: Boolean,
+    hasActiveJumpBar: Boolean,
+    audiobookDockedHeightDp: Dp,
+    ttsControlsVisible: Boolean
+): Dp {
+    if (ttsControlsVisible) return 216.dp
+    val footerReserve = if (footerVisible) footerHeightDp.coerceAtLeast(40.dp) + 6.dp else 0.dp
+    val jumpReserve = if (hasActiveJumpBar) 52.dp else 0.dp
+    return footerReserve + jumpReserve + audiobookDockedHeightDp
+}
+
 @Composable
 internal fun BoxScope.ReadiumPinchHudAndJumpBar(
     pinchHudFontSize: Int?,
@@ -180,8 +220,20 @@ internal fun BoxScope.ReadiumPinchHudAndJumpBar(
     onSearchInitialQueryChange: (String) -> Unit,
     onShowSearchChange: (Boolean) -> Unit,
     onNavOverlayInitialTabChange: (Int?) -> Unit,
-    onNavigateToChapter: (Int, Int, Int, Boolean) -> Unit
+    onNavigateToChapter: (Int, Int, Int, Boolean) -> Unit,
+    audiobookDockedHeightDp: Dp = 0.dp,
+    readerFooterHeightDp: Dp = 44.dp
 ) {
+    val pinchBottomDp = computePinchHudBottomPaddingDp(
+        footerHeightDp = readerFooterHeightDp,
+        audiobookDockedHeightDp = audiobookDockedHeightDp,
+        hasActiveJumpBar = activeJumpSession != null
+    )
+    val jumpBottomDp = computeJumpBarBottomPaddingDp(
+        footerHeightDp = readerFooterHeightDp,
+        audiobookDockedHeightDp = audiobookDockedHeightDp,
+        defaultUndockedDp = 40.dp
+    )
     AnimatedVisibility(
         visible = pinchHudFontSize != null,
         enter = fadeIn(),
@@ -189,7 +241,7 @@ internal fun BoxScope.ReadiumPinchHudAndJumpBar(
         modifier = Modifier
             .align(Alignment.BottomCenter)
             .navigationBarsPadding()
-            .padding(bottom = 48.dp)
+            .padding(bottom = pinchBottomDp)
     ) {
         Box(
             modifier = Modifier
@@ -253,7 +305,8 @@ internal fun BoxScope.ReadiumPinchHudAndJumpBar(
             onDismiss = { onActiveJumpSessionChange(null) },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 40.dp)
+                .then(if (audiobookDockedHeightDp > 0.dp) Modifier.navigationBarsPadding() else Modifier)
+                .padding(bottom = jumpBottomDp)
         )
     }
 }

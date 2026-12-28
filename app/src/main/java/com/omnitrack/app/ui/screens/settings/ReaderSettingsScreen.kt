@@ -328,6 +328,12 @@ fun ReaderSettingsScreen(
                 onToggle = { commit(live.copy(keepScreenAwake = it)) }
             )
             ReaderSettingsToggleRow(
+                title = "Dict. button Googles \"define + word\"",
+                subtitle = "Opens a Google definition search instead of Wiktionary",
+                checked = live.dictUseGoogleDefine,
+                onToggle = { commit(live.copy(dictUseGoogleDefine = it)) }
+            )
+            ReaderSettingsToggleRow(
                 title = "Use Built-in Reader by Default",
                 checked = live.useBuiltInReaderByDefault,
                 onToggle = { commit(live.copy(useBuiltInReaderByDefault = it)) }

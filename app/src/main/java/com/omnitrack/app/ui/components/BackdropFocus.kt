@@ -424,6 +424,16 @@ internal object BackdropFocusCache {
         }
     }
 
+    fun invalidate(vararg urls: String?) = synchronized(entries) {
+        urls.forEach { raw ->
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isNotEmpty()) {
+                entries.remove(trimmed)
+                entries.remove(canonical(trimmed))
+            }
+        }
+    }
+
     fun clear() = synchronized(entries) {
         entries.clear()
     }

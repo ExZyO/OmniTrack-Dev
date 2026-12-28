@@ -3,7 +3,9 @@ package com.omnitrack.app.data.cache
 import android.content.Context
 import android.util.LruCache
 import coil3.disk.DiskCache
+import com.omnitrack.app.data.artwork.ArtworkCacheInvalidator
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -127,35 +129,83 @@ class CoverCache(private val context: Context) {
      * Decodes with allowHardware=false (ARGB_8888 software bitmap) to prevent compression crashes.
      * Cleans up previous versions and saves with a fresh timestamp for zero-syscall cache busting.
      */
+    private fun decodeBoundedSoftwareBitmap(
+        uri: android.net.Uri,
+        maxDimensionPx: Int = 2560
+    ): android.graphics.Bitmap? {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            val decoded = runCatching {
+                val source = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
+                android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    val w = info.size.width
+                    val h = info.size.height
+                    val maxSide = maxOf(w, h)
+                    if (maxSide > maxDimensionPx && w > 0 && h > 0) {
+                        val scale = maxDimensionPx.toFloat() / maxSide.toFloat()
+                        decoder.setTargetSize(
+                            (w * scale).toInt().coerceAtLeast(1),
+                            (h * scale).toInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }.getOrNull()
+            if (decoded != null) return decoded
+        }
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            android.graphics.BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        var sampleSize = 1
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+        while (maxSide > 0 && maxSide / sampleSize > maxDimensionPx) {
+            sampleSize *= 2
+        }
+        val options = android.graphics.BitmapFactory.Options().apply {
+            inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+            inSampleSize = sampleSize
+        }
+        return context.contentResolver.openInputStream(uri)?.use { stream ->
+            android.graphics.BitmapFactory.decodeStream(stream, null, options)
+        }
+    }
+
     suspend fun saveCustomCoverUri(mediaId: Long, uri: android.net.Uri): String? = withContext(Dispatchers.IO) {
         try {
-            val inputStream = context.contentResolver.openInputStream(uri) ?: return@withContext null
-            val options = android.graphics.BitmapFactory.Options().apply {
-                inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
-            }
-            val bitmap = android.graphics.BitmapFactory.decodeStream(inputStream, null, options) ?: return@withContext null
-            inputStream.close()
-
-            // Clean up previous custom cover versions (strictly preserve any custom banner for this mediaId)
-            customCoverDir.listFiles()?.forEach { file ->
-                if (file.isFile && (file.name.startsWith("${mediaId}_") || file.name == "$mediaId.jpg") && !file.name.startsWith("${mediaId}_banner_")) {
-                    file.delete()
-                    ArtworkModelResolver.invalidateLocalPathCache(file.absolutePath)
-                }
-            }
-
-            val timestampedFile = File(customCoverDir, "${mediaId}_cover_${System.currentTimeMillis()}.webp")
+            val bitmap = decodeBoundedSoftwareBitmap(uri) ?: return@withContext null
+            val nonce = UUID.randomUUID().toString().take(8)
+            val timestampedFile = File(customCoverDir, "${mediaId}_cover_${System.currentTimeMillis()}_$nonce.webp")
             timestampedFile.parentFile?.mkdirs()
-            java.io.FileOutputStream(timestampedFile).use { out ->
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                    bitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP_LOSSY, 95, out)
-                } else {
-                    @Suppress("DEPRECATION")
-                    bitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP, 95, out)
+            try {
+                java.io.FileOutputStream(timestampedFile).use { out ->
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                        bitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP_LOSSY, 95, out)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        bitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP, 95, out)
+                    }
+                }
+            } finally {
+                bitmap.recycle()
+            }
+            if (!timestampedFile.isFile || timestampedFile.length() <= 0L) {
+                timestampedFile.delete()
+                return@withContext null
+            }
+
+            // Clean up previous custom cover versions after new write succeeds (strictly preserve banners)
+            val deletedPaths = mutableListOf<String>()
+            customCoverDir.listFiles()?.forEach { file ->
+                if (file.isFile &&
+                    file.absolutePath != timestampedFile.absolutePath &&
+                    (file.name.startsWith("${mediaId}_") || file.name == "$mediaId.jpg") &&
+                    !file.name.startsWith("${mediaId}_banner_")
+                ) {
+                    file.delete()
+                    deletedPaths.add(file.absolutePath)
                 }
             }
-            bitmap.recycle()
-            ArtworkModelResolver.invalidateLocalPathCache(timestampedFile.absolutePath)
+            ArtworkCacheInvalidator.invalidate(context, timestampedFile.absolutePath, *deletedPaths.toTypedArray())
             com.omnitrack.app.util.AppLogger.i("CoverCache", "Saved custom cover for media $mediaId -> ${timestampedFile.absolutePath}")
             timestampedFile.absolutePath
         } catch (e: Exception) {
@@ -169,33 +219,39 @@ class CoverCache(private val context: Context) {
      */
     suspend fun saveCustomBannerUri(mediaId: Long, uri: android.net.Uri): String? = withContext(Dispatchers.IO) {
         try {
-            val inputStream = context.contentResolver.openInputStream(uri) ?: return@withContext null
-            val options = android.graphics.BitmapFactory.Options().apply {
-                inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
-            }
-            val bitmap = android.graphics.BitmapFactory.decodeStream(inputStream, null, options) ?: return@withContext null
-            inputStream.close()
-
-            // Clean up previous custom banner versions
-            customCoverDir.listFiles()?.forEach { file ->
-                if (file.isFile && file.name.startsWith("${mediaId}_banner_")) {
-                    file.delete()
-                    ArtworkModelResolver.invalidateLocalPathCache(file.absolutePath)
-                }
-            }
-
-            val timestampedFile = File(customCoverDir, "${mediaId}_banner_${System.currentTimeMillis()}.webp")
+            val bitmap = decodeBoundedSoftwareBitmap(uri) ?: return@withContext null
+            val nonce = UUID.randomUUID().toString().take(8)
+            val timestampedFile = File(customCoverDir, "${mediaId}_banner_${System.currentTimeMillis()}_$nonce.webp")
             timestampedFile.parentFile?.mkdirs()
-            java.io.FileOutputStream(timestampedFile).use { out ->
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                    bitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP_LOSSY, 95, out)
-                } else {
-                    @Suppress("DEPRECATION")
-                    bitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP, 95, out)
+            try {
+                java.io.FileOutputStream(timestampedFile).use { out ->
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                        bitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP_LOSSY, 95, out)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        bitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP, 95, out)
+                    }
+                }
+            } finally {
+                bitmap.recycle()
+            }
+            if (!timestampedFile.isFile || timestampedFile.length() <= 0L) {
+                timestampedFile.delete()
+                return@withContext null
+            }
+
+            // Clean up previous custom banner versions after new write succeeds
+            val deletedPaths = mutableListOf<String>()
+            customCoverDir.listFiles()?.forEach { file ->
+                if (file.isFile &&
+                    file.absolutePath != timestampedFile.absolutePath &&
+                    file.name.startsWith("${mediaId}_banner_")
+                ) {
+                    file.delete()
+                    deletedPaths.add(file.absolutePath)
                 }
             }
-            bitmap.recycle()
-            ArtworkModelResolver.invalidateLocalPathCache(timestampedFile.absolutePath)
+            ArtworkCacheInvalidator.invalidate(context, timestampedFile.absolutePath, *deletedPaths.toTypedArray())
             com.omnitrack.app.util.AppLogger.i("CoverCache", "Saved custom banner for media $mediaId -> ${timestampedFile.absolutePath}")
             timestampedFile.absolutePath
         } catch (e: Exception) {

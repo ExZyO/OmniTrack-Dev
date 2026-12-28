@@ -698,9 +698,7 @@ fun OmniReaderScreen(
             .fillMaxSize()
             .background(if (liveReaderSettings.useCinematicReaderBackground) Color.Black else canvasBgColor)
     ) {
-        val cinematicCoverModel = session?.coverPath?.takeIf { it.isNotBlank() }
-            ?: mediaItem?.customCoverPath?.takeIf { it.isNotBlank() }
-            ?: mediaItem?.coverUrl?.takeIf { it.isNotBlank() }
+        val cinematicCoverModel = resolveReaderCinematicCoverModel(mediaItem, session?.coverPath)
         if (liveReaderSettings.useCinematicReaderBackground && cinematicCoverModel != null) {
             ReaderCinematicBackdrop(coverModel = cinematicCoverModel) { }
         }

@@ -159,6 +159,13 @@ internal fun buildDeepSettingsSearchCatalog(
     ),
     DeepSettingSearchItem(
         icon = Icons.Default.AutoStories,
+        title = "Dict. Button Googles \"define + word\"",
+        sectionBreadcrumb = "External Apps > Local Books > Built-in Reader Settings",
+        keywords = "dict dictionary define word google search wiktionary lookup selection reader",
+        onClick = onNavigateToLocalBooks
+    ),
+    DeepSettingSearchItem(
+        icon = Icons.Default.AutoStories,
         title = "Audiobook Player (.m4b, Style, Cinematic & Sync)",
         sectionBreadcrumb = "External Apps > Local Books > Audiobook Player Settings",
         keywords = "audiobook m4b mp3 player style compact full cover minimal cinematic backdrop chapter sync offset headphones badge",

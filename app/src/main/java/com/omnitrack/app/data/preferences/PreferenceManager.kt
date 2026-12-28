@@ -886,7 +886,8 @@ data class ReaderThemeSettings(
     val ttsConfirmBeforeSpeak: Boolean = false,
     val ttsDisableAudioFocus: Boolean = false,
     val ttsSwipePauseResume: Boolean = true,
-    val ttsHighlightColorArgb: Int = 0xFF0E5E5D.toInt()
+    val ttsHighlightColorArgb: Int = 0xFF0E5E5D.toInt(),
+    val dictUseGoogleDefine: Boolean = false
 )
 
 class PreferenceManager(private val context: Context) {

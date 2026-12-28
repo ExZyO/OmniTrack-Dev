@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
@@ -297,6 +298,7 @@ internal fun ChimanewHeroBackdropLayer(
         } else {
             focusState.focusedAlignment(Alignment.Center)
         }
+        key(data.authenticBannerModel) {
         AsyncImage(
             model = bannerRequest,
             contentDescription = null,
@@ -323,6 +325,7 @@ internal fun ChimanewHeroBackdropLayer(
                 }
                 .then(if (data.bannerBlurDp > 0) Modifier.blur(data.bannerBlurDp.dp) else Modifier)
         )
+        }
     } else if ((heroSettings.allowCroppedFallback || data.forceCoverBackdrop) && data.posterModel != null) {
         val baseAlpha = if (heroSettings.dimBanner) 0.56f else 0.94f
         val rawPosterKey = (data.posterModel as? File)?.absolutePath
@@ -338,6 +341,7 @@ internal fun ChimanewHeroBackdropLayer(
                 "hero_slide_0:$rawPosterKey"
             } else null
         )
+        key(data.posterModel) {
         AsyncImage(
             model = fallbackBannerRequest ?: data.posterModel,
             contentDescription = null,
@@ -376,6 +380,7 @@ internal fun ChimanewHeroBackdropLayer(
                 }
                 .then(if (data.bannerBlurDp > 0) Modifier.blur(data.bannerBlurDp.dp) else Modifier)
         )
+        }
     } else {
         val auraAlpha = if (heroSettings.dimBanner) 0.24f else 0.42f
         Canvas(

@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -278,11 +279,13 @@ internal fun DetailHeroHeaderSection(
         val focusState = rememberBackdropFocusState(cacheKey = backdropTargetUrl, enabled = !hasManualFraming)
         val bannerRequest = remember(backdropTargetUrl, heroContext) {
             val (bannerW, bannerH) = com.omnitrack.app.ui.components.computeHeroBannerBoundsPx(heroContext)
+            val isLocalBanner = backdropTargetUrl.startsWith("/") || backdropTargetUrl.startsWith("file:", ignoreCase = true) || backdropTargetUrl.startsWith("content:", ignoreCase = true)
             ImageRequest.Builder(heroContext)
                 .data(ArtworkModelResolver.toCoilModel(backdropTargetUrl) ?: backdropTargetUrl)
                 .size(bannerW, bannerH)
                 .scale(coil3.size.Scale.FILL)
                 .precision(coil3.size.Precision.INEXACT)
+                .diskCachePolicy(if (isLocalBanner) coil3.request.CachePolicy.DISABLED else coil3.request.CachePolicy.ENABLED)
                 .memoryCacheKey("detail_banner:$backdropTargetUrl")
                 .placeholderMemoryCacheKey(CoverArtworkCacheKeys.getSlotKey(backdropTargetUrl))
                 .crossfade(false)
@@ -311,6 +314,7 @@ internal fun DetailHeroHeaderSection(
                     .clip(RoundedCornerShape(10.dp))
                     .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
             ) {
+                key(backdropTargetUrl) {
                 AsyncImage(
                     model = bannerRequest,
                     contentDescription = item.title,
@@ -339,6 +343,7 @@ internal fun DetailHeroHeaderSection(
                         .then(if (bannerBlurDp > 0) Modifier.blur(bannerBlurDp.dp) else Modifier),
                     contentScale = ContentScale.Crop
                 )
+                }
             }
         } else {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -353,6 +358,7 @@ internal fun DetailHeroHeaderSection(
                         .clipToBounds(),
                     contentAlignment = Alignment.BottomCenter
                 ) {
+                    key(backdropTargetUrl) {
                     AsyncImage(
                         model = bannerRequest,
                         contentDescription = item.title,
@@ -394,6 +400,7 @@ internal fun DetailHeroHeaderSection(
                             .then(if (bannerBlurDp > 0) Modifier.blur(bannerBlurDp.dp) else Modifier),
                         contentScale = ContentScale.Crop
                     )
+                    }
                     // 1:1 Nuvio Mobile 7-stop cinematic bottom gradient scrim
                     Box(
                         modifier = Modifier
