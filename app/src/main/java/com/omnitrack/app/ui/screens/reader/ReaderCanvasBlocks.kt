@@ -28,9 +28,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -40,6 +45,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -771,6 +778,40 @@ fun ReaderChapterBlockItem(
                     onLongPressDragStateChange = onLongPressDragStateChange
                 )
             } else Box(modifier = blockModifier) {
+                val noteTextMeasurer = rememberTextMeasurer()
+                val noteLayerPaint = remember { Paint() }
+                val noteUnderlinePair = remember(annotated, resolvedHighlights, offsetShift) {
+                    buildNoteUnderlineOverlayPair(annotated, resolvedHighlights, offsetShift)
+                }
+                val noteUnderlineLayouts = remember(textLayoutResult, noteUnderlinePair) {
+                    val baseLayout = textLayoutResult ?: return@remember null
+                    val pair = noteUnderlinePair ?: return@remember null
+                    val inp = baseLayout.layoutInput
+                    val transparentStyle = inp.style.copy(color = Color.Transparent)
+                    val ulLayout = noteTextMeasurer.measure(
+                        text = pair.first,
+                        style = transparentStyle,
+                        overflow = inp.overflow,
+                        softWrap = inp.softWrap,
+                        maxLines = inp.maxLines,
+                        constraints = inp.constraints,
+                        layoutDirection = inp.layoutDirection,
+                        density = inp.density,
+                        fontFamilyResolver = inp.fontFamilyResolver
+                    )
+                    val maskLayout = noteTextMeasurer.measure(
+                        text = pair.second,
+                        style = transparentStyle,
+                        overflow = inp.overflow,
+                        softWrap = inp.softWrap,
+                        maxLines = inp.maxLines,
+                        constraints = inp.constraints,
+                        layoutDirection = inp.layoutDirection,
+                        density = inp.density,
+                        fontFamilyResolver = inp.fontFamilyResolver
+                    )
+                    ulLayout to maskLayout
+                }
                 Text(
                     text = annotated,
                     style = paragraphStyle,
@@ -821,6 +862,19 @@ fun ReaderChapterBlockItem(
                                 skipSavedHighlightFills = true,
                                 isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor)
                             )
+                        }
+                        .drawWithContent {
+                            drawContent()
+                            val layouts = noteUnderlineLayouts
+                            if (layouts != null && size.width > 0f && size.height > 0f) {
+                                val (ulLayout, maskLayout) = layouts
+                                drawIntoCanvas { canvas ->
+                                    canvas.saveLayer(Rect(0f, 0f, size.width, size.height), noteLayerPaint)
+                                    drawText(textLayoutResult = ulLayout)
+                                    drawText(textLayoutResult = maskLayout, blendMode = BlendMode.DstOut)
+                                    canvas.restore()
+                                }
+                            }
                         }
                         .pointerInput(blockIndex, effectiveBlock.text, offsetShift) {
                             val touchSlop = (viewConfiguration.touchSlop * 0.65f).coerceAtLeast(6f)

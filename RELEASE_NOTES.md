@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Fixed Note Underline Alignment, Moon+ Note Anchoring, and Readium Pinch Position:**
+  - **Yellow Underline Exactly Under the Word:** Native note underlines now render through the same text-drawing pass as highlight fills, so they align pixel-for-pixel on justified, indented, and hyphenated lines.
+  - **Imported Moon+ Notes Anchor Correctly:** Reconciliation now uses Moon+ position hints and replace rules, repeated phrases with curly apostrophes resolve to the intended occurrence, and highlights are never stolen onto a nearby chapter when their own chapter contains them.
+  - **Pinch Font Size Keeps Your Place:** Readium pinch and typography font/margin changes anchor the first visible sentence across reflow instead of jumping elsewhere in the chapter.
 - **Fixed Picker Reopening After Import, Native Line Selection, Readium Handle Auto-Scroll, Toolbar Clearing, and Overlapping Highlights:**
   - **No More Files Picker After .mrpro Import:** The backup picker no longer relaunches after an import finishes or the screen is recreated; fresh entry still opens it immediately and cancelling goes back.
   - **Native Selection From End of Line:** Long-pressing the last word(s) of a wrapped line and dragging into following lines now selects only from that word, never the whole first line, across paragraphs, headings, styled boxes, and drop caps.

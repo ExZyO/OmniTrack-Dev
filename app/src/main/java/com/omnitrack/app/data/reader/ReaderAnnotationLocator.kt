@@ -144,14 +144,15 @@ object ReaderAnnotationLocator {
                 if (rawText == null) continue
 
                 val ranges = findAllRangesInBlockText(rawText, probe).ifEmpty {
+                    if (probeSmartLower.length >= 3) {
+                        findAllSmartNormalizedRangesInRaw(rawText, probeSmartLower)
+                    } else emptyList()
+                }.ifEmpty {
                     val normText = normalizeWhitespace(rawText)
                     val normIdx = normText.lowercase().indexOf(probeLower)
                     if (normIdx >= 0) {
                         val mapped = mapNormalizedRangeToRaw(rawText, normIdx, normIdx + probe.length)
                         if (mapped.second > mapped.first) listOf(mapped.first until mapped.second) else emptyList()
-                    } else if (probeSmartLower.length >= 3) {
-                        val smartMapped = findSmartNormalizedRangeInRaw(rawText, probeSmartLower)
-                        if (smartMapped != null) listOf(smartMapped) else emptyList()
                     } else emptyList()
                 }
 
@@ -428,6 +429,11 @@ object ReaderAnnotationLocator {
             from = idx + 1
         }
         if (hits.isNotEmpty()) return hits
+        val smartNeedle = normalizeForProbeMatch(cleanNeedle).lowercase()
+        if (smartNeedle.length >= 2) {
+            val smartHits = findAllSmartNormalizedRangesInRaw(rawText, smartNeedle)
+            if (smartHits.isNotEmpty()) return smartHits
+        }
         findRangeInBlockText(rawText, cleanNeedle, 0)?.let { hits.add(it) }
         return hits
     }
@@ -437,11 +443,18 @@ object ReaderAnnotationLocator {
         if (cleanNeedle.isEmpty() || rawText.isEmpty()) return null
         val safeHint = startHint.coerceIn(0, rawText.length)
         if (safeHint > 0) {
-            val fromHint = rawText.indexOf(cleanNeedle, startIndex = safeHint, ignoreCase = true)
-            if (fromHint >= 0) {
-                val endExcl = (fromHint + cleanNeedle.length).coerceAtMost(rawText.length)
-                return fromHint until endExcl
+            var from = safeHint
+            var firstSubFromHint: IntRange? = null
+            while (from <= rawText.length - cleanNeedle.length) {
+                val hit = rawText.indexOf(cleanNeedle, startIndex = from, ignoreCase = true)
+                if (hit < 0) break
+                val endExcl = (hit + cleanNeedle.length).coerceAtMost(rawText.length)
+                val r = hit until endExcl
+                if (isWholeWordAt(rawText, hit, endExcl)) return r
+                if (firstSubFromHint == null) firstSubFromHint = r
+                from = hit + 1
             }
+            if (firstSubFromHint != null) return firstSubFromHint
         }
         // Prefer exact whole-word match before substring match (prevents "Jester" matching inside "Jesters")
         var from = 0
@@ -485,31 +498,49 @@ object ReaderAnnotationLocator {
         val headProbe = smartNeedleLower.take(headLen).trim()
         val tailProbe = smartNeedleLower.takeLast(tailLen).trim()
         if (headProbe.length < 8) return null
-        val headRange = findSmartNormalizedRangeInRaw(rawText, headProbe) ?: return null
-        val start = headRange.first
+        val headRanges = findAllSmartNormalizedRangesInRaw(rawText, headProbe)
+        if (headRanges.isEmpty()) return null
+        val minExpectedLen = (smartNeedleLower.length * 0.65f).toInt().coerceAtLeast(headProbe.length)
+        val maxExpectedLen = (smartNeedleLower.length * 1.40f).toInt() + 48
         if (tailProbe.length >= 8) {
-            val tailSearchStart = (headRange.last + 1).coerceAtMost(rawText.length)
-            val maxWindowEnd = (start + (smartNeedleLower.length * 1.35f).toInt() + 48).coerceAtMost(rawText.length)
-            if (maxWindowEnd > tailSearchStart + 4) {
-                val sub = rawText.substring(tailSearchStart, maxWindowEnd)
-                val tailRel = findSmartNormalizedRangeInRaw(sub, tailProbe)
-                if (tailRel != null) {
-                    val end = (tailSearchStart + tailRel.last + 1).coerceIn(start + 1, rawText.length)
-                    return start until end
+            for (headRange in headRanges) {
+                val start = headRange.first
+                val tailSearchStart = (headRange.last + 1).coerceAtMost(rawText.length)
+                val maxWindowEnd = (start + maxExpectedLen).coerceAtMost(rawText.length)
+                if (maxWindowEnd > tailSearchStart + 4) {
+                    val sub = rawText.substring(tailSearchStart, maxWindowEnd)
+                    val tailHits = findAllSmartNormalizedRangesInRaw(sub, tailProbe)
+                    val bestTail = tailHits.minByOrNull { tr ->
+                        val spanLen = (tailSearchStart + tr.last + 1) - start
+                        kotlin.math.abs(spanLen - smartNeedleLower.length)
+                    }
+                    if (bestTail != null) {
+                        val end = (tailSearchStart + bestTail.last + 1).coerceIn(start + 1, rawText.length)
+                        if (end - start >= minExpectedLen) {
+                            return start until end
+                        }
+                    }
                 }
             }
         }
-        val approxEnd = (start + smartNeedleLower.length).coerceIn(start + 1, rawText.length)
+        // Fallback when tail didn't match (e.g. edited ending): snap approxEnd to a word boundary
+        // instead of cutting blindly into the middle of a word.
+        val firstHead = headRanges.firstOrNull { isWholeWordAt(rawText, it.first, it.last + 1) } ?: headRanges.first()
+        val start = firstHead.first
+        var approxEnd = (start + smartNeedleLower.length).coerceIn(start + 1, rawText.length)
+        while (approxEnd < rawText.length && rawText[approxEnd].isLetterOrDigit() && approxEnd - start < maxExpectedLen) {
+            approxEnd++
+        }
         return start until approxEnd
     }
 
     /**
-     * Maps every kept character of `normalizeForProbeMatch(rawText)` back to its exact index
-     * in `rawText` so curly quotes, zero-width spaces, or NBSPs earlier in the paragraph
-     * never shift highlight offsets 2-3 characters early onto the previous word.
+     * Maps every occurrence of `smartNeedleLower` inside `normalizeForProbeMatch(rawText)` back
+     * to its exact character range in `rawText`, preserving all repeated occurrences in a block
+     * so `moonPosHint` and whole-word disambiguation always see every candidate.
      */
-    private fun findSmartNormalizedRangeInRaw(rawText: String, smartNeedleLower: String): IntRange? {
-        if (rawText.isEmpty() || smartNeedleLower.isEmpty()) return null
+    private fun findAllSmartNormalizedRangesInRaw(rawText: String, smartNeedleLower: String): List<IntRange> {
+        if (rawText.isEmpty() || smartNeedleLower.isEmpty()) return emptyList()
         val sb = StringBuilder(rawText.length)
         val rawIdxMap = IntArray(rawText.length)
         var lastSpace = false
@@ -534,12 +565,25 @@ object ReaderAnnotationLocator {
             }
         }
         val normStr = sb.toString().trimEnd()
-        val idx = normStr.indexOf(smartNeedleLower)
-        if (idx < 0) return null
-        val endNorm = (idx + smartNeedleLower.length - 1).coerceAtMost(normStr.length - 1)
-        val rawStart = rawIdxMap[idx].coerceIn(0, rawText.length - 1)
-        val rawEnd = (rawIdxMap[endNorm] + 1).coerceIn(rawStart + 1, rawText.length)
-        return rawStart until rawEnd
+        if (normStr.length < smartNeedleLower.length) return emptyList()
+        val out = ArrayList<IntRange>(4)
+        var from = 0
+        while (from <= normStr.length - smartNeedleLower.length) {
+            val idx = normStr.indexOf(smartNeedleLower, startIndex = from)
+            if (idx < 0) break
+            val endNorm = (idx + smartNeedleLower.length - 1).coerceAtMost(normStr.length - 1)
+            val rawStart = rawIdxMap[idx].coerceIn(0, rawText.length - 1)
+            val rawEnd = (rawIdxMap[endNorm] + 1).coerceIn(rawStart + 1, rawText.length)
+            if (rawEnd > rawStart) out.add(rawStart until rawEnd)
+            from = idx + 1
+        }
+        return out
+    }
+
+    private fun findSmartNormalizedRangeInRaw(rawText: String, smartNeedleLower: String): IntRange? {
+        val all = findAllSmartNormalizedRangesInRaw(rawText, smartNeedleLower)
+        if (all.isEmpty()) return null
+        return all.firstOrNull { isWholeWordAt(rawText, it.first, it.last + 1) } ?: all.first()
     }
 
     /**

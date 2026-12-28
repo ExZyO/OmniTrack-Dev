@@ -446,11 +446,48 @@ fun ReaderSideEffectsHost(
         if (candidates.isEmpty()) return@LaunchedEffect
         launch(Dispatchers.IO) {
             for (hl in candidates) {
+                val moonPosHint = ReaderAnnotationLocator.extractMoonPosHint(hl.locatorJson)
                 val alreadyMatches = hl.chapterIndex == ch.chapterIndex &&
                     (ch.blocks.getOrNull(hl.blockIndex) as? EpubBlock.Paragraph)?.text
                         ?.contains(hl.selectedText.take(24), ignoreCase = true) == true
-                if (alreadyMatches) continue
-                val loc = ReaderAnnotationLocator.locateInBlocks(ch.blocks, hl.selectedText) ?: continue
+                if (alreadyMatches && moonPosHint == null) continue
+                // Never steal a highlight from its own chapter onto a nearby chapter if its own
+                // chapter actually contains the highlighted text!
+                if (hl.chapterIndex != ch.chapterIndex) {
+                    val ownCh = latestSession?.let { sess ->
+                        if (hl.chapterIndex in sess.chapters.indices) {
+                            runCatching { sess.loadChapter(hl.chapterIndex) }.getOrNull()
+                        } else null
+                    }
+                    if (ownCh != null) {
+                        val ownLoc = ReaderAnnotationLocator.locateInBlocks(
+                            blocks = ownCh.blocks,
+                            targetText = hl.selectedText,
+                            moonPosHint = moonPosHint,
+                            compiledReplaceRules = latestReplaceRules
+                        )
+                        if (ownLoc != null) {
+                            runCatching {
+                                repository.upsertReaderHighlight(
+                                    hl.copy(
+                                        chapterIndex = ownCh.chapterIndex,
+                                        blockIndex = ownLoc.blockIndex,
+                                        startOffset = ownLoc.startOffset,
+                                        endOffset = ownLoc.endOffset,
+                                        chapterTitle = ownCh.title
+                                    )
+                                )
+                            }
+                            continue
+                        }
+                    }
+                }
+                val loc = ReaderAnnotationLocator.locateInBlocks(
+                    blocks = ch.blocks,
+                    targetText = hl.selectedText,
+                    moonPosHint = moonPosHint,
+                    compiledReplaceRules = latestReplaceRules
+                ) ?: continue
                 runCatching {
                     repository.upsertReaderHighlight(
                         hl.copy(
@@ -525,7 +562,12 @@ fun ReaderSideEffectsHost(
             for (bm in unposBookmarks) {
                 val candCh = findChapterFast(bm.snippet, bm.chapterIndex) ?: continue
                 val loaded = runCatching { s.loadChapter(candCh) }.getOrNull() ?: continue
-                val loc = ReaderAnnotationLocator.locateInBlocks(loaded.blocks, bm.snippet) ?: continue
+                val loc = ReaderAnnotationLocator.locateInBlocks(
+                    blocks = loaded.blocks,
+                    targetText = bm.snippet,
+                    moonPosHint = ReaderAnnotationLocator.extractMoonPosHint(bm.locatorJson),
+                    compiledReplaceRules = latestReplaceRules
+                ) ?: continue
                 if (candCh == bm.chapterIndex && loc.blockIndex == 0) continue
                 runCatching {
                     repository.insertReaderBookmark(
@@ -540,7 +582,12 @@ fun ReaderSideEffectsHost(
             for (hl in unposHighlights) {
                 val candCh = findChapterFast(hl.selectedText, hl.chapterIndex) ?: continue
                 val loaded = runCatching { s.loadChapter(candCh) }.getOrNull() ?: continue
-                val loc = ReaderAnnotationLocator.locateInBlocks(loaded.blocks, hl.selectedText) ?: continue
+                val loc = ReaderAnnotationLocator.locateInBlocks(
+                    blocks = loaded.blocks,
+                    targetText = hl.selectedText,
+                    moonPosHint = ReaderAnnotationLocator.extractMoonPosHint(hl.locatorJson),
+                    compiledReplaceRules = latestReplaceRules
+                ) ?: continue
                 if (candCh == hl.chapterIndex && loc.blockIndex == 0 && loc.startOffset == 0) continue
                 runCatching {
                     repository.upsertReaderHighlight(

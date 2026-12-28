@@ -21,6 +21,7 @@ import org.readium.r2.navigator.epub.EpubNavigatorFragment
 internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context) {
 
     var currentFontSizeSp: () -> Float = { 21f }
+    var onPinchBegin: (() -> Unit)? = null
     var onPinchFontSize: ((Float) -> Unit)? = null
     var onPinchEnd: ((Float) -> Unit)? = null
 
@@ -215,6 +216,7 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
                 if (activePointerCount < 2) return false
                 pinching = true
                 pinchDeadZonePassed = false
+                onPinchBegin?.invoke()
                 pinchStartFontSp = currentFontSizeSp().coerceIn(12f, 42f)
                 pinchAccumulatedFactor = 1f
                 pinchTargetFontSp = pinchStartFontSp

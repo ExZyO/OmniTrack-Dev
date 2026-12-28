@@ -1318,7 +1318,11 @@ object ReaderBackupImporter {
                                         imagePath = resolvedNoteImagePath,
                                         chapterTitle = "Chapter ${chIdx + 1}",
                                         createdAtMs = timeMs,
-                                        locatorJson = if (posOffset > 0) "{\"moonPos\":$posOffset}" else null
+                                        locatorJson = when {
+                                            posOffset > 0 && hlLen > 0 -> "{\"moonPos\":$posOffset,\"moonLen\":$hlLen}"
+                                            posOffset > 0 -> "{\"moonPos\":$posOffset}"
+                                            else -> null
+                                        }
                                     )
                                 )
                             }

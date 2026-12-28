@@ -220,6 +220,9 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
         }
     }
     // Pass 1B: Draw warm yellow note underlines strictly on top of all stacked fills.
+    // When skipSavedHighlightFills=true, straight note underlines are rendered via TextLine.draw()
+    // in drawWithContent (0.0px parity with baked SpanStyle fills on Android 15+ justified lines);
+    // WAVY note underlines still draw here.
     for (i in resolvedHighlights.indices) {
         val hl = resolvedHighlights[i]
         if (!isNoteHighlight(hl.entity)) continue
@@ -229,8 +232,12 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
         val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
         when (style) {
             "WAVY" -> drawWavyUnderline(layout, s, e, noteUnderlineColor)
-            "UNDERLINE" -> drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = lineStrokePx)
-            else -> drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = 1.4.dp.toPx())
+            "UNDERLINE" -> if (!skipSavedHighlightFills) {
+                drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = lineStrokePx)
+            }
+            else -> if (!skipSavedHighlightFills) {
+                drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = 1.4.dp.toPx())
+            }
         }
     }
 
@@ -337,7 +344,10 @@ internal fun DrawScope.drawPerLineUnderlineOrStrike(
     val eLine = layout.getLineForOffset(e)
     for (line in sLine..eLine) {
         val lineStart = layout.getLineStart(line).coerceIn(0, len - 1)
-        val lineEnd = (layout.getLineEnd(line, visibleEnd = true) - 1).coerceIn(lineStart, len - 1)
+        val visibleEndExcl = layout.getLineEnd(line, visibleEnd = true).coerceIn(lineStart, len)
+        val rawEndExcl = layout.getLineEnd(line, visibleEnd = false).coerceIn(lineStart, len)
+        val effectiveEndExcl = if (visibleEndExcl > lineStart) visibleEndExcl else rawEndExcl
+        val lineEnd = (effectiveEndExcl - 1).coerceIn(lineStart, len - 1)
         val segStart = if (line == sLine) s else lineStart
         val segEnd = if (line == eLine) e else lineEnd
         if (segEnd < segStart) continue
@@ -723,4 +733,89 @@ internal fun buildParagraphAnnotatedString(
             }
         }
     }
+}
+
+
+/**
+ * Builds a metric-identical `(underlineAnnotated, glyphMaskAnnotated)` pair for rendering warm
+ * yellow note underlines directly through Android's `TextLine.draw()` (matching baked
+ * `SpanStyle(background)` fills at 0.0px even on justified + indented + hyphenated Android 15+
+ * lines). Returns null when the paragraph has no non-WAVY note highlights.
+ */
+internal fun buildNoteUnderlineOverlayPair(
+    baseAnnotated: AnnotatedString,
+    resolvedHighlights: List<ResolvedBlockHighlight>,
+    offsetShift: Int
+): Pair<AnnotatedString, AnnotatedString>? {
+    if (baseAnnotated.isEmpty() || resolvedHighlights.isEmpty()) return null
+    val len = baseAnnotated.length
+    val noteRanges = ArrayList<IntRange>(2)
+    for (i in resolvedHighlights.indices) {
+        val hl = resolvedHighlights[i]
+        if (!isNoteHighlight(hl.entity)) continue
+        val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
+        if (style == "WAVY") continue
+        val s = (hl.startOffset + offsetShift).coerceIn(0, len)
+        val e = (hl.endOffset + offsetShift).coerceIn(s, len)
+        if (e > s) noteRanges.add(s until e)
+    }
+    if (noteRanges.isEmpty()) return null
+
+    fun buildOverlay(isUnderlinePass: Boolean): AnnotatedString = buildAnnotatedString {
+        append(baseAnnotated.text)
+        baseAnnotated.paragraphStyles.forEach { p ->
+            addStyle(p.item, p.start.coerceIn(0, len), p.end.coerceIn(0, len))
+        }
+        // Preserve every metric-affecting span property so line wrapping, justification,
+        // hyphenation, and glyph x-positions are bit-for-bit identical to the main Text.
+        baseAnnotated.spanStyles.forEach { sp ->
+            val st = sp.item
+            val hasMetrics = st.fontSize != TextUnit.Unspecified ||
+                st.fontWeight != null ||
+                st.fontStyle != null ||
+                st.fontSynthesis != null ||
+                st.fontFamily != null ||
+                st.fontFeatureSettings != null ||
+                st.letterSpacing != TextUnit.Unspecified ||
+                st.baselineShift != null ||
+                st.textGeometricTransform != null ||
+                st.localeList != null
+            if (hasMetrics) {
+                addStyle(
+                    SpanStyle(
+                        fontSize = st.fontSize,
+                        fontWeight = st.fontWeight,
+                        fontStyle = st.fontStyle,
+                        fontSynthesis = st.fontSynthesis,
+                        fontFamily = st.fontFamily,
+                        fontFeatureSettings = st.fontFeatureSettings,
+                        letterSpacing = st.letterSpacing,
+                        baselineShift = st.baselineShift,
+                        textGeometricTransform = st.textGeometricTransform,
+                        localeList = st.localeList
+                    ),
+                    sp.start.coerceIn(0, len),
+                    sp.end.coerceIn(0, len)
+                )
+            }
+        }
+        addStyle(SpanStyle(color = Color.Transparent), 0, len)
+        val noteStyle = if (isUnderlinePass) {
+            SpanStyle(
+                color = Color(NOTE_UNDERLINE_YELLOW_ARGB),
+                textDecoration = TextDecoration.Underline
+            )
+        } else {
+            SpanStyle(
+                color = Color.Black,
+                textDecoration = TextDecoration.None
+            )
+        }
+        for (i in noteRanges.indices) {
+            val r = noteRanges[i]
+            addStyle(noteStyle, r.first, r.last + 1)
+        }
+    }
+
+    return buildOverlay(isUnderlinePass = true) to buildOverlay(isUnderlinePass = false)
 }

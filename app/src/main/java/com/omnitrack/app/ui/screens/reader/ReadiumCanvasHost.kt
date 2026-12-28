@@ -95,6 +95,25 @@ import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.util.AbsoluteUrl
 
+/**
+ * Pure JVM-testable scroll-top restoration math for Readium font/margin reflows:
+ * keeps the exact top-visible line (`savedElemFrac` into the anchor element, or `savedTopOffset`
+ * below viewport top) locked in place as element heights change.
+ */
+internal fun computeAnchoredScrollTop(
+    currentScrollTop: Double,
+    rectTop: Double,
+    rectHeight: Double,
+    savedElemFrac: Double,
+    savedTopOffset: Double,
+    maxScroll: Double
+): Int {
+    val safeMax = maxScroll.coerceAtLeast(0.0)
+    val safeFrac = savedElemFrac.coerceIn(0.0, 1.0)
+    val target = currentScrollTop + rectTop + (safeFrac * rectHeight.coerceAtLeast(0.0)) - savedTopOffset
+    return kotlin.math.round(target.coerceIn(0.0, safeMax)).toInt()
+}
+
 internal const val READIUM_CANVAS_TAG = "omnitrack_readium_canvas_navigator"
 
 // Spike tag: a process-death-restored dummy may still carry it if the spike
@@ -577,6 +596,66 @@ class ReadiumReaderController {
             }.getOrDefault(base)
         }
         return Triple(text, locator, decoded)
+    }
+
+    /**
+     * Captures the topmost visible text block (DOM element + intra-element scroll fraction +
+     * fallback chapter progression) in `window.__otReflowAnchor` so font-size / margin reflows
+     * restore the exact reading line instead of jumping to a different part of the chapter.
+     */
+    suspend fun captureVisibleReadingAnchorJs(): Boolean {
+        val res = evaluateJs(
+            "(function(){try{" +
+            "var el=document.scrollingElement||document.documentElement;if(!el)return 'no';" +
+            "var vh=window.innerHeight||800;" +
+            "var maxS=Math.max(1,el.scrollHeight-vh);" +
+            "var prog=Math.min(1,Math.max(0,(el.scrollTop||0)/maxS));" +
+            "var nodes=document.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th');" +
+            "var pick=null,pickIdx=-1,pickR=null;" +
+            "for(var i=0;i<nodes.length;i++){var r=nodes[i].getBoundingClientRect();" +
+            "if(r.height<=0)continue;" +
+            "if(r.bottom>10&&r.top<vh){pick=nodes[i];pickIdx=i;pickR=r;break;}}" +
+            "if(pick&&pickR){" +
+            "var frac=pickR.top<0?Math.min(1,Math.max(0,(-pickR.top)/Math.max(1,pickR.height))):0;" +
+            "var topOff=pickR.top>0?Math.min(vh*0.5,pickR.top):0;" +
+            "window.__otReflowAnchor={el:pick,idx:pickIdx,frac:frac,topOff:topOff,prog:prog};" +
+            "}else{window.__otReflowAnchor={el:null,idx:-1,frac:0,topOff:0,prog:prog};}" +
+            "return 'ok';}catch(e){return 'err';}})()"
+        ).orEmpty()
+        return res.contains("ok")
+    }
+
+    /**
+     * Restores the viewport scroll position to `window.__otReflowAnchor` after CSS reflow.
+     */
+    suspend fun restoreVisibleReadingAnchorJs(): Boolean {
+        lastProgrammaticScrollMs = System.currentTimeMillis()
+        val res = evaluateJs(
+            "(function(){try{" +
+            "var a=window.__otReflowAnchor;if(!a)return 'none';" +
+            "var sc=document.scrollingElement||document.documentElement;if(!sc)return 'none';" +
+            "var vh=window.innerHeight||800;" +
+            "var maxS=Math.max(0,sc.scrollHeight-vh);" +
+            "var targetEl=(a.el&&document.body&&document.body.contains(a.el))?a.el:null;" +
+            "if(!targetEl&&a.idx>=0){" +
+            "var nodes=document.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th');" +
+            "if(a.idx<nodes.length)targetEl=nodes[a.idx];}" +
+            "var targetTop;" +
+            "if(targetEl){" +
+            "var r=targetEl.getBoundingClientRect();" +
+            "if(r.height>0){" +
+            "targetTop=(sc.scrollTop||0)+r.top+(a.frac*r.height)-a.topOff;" +
+            "}else{targetTop=a.prog*maxS;}" +
+            "}else{targetTop=a.prog*maxS;}" +
+            "var clamped=Math.round(Math.min(maxS,Math.max(0,targetTop)));" +
+            "window.scrollTo(0,clamped);" +
+            "return 'ok';}catch(e){return 'err';}})()"
+        ).orEmpty()
+        return res.contains("ok")
+    }
+
+    suspend fun clearVisibleReadingAnchorJs() {
+        evaluateJs("(function(){window.__otReflowAnchor=null;})()")
     }
 
     /** Scroll the visible resource by [px] CSS px; true if at bottom. */
@@ -2261,6 +2340,9 @@ fun ReadiumCanvasHost(
     // first fire per navigator: initialPreferences already applied via
     // createFragmentFactory, resubmitting would double-reflow on open.
     var appliedInitialPrefs by remember(navigatorState) { mutableStateOf(false) }
+    var lastSubmittedFontSp by remember(navigatorState) { mutableFloatStateOf(settings.fontSizeSp) }
+    var lastSubmittedMarginDp by remember(navigatorState) { mutableFloatStateOf(settings.horizontalMarginDp) }
+    var isPinchingFontSize by remember(navigatorState) { mutableStateOf(false) }
     LaunchedEffect(
         settings.fontSizeSp,
         settings.horizontalMarginDp,
@@ -2272,7 +2354,20 @@ fun ReadiumCanvasHost(
         val nav = navigatorState ?: return@LaunchedEffect
         if (!appliedInitialPrefs) {
             appliedInitialPrefs = true
+            lastSubmittedFontSp = settings.fontSizeSp
+            lastSubmittedMarginDp = settings.horizontalMarginDp
             return@LaunchedEffect
+        }
+        val layoutMetricsChanged = settings.fontSizeSp != lastSubmittedFontSp ||
+            settings.horizontalMarginDp != lastSubmittedMarginDp
+        lastSubmittedFontSp = settings.fontSizeSp
+        lastSubmittedMarginDp = settings.horizontalMarginDp
+        val shouldAnchorReflow = refs.appliedScrollMode && layoutMetricsChanged
+        if (shouldAnchorReflow && !isPinchingFontSize) {
+            controller.captureVisibleReadingAnchorJs()
+        }
+        if (shouldAnchorReflow) {
+            controller.lastProgrammaticScrollMs = System.currentTimeMillis()
         }
         nav.submitPreferences(
             buildEpubPreferences(
@@ -2283,6 +2378,15 @@ fun ReadiumCanvasHost(
                 cinematic = effectiveBgState.value.alpha == 0f
             )
         )
+        if (shouldAnchorReflow) {
+            delay(40L)
+            controller.restoreVisibleReadingAnchorJs()
+            delay(90L)
+            controller.restoreVisibleReadingAnchorJs()
+            if (!isPinchingFontSize) {
+                controller.clearVisibleReadingAnchorJs()
+            }
+        }
     }
 
     // Live ::selection color sync so WebView text selection matches Normal mode immediately.
@@ -2616,7 +2720,19 @@ fun ReadiumCanvasHost(
                         (wrapper.getChildAt(0) as? FragmentContainerView)
                             ?.setBackgroundColor(containerBgArgb)
                         wrapper.currentFontSizeSp = { settingsState.value.fontSizeSp }
+                        wrapper.onPinchBegin = {
+                            if (refs.appliedScrollMode) {
+                                isPinchingFontSize = true
+                                controller.lastProgrammaticScrollMs = System.currentTimeMillis()
+                                hostScope.launch {
+                                    controller.captureVisibleReadingAnchorJs()
+                                }
+                            }
+                        }
                         wrapper.onPinchFontSize = { fontSp ->
+                            if (refs.appliedScrollMode) {
+                                controller.lastProgrammaticScrollMs = System.currentTimeMillis()
+                            }
                             onUpdateLiveSettingsState.value(
                                 settingsState.value.copy(fontSizeSp = fontSp)
                             )
@@ -2627,6 +2743,17 @@ fun ReadiumCanvasHost(
                             )
                             onUpdateLiveSettingsState.value(next)
                             onPersistSettingsState.value(next)
+                            if (refs.appliedScrollMode) {
+                                hostScope.launch {
+                                    delay(140L)
+                                    controller.restoreVisibleReadingAnchorJs()
+                                    delay(90L)
+                                    controller.clearVisibleReadingAnchorJs()
+                                    isPinchingFontSize = false
+                                }
+                            } else {
+                                isPinchingFontSize = false
+                            }
                         }
                         wrapper.pullEnabled = {
                             settingsState.value.readiumScrollMode &&
