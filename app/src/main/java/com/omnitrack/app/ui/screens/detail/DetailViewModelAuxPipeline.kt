@@ -378,6 +378,7 @@ internal fun DetailViewModel.loadRecommendationsAndReviews(item: MediaItemEntity
         }
         if (item.tmdbId != null) {
             val (collName, collParts) = loadTmdbAux(
+                scope = this,
                 item = item,
                 tmdbKey = tmdbKey,
                 recs = recs,
@@ -394,6 +395,7 @@ internal fun DetailViewModel.loadRecommendationsAndReviews(item: MediaItemEntity
             fetchedCollParts = collParts
         }
         loadAniListAndRemainingAux(
+            scope = this,
             item = item,
             auxGen = auxGen,
             tmdbKey = tmdbKey,
