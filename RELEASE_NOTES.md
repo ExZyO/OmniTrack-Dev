@@ -4,6 +4,12 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Fixed Picker Reopening After Import, Native Line Selection, Readium Handle Auto-Scroll, Toolbar Clearing, and Overlapping Highlights:**
+  - **No More Files Picker After .mrpro Import:** The backup picker no longer relaunches after an import finishes or the screen is recreated; fresh entry still opens it immediately and cancelling goes back.
+  - **Native Selection From End of Line:** Long-pressing the last word(s) of a wrapped line and dragging into following lines now selects only from that word, never the whole first line, across paragraphs, headings, styled boxes, and drop caps.
+  - **Readium Handle Edge Auto-Scroll:** Dragging a selection handle to the top or bottom edge now auto-scrolls with a proximity speed ramp, extending the selection under your finger and stopping on release.
+  - **Readium Outside Tap Clears Toolbar:** Tapping outside a selected highlight now hides both the handles and the highlight toolbar, matching Native mode.
+  - **Overlapping Highlights Brighten:** Where highlights stack, the overlap now composites brighter in both Native and Readium modes, with note underlines staying on top.
 - **Fixed Chapter Links Teleporting to Page 1 With Continuous Scroll + Notes Easier to See and Tap:**
   - **Continuous Scroll Jumps Land Where You Tapped:** Chapter hyperlinks, TOC jumps, and annotation jumps with Continuous Chapter Scroll on no longer bounce back to page 1 — the jump now applies after the continuous window resets, backward pre-buffering and silent chapter promotion wait until the jump lands, and links inside visible neighbouring chapters resolve against their own chapter.
   - **Notes Always Highlighted, Bigger Tap Area:** Imported notes with transparent/black colours or underline/strike/wavy styles now always show a highlight fill plus the warm yellow underline in Native mode, and notes get a forgiving 24dp tap area (nearest note wins) across paragraphs, headings, styled boxes, and drop caps — tapping near a note opens it instead of toggling the menu, while plain highlights and long-press selection are unchanged.

@@ -501,9 +501,10 @@ private fun DropCapInteractiveSegment(
                             latestOnLongPressDragStateChange?.invoke(true, rootTouch)
                             val hit = selectionRegistry?.resolveCharAtRootPos(rootTouch, blockIndex)
                             if (hit != null && selectionRegistry != null) {
-                                val updated = selectionRegistry.buildSelectionBetween(
+                                val updated = selectionRegistry.buildSelectionFromWordAnchor(
                                     anchorBlock = blockIndex,
-                                    anchorOffset = dragAnchorStart,
+                                    anchorWordStart = dragAnchorStart,
+                                    anchorWordEnd = dragAnchorEnd,
                                     focusBlock = hit.first,
                                     focusOffset = hit.second,
                                     base = curSel,
@@ -514,8 +515,9 @@ private fun DropCapInteractiveSegment(
                             } else {
                                 val curChar = resolveCharIndexFromTouch(layout, change.position, segLen)
                                 val curRaw = (rawStartOffset + curChar).coerceIn(0, fullRawText.length)
-                                val newStart = minOf(dragAnchorStart, curRaw)
-                                val newEnd = maxOf(dragAnchorEnd, curRaw).coerceAtLeast((newStart + 1).coerceAtMost(fullRawText.length))
+                                val merged = mergeWordAnchorSelection(blockIndex, dragAnchorStart, dragAnchorEnd, blockIndex, curRaw)
+                                val newStart = merged.startOffset.coerceIn(0, fullRawText.length)
+                                val newEnd = merged.endOffset.coerceAtLeast((newStart + 1).coerceAtMost(fullRawText.length)).coerceAtMost(fullRawText.length)
                                 latestOnUpdateSelection(
                                     curSel.copy(
                                         blockIndex = blockIndex,

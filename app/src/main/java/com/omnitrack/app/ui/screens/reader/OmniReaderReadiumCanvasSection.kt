@@ -149,12 +149,13 @@ internal fun BoxScope.OmniReaderReadiumCanvasSection(
         },
         onSelectionCleared = {
             onDraggingSelectionHandleChange(false)
-            if (activeSelection != null && activeSelection.existingHighlight == null) {
+            if (activeSelection != null) {
                 onActiveSelectionChange(null)
             }
         },
         onBack = onBack,
         onContentScrolled = {
+            if (readiumController.isDraggingSelectionHandle) return@ReadiumCanvasHost
             onDraggingSelectionHandleChange(false)
             if (activeNotePopup != null) onActiveNotePopupChange(null)
             if (activeFootnotePopup != null) onActiveFootnotePopupChange(null)

@@ -532,9 +532,10 @@ internal fun ReaderStyledBoxBlock(
                                 val crossHit = selectionRegistry?.resolveCharAtRootPos(rootTouch, blockIndex)
                                 if (crossHit != null && crossHit.first != blockIndex && selectionRegistry != null) {
                                     latestOnUpdateSelection(
-                                        selectionRegistry.buildSelectionBetween(
+                                        selectionRegistry.buildSelectionFromWordAnchor(
                                             anchorBlock = blockIndex,
-                                            anchorOffset = dragAnchorStart,
+                                            anchorWordStart = dragAnchorStart,
+                                            anchorWordEnd = dragAnchorEnd,
                                             focusBlock = crossHit.first,
                                             focusOffset = crossHit.second,
                                             base = curSel,
@@ -544,8 +545,9 @@ internal fun ReaderStyledBoxBlock(
                                     )
                                 } else {
                                     val curChar = resolveCharIndexFromTouch(layout, change.position, annLen).coerceIn(0, combinedText.length)
-                                    val newStart = minOf(dragAnchorStart, curChar)
-                                    val newEnd = maxOf(dragAnchorEnd, curChar).coerceAtLeast((newStart + 1).coerceAtMost(combinedText.length))
+                                    val merged = mergeWordAnchorSelection(blockIndex, dragAnchorStart, dragAnchorEnd, blockIndex, curChar)
+                                    val newStart = merged.startOffset.coerceIn(0, combinedText.length)
+                                    val newEnd = merged.endOffset.coerceAtLeast((newStart + 1).coerceAtMost(combinedText.length)).coerceAtMost(combinedText.length)
                                     if (curSel.blockIndex != blockIndex || curSel.endBlockIndex != blockIndex ||
                                         newStart != curSel.startOffset || newEnd != curSel.endOffset
                                     ) {

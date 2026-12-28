@@ -227,8 +227,17 @@ fun ReaderChapterBlockItem(
             val latestHeadingTtsSentenceProvider by rememberUpdatedState(ttsSentenceRangeProvider)
             val latestHeadingTtsWordProvider by rememberUpdatedState(ttsWordRangeProvider)
             val latestHeadingHighlights by rememberUpdatedState(resolvedHeadingHighlights)
+            val latestHeadingAnnotated by rememberUpdatedState(headingAnnotated)
+            val latestHeadingAllBlocks by rememberUpdatedState(allBlocks)
+            val latestHeadingReplaceRules by rememberUpdatedState(compiledReplaceRules)
             val latestHeadingOnTapHl by rememberUpdatedState(onTapHighlight)
             val latestHeadingOnSelectHl by rememberUpdatedState(onSelectExistingHighlight)
+            val latestHeadingOnStartSel by rememberUpdatedState(onStartSelection)
+            val latestHeadingOnUpdateSel by rememberUpdatedState(onUpdateSelection)
+            val latestHeadingOnClearSel by rememberUpdatedState(onClearSelection)
+            val latestHeadingOnLinkClick by rememberUpdatedState(onLinkClick)
+            val latestHeadingOnToggleOverlay by rememberUpdatedState(onToggleOverlayOrStopScroll)
+            val latestHeadingOnLongPressDrag by rememberUpdatedState(onLongPressDragStateChange)
             DisposableEffect(selectionRegistry, blockIndex) {
                 onDispose { selectionRegistry?.unregister(blockIndex) }
             }
@@ -322,7 +331,9 @@ fun ReaderChapterBlockItem(
                             isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor)
                         )
                     }
-                    .pointerInput(blockIndex, headingAnnotated) {
+                    .pointerInput(blockIndex, headingText) {
+                        val touchSlop = (viewConfiguration.touchSlop * 0.65f).coerceAtLeast(6f)
+                        val longPressTimeout = (viewConfiguration.longPressTimeoutMillis + 150L).coerceAtLeast(520L)
                         val linkHitRadiusPx = 24.dp.toPx()
                         val exactLinkThresholdPx = 4.dp.toPx()
                         val noteHitPadPx = 24.dp.toPx()
@@ -330,79 +341,166 @@ fun ReaderChapterBlockItem(
                         val pillPadVPx = 1.dp.toPx()
                         val tinyMaxWidthPx = 20.dp.toPx()
                         val tinyCushionPx = 7.dp.toPx()
-                        detectTapGestures(
-                            onTap = { tapPos ->
-                                if (latestHeadingSelectionProvider() != null) {
-                                    onClearSelection()
-                                    return@detectTapGestures
-                                }
-                                val l = headingLayout
-                                if (l != null && headingAnnotated.isNotEmpty()) {
-                                    when (val action = resolveBlockTapAction(
-                                        annotated = headingAnnotated,
-                                        highlights = latestHeadingHighlights,
-                                        layout = l,
-                                        tapPos = tapPos,
-                                        offsetShift = 0,
-                                        linkHitRadiusPx = linkHitRadiusPx,
-                                        exactLinkThresholdPx = exactLinkThresholdPx,
-                                        noteHitPadPx = noteHitPadPx,
-                                        pillPadHPx = pillPadHPx,
-                                        pillPadVPx = pillPadVPx,
-                                        tinyMaxWidthPx = tinyMaxWidthPx,
-                                        tinyCushionPx = tinyCushionPx,
-                                        blockIndexForLog = blockIndex
-                                    )) {
-                                        is ResolvedBlockTapAction.OpenLink -> {
-                                            val (ann, rect) = action.range to action.rect
-                                            val label = headingAnnotated.text.substring(
-                                                ann.start.coerceIn(0, headingAnnotated.length),
-                                                ann.end.coerceIn(0, headingAnnotated.length)
-                                            ).trim()
-                                            val anchor = headingRootPos + Offset((rect.left + rect.right) / 2f, rect.top)
-                                            onLinkClick(ann.item, label, anchor)
-                                            return@detectTapGestures
-                                        }
-                                        is ResolvedBlockTapAction.OpenHighlight -> {
-                                            val hitHl = action.match.highlight
-                                            val midIdx = ((hitHl.startOffset + hitHl.endOffset) / 2)
-                                                .coerceIn(0, (headingAnnotated.length - 1).coerceAtLeast(0))
-                                            val hitBox = runCatching { l.getBoundingBox(midIdx) }.getOrNull()
-                                            val hitAnchor = if (hitBox != null) {
-                                                headingRootPos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top)
-                                            } else headingRootPos + tapPos
-                                            latestHeadingOnTapHl(hitHl.entity, hitHl.startOffset, hitHl.endOffset, headingText, hitAnchor)
-                                            return@detectTapGestures
-                                        }
-                                        ResolvedBlockTapAction.ToggleOverlay -> Unit
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downPos = down.position
+                            var cancelledOrDragged = false
+                            var upEventPos: Offset? = null
+                            var upChange: androidx.compose.ui.input.pointer.PointerInputChange? = null
+                            val longPressResult = withTimeoutOrNull(longPressTimeout) {
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    if (ev.changes.count { it.pressed } > 1) {
+                                        cancelledOrDragged = true
+                                        break
+                                    }
+                                    val change = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (change.changedToUpIgnoreConsumed()) {
+                                        upEventPos = change.position
+                                        upChange = change
+                                        break
+                                    }
+                                    if (hypot(change.position.x - downPos.x, change.position.y - downPos.y) > touchSlop) {
+                                        cancelledOrDragged = true
+                                        break
                                     }
                                 }
-                                onToggleOverlayOrStopScroll()
-                            },
-                            onLongPress = { pressPos ->
-                                val l = headingLayout ?: return@detectTapGestures
-                                if (headingText.isBlank()) return@detectTapGestures
-                                val charIdx = resolveCharIndexFromTouch(l, pressPos, headingText.length)
-                                    .coerceIn(0, (headingText.length - 1).coerceAtLeast(0))
-                                val (selStart, selEnd) = findWordBoundsAt(headingText, charIdx)
-                                val startBox = runCatching { l.getBoundingBox(selStart.coerceIn(0, (headingText.length - 1).coerceAtLeast(0))) }.getOrNull()
-                                val anchor = if (startBox != null) {
-                                    headingRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top)
-                                } else headingRootPos + pressPos
-                                onStartSelection(
-                                    ActiveInPlaceSelection(
-                                        blockIndex = blockIndex,
-                                        paragraphText = headingText,
-                                        startOffset = selStart,
-                                        endOffset = selEnd,
-                                        style = "HIGHLIGHT",
-                                        colorArgb = PRESET_HIGHLIGHT_COLORS.first(),
-                                        existingHighlight = null,
-                                        anchorOffset = anchor
-                                    )
-                                )
                             }
-                        )
+
+                            if (longPressResult != null) {
+                                val tapPos = upEventPos
+                                if (!cancelledOrDragged && tapPos != null) {
+                                    upChange?.consume()
+                                    if (latestHeadingSelectionProvider() != null) {
+                                        latestHeadingOnClearSel()
+                                        return@awaitEachGesture
+                                    }
+                                    val l = headingLayout
+                                    val ann = latestHeadingAnnotated
+                                    if (l != null && ann.isNotEmpty()) {
+                                        when (val action = resolveBlockTapAction(
+                                            annotated = ann,
+                                            highlights = latestHeadingHighlights,
+                                            layout = l,
+                                            tapPos = tapPos,
+                                            offsetShift = 0,
+                                            linkHitRadiusPx = linkHitRadiusPx,
+                                            exactLinkThresholdPx = exactLinkThresholdPx,
+                                            noteHitPadPx = noteHitPadPx,
+                                            pillPadHPx = pillPadHPx,
+                                            pillPadVPx = pillPadVPx,
+                                            tinyMaxWidthPx = tinyMaxWidthPx,
+                                            tinyCushionPx = tinyCushionPx,
+                                            blockIndexForLog = blockIndex
+                                        )) {
+                                            is ResolvedBlockTapAction.OpenLink -> {
+                                                val (annRange, rect) = action.range to action.rect
+                                                val label = ann.text.substring(
+                                                    annRange.start.coerceIn(0, ann.length),
+                                                    annRange.end.coerceIn(0, ann.length)
+                                                ).trim()
+                                                val anchor = headingRootPos + Offset((rect.left + rect.right) / 2f, rect.top)
+                                                latestHeadingOnLinkClick(annRange.item, label, anchor)
+                                                return@awaitEachGesture
+                                            }
+                                            is ResolvedBlockTapAction.OpenHighlight -> {
+                                                val hitHl = action.match.highlight
+                                                val midIdx = ((hitHl.startOffset + hitHl.endOffset) / 2)
+                                                    .coerceIn(0, (ann.length - 1).coerceAtLeast(0))
+                                                val hitBox = runCatching { l.getBoundingBox(midIdx) }.getOrNull()
+                                                val hitAnchor = if (hitBox != null) {
+                                                    headingRootPos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top)
+                                                } else headingRootPos + tapPos
+                                                latestHeadingOnTapHl(hitHl.entity, hitHl.startOffset, hitHl.endOffset, headingText, hitAnchor)
+                                                return@awaitEachGesture
+                                            }
+                                            ResolvedBlockTapAction.ToggleOverlay -> Unit
+                                        }
+                                    }
+                                    latestHeadingOnToggleOverlay()
+                                }
+                                return@awaitEachGesture
+                            }
+
+                            val l = headingLayout ?: return@awaitEachGesture
+                            if (headingText.isBlank()) return@awaitEachGesture
+                            val annLen = latestHeadingAnnotated.length.coerceAtLeast(1)
+                            val charIdx = resolveCharIndexFromTouch(l, downPos, annLen)
+                                .coerceIn(0, (headingText.length - 1).coerceAtLeast(0))
+                            val (wordStart, wordEnd) = findWordBoundsAt(headingText, charIdx)
+                            val startBox = runCatching { l.getBoundingBox(wordStart.coerceIn(0, annLen - 1)) }.getOrNull()
+                            val anchor = if (startBox != null) {
+                                headingRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top)
+                            } else headingRootPos + downPos
+                            latestHeadingOnStartSel(
+                                ActiveInPlaceSelection(
+                                    blockIndex = blockIndex,
+                                    paragraphText = headingText,
+                                    startOffset = wordStart,
+                                    endOffset = wordEnd,
+                                    style = "HIGHLIGHT",
+                                    colorArgb = PRESET_HIGHLIGHT_COLORS.first(),
+                                    existingHighlight = null,
+                                    anchorOffset = anchor
+                                )
+                            )
+                            val dragAnchorStart = wordStart
+                            val dragAnchorEnd = wordEnd
+                            latestHeadingOnLongPressDrag?.invoke(true, headingRootPos + downPos)
+                            try {
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val change = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    change.consume()
+                                    val curSel = latestHeadingSelectionProvider() ?: continue
+                                    val rootTouch = headingRootPos + change.position
+                                    latestHeadingOnLongPressDrag?.invoke(true, rootTouch)
+                                    val crossHit = selectionRegistry?.resolveCharAtRootPos(rootTouch, blockIndex)
+                                    if (crossHit != null && crossHit.first != blockIndex && selectionRegistry != null) {
+                                        latestHeadingOnUpdateSel(
+                                            selectionRegistry.buildSelectionFromWordAnchor(
+                                                anchorBlock = blockIndex,
+                                                anchorWordStart = dragAnchorStart,
+                                                anchorWordEnd = dragAnchorEnd,
+                                                focusBlock = crossHit.first,
+                                                focusOffset = crossHit.second,
+                                                base = curSel,
+                                                allBlocks = latestHeadingAllBlocks,
+                                                compiledReplaceRules = latestHeadingReplaceRules
+                                            )
+                                        )
+                                    } else {
+                                        val curChar = resolveCharIndexFromTouch(l, change.position, annLen).coerceIn(0, headingText.length)
+                                        val merged = mergeWordAnchorSelection(blockIndex, dragAnchorStart, dragAnchorEnd, blockIndex, curChar)
+                                        val newStart = merged.startOffset.coerceIn(0, headingText.length)
+                                        val newEnd = merged.endOffset.coerceAtLeast((newStart + 1).coerceAtMost(headingText.length)).coerceAtMost(headingText.length)
+                                        if (curSel.blockIndex != blockIndex || curSel.endBlockIndex != blockIndex ||
+                                            newStart != curSel.startOffset || newEnd != curSel.endOffset
+                                        ) {
+                                            val newBox = runCatching { l.getBoundingBox(newStart.coerceIn(0, annLen - 1)) }.getOrNull()
+                                            val newAnchor = if (newBox != null) {
+                                                headingRootPos + Offset((newBox.left + newBox.right) / 2f, newBox.top)
+                                            } else curSel.anchorOffset
+                                            latestHeadingOnUpdateSel(
+                                                curSel.copy(
+                                                    blockIndex = blockIndex,
+                                                    paragraphText = headingText,
+                                                    startOffset = newStart,
+                                                    endOffset = newEnd,
+                                                    endBlockIndex = blockIndex,
+                                                    endBlockOffset = newEnd,
+                                                    multiParagraphText = null,
+                                                    anchorOffset = newAnchor
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            } finally {
+                                latestHeadingOnLongPressDrag?.invoke(false, null)
+                            }
+                        }
                     }
             )
         }
@@ -860,9 +958,10 @@ fun ReaderChapterBlockItem(
                                         latestOnLongPressDragStateChange?.invoke(true, rootTouch)
                                         val crossHit = selectionRegistry?.resolveCharAtRootPos(rootTouch, blockIndex)
                                         if (crossHit != null && crossHit.first != blockIndex && selectionRegistry != null) {
-                                            val updated = selectionRegistry.buildSelectionBetween(
+                                            val updated = selectionRegistry.buildSelectionFromWordAnchor(
                                                 anchorBlock = blockIndex,
-                                                anchorOffset = dragAnchorStart,
+                                                anchorWordStart = dragAnchorStart,
+                                                anchorWordEnd = dragAnchorEnd,
                                                 focusBlock = crossHit.first,
                                                 focusOffset = crossHit.second,
                                                 base = curSel,
@@ -873,8 +972,9 @@ fun ReaderChapterBlockItem(
                                         } else {
                                             val curChar = resolveCharIndexFromTouch(layout, change.position, annLen)
                                             val curRaw = (curChar - offsetShift).coerceIn(0, effectiveBlock.text.length)
-                                            val newStart = minOf(dragAnchorStart, curRaw)
-                                            val newEnd = maxOf(dragAnchorEnd, curRaw).coerceAtLeast((newStart + 1).coerceAtMost(effectiveBlock.text.length))
+                                            val merged = mergeWordAnchorSelection(blockIndex, dragAnchorStart, dragAnchorEnd, blockIndex, curRaw)
+                                            val newStart = merged.startOffset.coerceIn(0, effectiveBlock.text.length)
+                                            val newEnd = merged.endOffset.coerceAtLeast((newStart + 1).coerceAtMost(effectiveBlock.text.length)).coerceAtMost(effectiveBlock.text.length)
                                             if (curSel.blockIndex != blockIndex || curSel.endBlockIndex != blockIndex ||
                                                 newStart != curSel.startOffset || newEnd != curSel.endOffset
                                             ) {

@@ -61,6 +61,103 @@ internal fun resolveRenderHighlightColorArgb(
     return if (alpha == 0) (0xFF shl 24) or (r shl 16) or (g shl 8) or b else rawColorArgb
 }
 
+internal data class HighlightFillLayer(
+    val start: Int,
+    val end: Int,
+    val colorArgb: Int,
+    val alpha: Float
+)
+
+internal data class CompositedHighlightSegment(
+    val start: Int,
+    val end: Int,
+    val colorArgb: Int
+)
+
+/**
+ * Pure Porter-Duff Source-Over alpha compositing of [srcRgbArgb] at [srcAlpha] over [dstArgb].
+ * Single-layer overlays (`dstArgb == 0`) return the exact color with [srcAlpha] unchanged;
+ * overlapping layers accumulate higher alpha and blended RGB so stacked highlights look visibly
+ * brighter/more saturated instead of overwriting each other.
+ */
+internal fun compositeSrcOverArgb(dstArgb: Int, srcRgbArgb: Int, srcAlpha: Float): Int {
+    val sa = srcAlpha.coerceIn(0f, 1f)
+    val sr = ((srcRgbArgb ushr 16) and 0xFF) / 255f
+    val sg = ((srcRgbArgb ushr 8) and 0xFF) / 255f
+    val sb = (srcRgbArgb and 0xFF) / 255f
+    val da = ((dstArgb ushr 24) and 0xFF) / 255f
+    if (da <= 0.0001f) {
+        val aInt = (sa * 255f + 0.5f).toInt().coerceIn(0, 255)
+        return (aInt shl 24) or (srcRgbArgb and 0x00FFFFFF)
+    }
+    val dr = ((dstArgb ushr 16) and 0xFF) / 255f
+    val dg = ((dstArgb ushr 8) and 0xFF) / 255f
+    val db = (dstArgb and 0xFF) / 255f
+    val outA = (sa + da * (1f - sa)).coerceIn(0f, 1f)
+    if (outA <= 0.0001f) return 0
+    val invSa = 1f - sa
+    val outR = ((sr * sa + dr * da * invSa) / outA).coerceIn(0f, 1f)
+    val outG = ((sg * sa + dg * da * invSa) / outA).coerceIn(0f, 1f)
+    val outB = ((sb * sa + db * da * invSa) / outA).coerceIn(0f, 1f)
+    val aInt = (outA * 255f + 0.5f).toInt().coerceIn(0, 255)
+    val rInt = (outR * 255f + 0.5f).toInt().coerceIn(0, 255)
+    val gInt = (outG * 255f + 0.5f).toInt().coerceIn(0, 255)
+    val bInt = (outB * 255f + 0.5f).toInt().coerceIn(0, 255)
+    return (aInt shl 24) or (rInt shl 16) or (gInt shl 8) or bInt
+}
+
+/**
+ * Splits overlapping [layers] into disjoint atomic character intervals and composites stacked
+ * fills in order via [compositeSrcOverArgb]. Because Compose `SpanStyle(background)` overwrites
+ * rather than blends overlapping spans, emitting these disjoint composited intervals makes
+ * overlapping highlights brighten naturally while keeping single highlights pixel-identical.
+ */
+internal fun buildCompositedHighlightSegments(
+    layers: List<HighlightFillLayer>,
+    textLength: Int
+): List<CompositedHighlightSegment> {
+    if (layers.isEmpty() || textLength <= 0) return emptyList()
+    val clamped = layers.mapNotNull { layer ->
+        val s = layer.start.coerceIn(0, textLength)
+        val e = layer.end.coerceIn(s, textLength)
+        if (e > s && layer.alpha > 0f) layer.copy(start = s, end = e) else null
+    }
+    if (clamped.isEmpty()) return emptyList()
+    if (clamped.size == 1) {
+        val only = clamped[0]
+        return listOf(
+            CompositedHighlightSegment(
+                start = only.start,
+                end = only.end,
+                colorArgb = compositeSrcOverArgb(0, only.colorArgb, only.alpha)
+            )
+        )
+    }
+    val points = IntArray(clamped.size * 2)
+    for (i in clamped.indices) {
+        points[i * 2] = clamped[i].start
+        points[i * 2 + 1] = clamped[i].end
+    }
+    points.sort()
+    val result = ArrayList<CompositedHighlightSegment>(clamped.size * 2)
+    for (i in 0 until points.size - 1) {
+        val segS = points[i]
+        val segE = points[i + 1]
+        if (segE <= segS) continue
+        var accArgb = 0
+        for (j in clamped.indices) {
+            val l = clamped[j]
+            if (l.start <= segS && l.end >= segE) {
+                accArgb = compositeSrcOverArgb(accArgb, l.colorArgb, l.alpha)
+            }
+        }
+        if (accArgb != 0) {
+            result.add(CompositedHighlightSegment(segS, segE, accArgb))
+        }
+    }
+    return result
+}
+
 internal fun DrawScope.drawHighlightsSelectionAndTts(
     layout: TextLayoutResult,
     textLength: Int,
@@ -87,6 +184,7 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
     // AnnotatedString SpanStyle(background/textDecoration) so Android's TextLine.draw() paints
     // them at 0.0px glyph-exact coordinates even on Justified + Indented + Hyphenated lines!
     // Every note highlight ALWAYS receives a fill (normalized color) + warm yellow underline.
+    // Pass 1A: Draw all translucent fills & plain line decorations so overlapping fills alpha-composite.
     for (i in resolvedHighlights.indices) {
         val hl = resolvedHighlights[i]
         val s = (hl.startOffset + offsetShift).coerceIn(0, textLength)
@@ -96,44 +194,43 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
         val hlColor = Color(resolveRenderHighlightColorArgb(hl.entity.colorArgb, hasNote, isDarkCanvas))
         val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
         when (style) {
-            "UNDERLINE" -> {
-                if (!skipSavedHighlightFills) {
-                    if (hasNote) {
-                        drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = 0.30f), cornerRadiusPx, padHPx, padVPx)
-                    } else {
-                        drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = false, strokeWidthPx = lineStrokePx)
-                    }
-                }
+            "UNDERLINE" -> if (!skipSavedHighlightFills) {
                 if (hasNote) {
-                    drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = lineStrokePx)
+                    drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = 0.30f), cornerRadiusPx, padHPx, padVPx)
+                } else {
+                    drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = false, strokeWidthPx = lineStrokePx)
                 }
             }
             "WAVY" -> {
                 if (!skipSavedHighlightFills && hasNote) {
                     drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = 0.30f), cornerRadiusPx, padHPx, padVPx)
                 }
-                drawWavyUnderline(layout, s, e, if (hasNote) noteUnderlineColor else hlColor)
+                if (!hasNote) drawWavyUnderline(layout, s, e, hlColor)
             }
-            "STRIKE" -> {
-                if (!skipSavedHighlightFills) {
-                    if (hasNote) {
-                        drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = 0.30f), cornerRadiusPx, padHPx, padVPx)
-                    }
-                    drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = true, strokeWidthPx = lineStrokePx)
-                }
+            "STRIKE" -> if (!skipSavedHighlightFills) {
                 if (hasNote) {
-                    drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = 1.4.dp.toPx())
+                    drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = 0.30f), cornerRadiusPx, padHPx, padVPx)
                 }
+                drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = true, strokeWidthPx = lineStrokePx)
             }
-            else -> {
-                if (!skipSavedHighlightFills) {
-                    val fillAlpha = if (hasNote) 0.42f else 0.44f
-                    drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = fillAlpha), cornerRadiusPx, padHPx, padVPx)
-                }
-                if (hasNote) {
-                    drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = 1.4.dp.toPx())
-                }
+            else -> if (!skipSavedHighlightFills) {
+                val fillAlpha = if (hasNote) 0.42f else 0.44f
+                drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = fillAlpha), cornerRadiusPx, padHPx, padVPx)
             }
+        }
+    }
+    // Pass 1B: Draw warm yellow note underlines strictly on top of all stacked fills.
+    for (i in resolvedHighlights.indices) {
+        val hl = resolvedHighlights[i]
+        if (!isNoteHighlight(hl.entity)) continue
+        val s = (hl.startOffset + offsetShift).coerceIn(0, textLength)
+        val e = (hl.endOffset + offsetShift).coerceIn(s, textLength)
+        if (e <= s) continue
+        val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
+        when (style) {
+            "WAVY" -> drawWavyUnderline(layout, s, e, noteUnderlineColor)
+            "UNDERLINE" -> drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = lineStrokePx)
+            else -> drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = 1.4.dp.toPx())
         }
     }
 
@@ -201,7 +298,10 @@ internal fun DrawScope.drawPerLineRoundedHighlight(
     val corner = CornerRadius(cornerRadiusPx, cornerRadiusPx)
     for (line in sLine..eLine) {
         val lineStart = layout.getLineStart(line).coerceIn(0, len - 1)
-        val lineEnd = (layout.getLineEnd(line, visibleEnd = false) - 1).coerceIn(lineStart, len - 1)
+        val visibleEndExcl = layout.getLineEnd(line, visibleEnd = true).coerceIn(lineStart, len)
+        val rawEndExcl = layout.getLineEnd(line, visibleEnd = false).coerceIn(lineStart, len)
+        val effectiveEndExcl = if (visibleEndExcl > lineStart) visibleEndExcl else rawEndExcl
+        val lineEnd = (effectiveEndExcl - 1).coerceIn(lineStart, len - 1)
         val segStart = if (line == sLine) s else lineStart
         val segEnd = if (line == eLine) e else lineEnd
         if (segEnd < segStart) continue
@@ -305,9 +405,36 @@ internal fun measureLineSegmentHorizontalBounds(
     if (textLength <= 0 || segStart < 0 || segEndInclusive < segStart) return null
     val s = segStart.coerceIn(0, textLength - 1)
     val eExcl = (segEndInclusive + 1).coerceIn(s + 1, textLength)
-    val pathBounds = runCatching { layout.getPathForRange(s, eExcl).getBounds() }.getOrNull()
-    if (pathBounds != null && !pathBounds.isEmpty && pathBounds.right > pathBounds.left + 0.5f) {
-        return pathBounds.left to pathBounds.right
+    val line = layout.getLineForOffset(s)
+    val lineTop = layout.getLineTop(line)
+    val lineBottom = layout.getLineBottom(line)
+    // On Android StaticLayout, getPathForRange(s, eExcl) when eExcl == getLineStart(line + 1)
+    // includes a vertex at x=0 on line+1, collapsing pathBounds.left to 0 (highlighting the
+    // entire first line!). Guard both by checking line crossing and verifying vertical bounds.
+    val crossesNextLine = eExcl < textLength && layout.getLineForOffset(eExcl) != line
+    if (!crossesNextLine) {
+        val pathBounds = runCatching { layout.getPathForRange(s, eExcl).getBounds() }.getOrNull()
+        if (pathBounds != null &&
+            !pathBounds.isEmpty &&
+            pathBounds.right > pathBounds.left + 0.5f &&
+            pathBounds.top >= lineTop - 2f &&
+            pathBounds.bottom <= lineBottom + 2f
+        ) {
+            return pathBounds.left to pathBounds.right
+        }
+    } else if (eExcl - 1 > s) {
+        val prefixBounds = runCatching { layout.getPathForRange(s, eExcl - 1).getBounds() }.getOrNull()
+        val lastBox = runCatching { layout.getBoundingBox(eExcl - 1) }.getOrNull()
+        if (prefixBounds != null &&
+            !prefixBounds.isEmpty &&
+            prefixBounds.top >= lineTop - 2f &&
+            prefixBounds.bottom <= lineBottom + 2f &&
+            lastBox != null
+        ) {
+            val left = minOf(prefixBounds.left, lastBox.left)
+            val right = maxOf(prefixBounds.right, lastBox.right)
+            if (right > left + 0.5f) return left to right
+        }
     }
     val sBox = runCatching { layout.getBoundingBox(s) }.getOrNull() ?: return null
     val eBox = runCatching { layout.getBoundingBox(eExcl - 1) }.getOrNull() ?: return null
@@ -395,7 +522,20 @@ internal fun isWordPunctuation(c: Char): Boolean =
 
 internal fun findWordBoundsAt(text: String, index: Int): Pair<Int, Int> {
     if (text.isEmpty()) return 0 to 0
-    val safe = index.coerceIn(0, text.lastIndex)
+    var safe = index.coerceIn(0, text.lastIndex)
+    // If touch landed on whitespace (e.g. trailing space at the end of a wrapped line),
+    // snap to the adjacent word on the left first (never straddle two words across the space).
+    if (text[safe].isWhitespace()) {
+        var left = safe - 1
+        while (left >= 0 && text[left].isWhitespace() && text[left] != '\n') left--
+        if (left >= 0 && !text[left].isWhitespace()) {
+            safe = left
+        } else {
+            var right = safe + 1
+            while (right < text.length && text[right].isWhitespace()) right++
+            if (right < text.length) safe = right
+        }
+    }
     var s = safe
     var e = safe + 1
     while (s > 0 && !text[s - 1].isWhitespace()) s--
@@ -504,21 +644,18 @@ internal fun buildParagraphAnnotatedString(
         // Notes always receive a normalized translucent fill here; their warm yellow underline
         // is drawn in drawBehind so it is always yellow regardless of text color or style.
         val isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor)
+        val fillLayers = ArrayList<HighlightFillLayer>(resolvedHighlights.size)
         for (i in resolvedHighlights.indices) {
             val hl = resolvedHighlights[i]
             val s = (hl.startOffset + offsetShift).coerceIn(0, fullText.length)
             val e = (hl.endOffset + offsetShift).coerceIn(s, fullText.length)
             if (e <= s) continue
             val hasNote = isNoteHighlight(hl.entity)
-            val hlColor = Color(resolveRenderHighlightColorArgb(hl.entity.colorArgb, hasNote, isDarkCanvas))
+            val resolvedArgb = resolveRenderHighlightColorArgb(hl.entity.colorArgb, hasNote, isDarkCanvas)
             val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
             when (style) {
                 "UNDERLINE" -> if (hasNote) {
-                    addStyle(
-                        SpanStyle(background = hlColor.copy(alpha = 0.30f)),
-                        start = s,
-                        end = e
-                    )
+                    fillLayers.add(HighlightFillLayer(s, e, resolvedArgb, 0.30f))
                 } else {
                     addStyle(
                         SpanStyle(textDecoration = TextDecoration.Underline),
@@ -526,30 +663,34 @@ internal fun buildParagraphAnnotatedString(
                         end = e
                     )
                 }
-                "STRIKE" -> addStyle(
-                    SpanStyle(
-                        background = if (hasNote) hlColor.copy(alpha = 0.30f) else Color.Unspecified,
-                        textDecoration = TextDecoration.LineThrough
-                    ),
-                    start = s,
-                    end = e
-                )
-                "WAVY" -> if (hasNote) {
+                "STRIKE" -> {
+                    if (hasNote) {
+                        fillLayers.add(HighlightFillLayer(s, e, resolvedArgb, 0.30f))
+                    }
                     addStyle(
-                        SpanStyle(background = hlColor.copy(alpha = 0.30f)),
+                        SpanStyle(textDecoration = TextDecoration.LineThrough),
                         start = s,
                         end = e
                     )
+                }
+                "WAVY" -> if (hasNote) {
+                    fillLayers.add(HighlightFillLayer(s, e, resolvedArgb, 0.30f))
                 }
                 else -> {
                     val fillAlpha = if (hasNote) 0.42f else 0.44f
-                    addStyle(
-                        SpanStyle(background = hlColor.copy(alpha = fillAlpha)),
-                        start = s,
-                        end = e
-                    )
+                    fillLayers.add(HighlightFillLayer(s, e, resolvedArgb, fillAlpha))
                 }
             }
+        }
+        // Emit alpha-composited disjoint background spans so overlapping highlights brighten naturally.
+        val compositedFills = buildCompositedHighlightSegments(fillLayers, fullText.length)
+        for (i in compositedFills.indices) {
+            val seg = compositedFills[i]
+            addStyle(
+                SpanStyle(background = Color(seg.colorArgb)),
+                start = seg.start,
+                end = seg.end
+            )
         }
 
         val sq = searchHighlightQuery?.trim().orEmpty()

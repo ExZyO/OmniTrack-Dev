@@ -39,7 +39,10 @@ import org.readium.r2.shared.publication.Publication
  * (unlike an Activity-level onActionModeStarted hook). The native
  * ReaderSelectionToolbar is shown instead.
  */
-internal object EmptySelectionActionModeCallback : ActionMode.Callback {
+internal object EmptySelectionActionModeCallback : ActionMode.Callback2() {
+    @Volatile
+    var onSelectionHandleReleased: (() -> Unit)? = null
+
     override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
         menu?.clear()
         return true
@@ -49,7 +52,32 @@ internal object EmptySelectionActionModeCallback : ActionMode.Callback {
         return true
     }
     override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = false
-    override fun onDestroyActionMode(mode: ActionMode?) = Unit
+    override fun onGetContentRect(mode: ActionMode?, view: android.view.View?, outRect: android.graphics.Rect?) {
+        super.onGetContentRect(mode, view, outRect)
+        // Chromium hides the floating ActionMode during SELECTION_HANDLE_DRAG_STARTED and
+        // calls onGetContentRect() immediately on SELECTION_HANDLE_DRAG_STOPPED.
+        onSelectionHandleReleased?.invoke()
+    }
+    override fun onDestroyActionMode(mode: ActionMode?) {
+        onSelectionHandleReleased?.invoke()
+    }
+}
+
+/**
+ * Pure JVM-testable edge auto-scroll speed ramp for Readium selection handle dragging
+ * (mirrors Native's proximity ramp: returns 0.0 outside the edge zone, ramps smoothly
+ * from [minStepPx] to [maxStepPx] with proximity in either direction).
+ */
+internal fun computeReadiumEdgeScrollStep(
+    edgeDir: Int,
+    edgeProximity: Float,
+    minStepPx: Float = 3.5f,
+    maxStepPx: Float = 18f
+): Double {
+    if (edgeDir == 0 || edgeProximity <= 0f || !edgeProximity.isFinite()) return 0.0
+    val clampedProx = edgeProximity.coerceIn(0f, 1f)
+    val mag = (minStepPx + (maxStepPx - minStepPx) * clampedProx).toDouble()
+    return if (edgeDir < 0) -mag else mag
 }
 
 /** Mutable host refs shared between effects and dispose; main-thread only. */
@@ -363,7 +391,10 @@ internal fun buildEpubPreferences(
  */
 @OptIn(ExperimentalReadiumApi::class)
 internal fun buildOmniTrackDecorationTemplates(isDarkCanvas: Boolean = true): HtmlDecorationTemplates {
-    val pillBlendMode = if (isDarkCanvas) "lighten" else "multiply"
+    // Use `screen` on dark canvases (1 - (1-a)(1-b)) instead of idempotent `lighten` (max(a,b)):
+    // single highlights on OLED black stay identical and white text stays 100% pure white, while
+    // stacked/overlapping highlights visibly brighten & saturate where they overlap.
+    val pillBlendMode = if (isDarkCanvas) "screen" else "multiply"
     val baseSheet = """
         .ot-hl-box {
             pointer-events: none;
@@ -393,32 +424,34 @@ internal fun buildOmniTrackDecorationTemplates(isDarkCanvas: Boolean = true): Ht
         val otStyle = (decoration.extras["otStyle"] as? String)
             ?: if (isHighlightDefault) "HIGHLIGHT" else "UNDERLINE"
         val hasNote = (decoration.extras["otHasNote"] as? Boolean) == true
+        val normalizedTint = resolveRenderHighlightColorArgb(rawTint, hasNote, isDarkCanvas)
         val spanLen = (decoration.extras["otLen"] as? Number)?.toInt() ?: 999999
         val isTiny = (decoration.extras["otTiny"] as? Boolean) == true
         val zIndex = (decoration.extras["otZ"] as? Number)?.toInt() ?: 10
         val customAlpha = (decoration.extras["otAlpha"] as? Number)?.toDouble() ?: 0.44
         val customBorderBottom = (decoration.extras["otBorderBottom"] as? String).orEmpty()
         val hlId = decoration.id.removePrefix("hl-note-").removePrefix("hl-").substringBefore("-")
-        val cls = if (otStyle == "HIGHLIGHT" || otStyle == "SOLID") {
+        val hasPillFill = otStyle == "HIGHLIGHT" || otStyle == "SOLID" || hasNote
+        val cls = if (hasPillFill) {
             "ot-hl-box ot-hl-pill"
         } else {
             "ot-hl-box ot-hl-line"
         }
-        val solidCss = ReadiumParityLogic.cssColorRgb(rawTint)
+        fun pillBgFor(alphaVal: Double): String = if (isDarkCanvas) {
+            val r = (((normalizedTint ushr 16) and 0xFF) * alphaVal).toInt().coerceIn(0, 220)
+            val g = (((normalizedTint ushr 8) and 0xFF) * alphaVal).toInt().coerceIn(0, 220)
+            val b = ((normalizedTint and 0xFF) * alphaVal).toInt().coerceIn(0, 220)
+            "rgb($r,$g,$b)"
+        } else {
+            ReadiumParityLogic.cssColorRgba(normalizedTint, alphaVal)
+        }
+        val solidCss = ReadiumParityLogic.cssColorRgb(normalizedTint)
         val css = buildString {
             append("z-index:").append(zIndex).append(";")
             when (otStyle) {
                 "HIGHLIGHT", "SOLID" -> {
-                    val pillBgCss = if (isDarkCanvas) {
-                        val r = (((rawTint ushr 16) and 0xFF) * customAlpha).toInt().coerceIn(0, 220)
-                        val g = (((rawTint ushr 8) and 0xFF) * customAlpha).toInt().coerceIn(0, 220)
-                        val b = ((rawTint and 0xFF) * customAlpha).toInt().coerceIn(0, 220)
-                        "rgb($r,$g,$b)"
-                    } else {
-                        ReadiumParityLogic.cssColorRgba(rawTint, customAlpha)
-                    }
                     append("background-color:")
-                        .append(pillBgCss)
+                        .append(pillBgFor(customAlpha))
                         .append(" !important;")
                     when {
                         customBorderBottom.isNotBlank() ->
@@ -428,6 +461,9 @@ internal fun buildOmniTrackDecorationTemplates(isDarkCanvas: Boolean = true): Ht
                     }
                 }
                 "STRIKE" -> {
+                    if (hasNote) {
+                        append("background-color:").append(pillBgFor(0.30)).append(" !important;")
+                    }
                     append("background-image:linear-gradient(to bottom,transparent 45%,")
                         .append(solidCss).append(" 45%,")
                         .append(solidCss).append(" 55%,transparent 55%) !important;")
@@ -438,21 +474,26 @@ internal fun buildOmniTrackDecorationTemplates(isDarkCanvas: Boolean = true): Ht
                     }
                 }
                 "WAVY" -> {
+                    if (hasNote) {
+                        append("background-color:").append(pillBgFor(0.30)).append(" !important;")
+                    }
                     append("background-image:")
-                        .append(ReadiumParityLogic.wavyUnderlineDataUri(rawTint))
+                        .append(ReadiumParityLogic.wavyUnderlineDataUri(if (hasNote) NOTE_UNDERLINE_YELLOW_ARGB else normalizedTint))
                         .append(" !important;")
                     append("background-repeat:repeat-x !important;")
                     append("background-position:left bottom !important;")
                     append("background-size:12px 6px !important;")
                 }
                 else -> {
-                    append("background-image:linear-gradient(to top,")
-                        .append(solidCss).append(" 0,")
-                        .append(solidCss).append(" 2.5px,transparent 2.5px) !important;")
-                    append("background-repeat:no-repeat !important;")
-                    append("background-size:100% 100% !important;")
                     if (hasNote) {
-                        append("box-shadow:inset 0 -1.5px 0 #F3E68F !important;")
+                        append("background-color:").append(pillBgFor(0.30)).append(" !important;")
+                        append("border-bottom:2px solid #F3E68F !important;")
+                    } else {
+                        append("background-image:linear-gradient(to top,")
+                            .append(solidCss).append(" 0,")
+                            .append(solidCss).append(" 2.5px,transparent 2.5px) !important;")
+                        append("background-repeat:no-repeat !important;")
+                        append("background-size:100% 100% !important;")
                     }
                 }
             }

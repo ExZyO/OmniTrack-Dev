@@ -284,19 +284,25 @@ internal fun resolveCharIndexFromTouch(
     val line = layout.getLineForVerticalPosition(clampedY).coerceIn(0, layout.lineCount - 1)
     val lineLeft = layout.getLineLeft(line)
     val lineRight = layout.getLineRight(line)
+    val lineEnd = layout.getLineEnd(line, visibleEnd = false).coerceIn(0, textLength)
+    val lineStart = layout.getLineStart(line).coerceIn(0, lineEnd)
+    val visibleLineEnd = layout.getLineEnd(line, visibleEnd = true).coerceIn(lineStart, lineEnd)
+    val effectiveLineEnd = if (visibleLineEnd > lineStart) visibleLineEnd else lineEnd
     if (snapMarginPx > 0f) {
         if (pos.x >= lineRight + snapMarginPx) {
-            return layout.getLineEnd(line, visibleEnd = false).coerceIn(0, textLength)
+            return (if (isStartHandle == true) lineEnd else effectiveLineEnd).coerceIn(0, textLength)
         }
         if (pos.x <= lineLeft - snapMarginPx) {
-            return layout.getLineStart(line).coerceIn(0, textLength)
+            return lineStart.coerceIn(0, textLength)
         }
     }
     val midY = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f
     val rawOffset = layout.getOffsetForPosition(Offset(pos.x, midY)).coerceIn(0, textLength)
-    if (isStartHandle == null) return rawOffset
-    val lineEnd = layout.getLineEnd(line, visibleEnd = false).coerceIn(0, textLength)
-    val lineStart = layout.getLineStart(line).coerceIn(0, lineEnd)
+    if (isStartHandle == null) {
+        // Keep long-press/drag hits on wrapped lines inside this line's visible bounds
+        // so touching the right edge of a line's last word never jumps to the next line.
+        return rawOffset.coerceIn(lineStart, effectiveLineEnd)
+    }
     val probeIdx = rawOffset.coerceIn(lineStart, (lineEnd - 1).coerceAtLeast(lineStart))
     val box = runCatching { layout.getBoundingBox(probeIdx) }.getOrNull() ?: return rawOffset
     val midX = (box.left + box.right) * 0.5f

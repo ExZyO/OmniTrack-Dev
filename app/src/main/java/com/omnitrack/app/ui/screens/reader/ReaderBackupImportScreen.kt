@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,13 @@ import kotlinx.coroutines.withContext
  * with frameless selectable categories, crisp white controls, and automatic pending vaulting
  * for books not yet added to OmniTrack.
  */
+internal fun shouldAutoOpenBackupPicker(
+    autoOpenedPicker: Boolean,
+    hasSelectedUri: Boolean,
+    isImporting: Boolean,
+    hasImportCompleted: Boolean
+): Boolean = !autoOpenedPicker && !hasSelectedUri && !isImporting && !hasImportCompleted
+
 @Composable
 fun ReaderBackupImportScreen(
     onBack: () -> Unit,
@@ -87,7 +95,9 @@ fun ReaderBackupImportScreen(
     val scope = rememberCoroutineScope()
     val numFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
 
-    var selectedUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedUri = remember(selectedUriString) { selectedUriString?.let(Uri::parse) }
+    var hasImportCompleted by rememberSaveable { mutableStateOf(false) }
     var isScanning by remember { mutableStateOf(false) }
     var scanSummary by remember { mutableStateOf<BackupScanSummary?>(null) }
     var scanError by remember { mutableStateOf<String?>(null) }
@@ -152,18 +162,20 @@ fun ReaderBackupImportScreen(
         }
     }
 
-    var autoOpenedPicker by remember { mutableStateOf(false) }
+    var autoOpenedPicker by rememberSaveable { mutableStateOf(false) }
 
     val pickBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) {
-            if (selectedUri == null && !isImporting && importResult == null) {
+            if (selectedUri == null && !isImporting && importResult == null && !hasImportCompleted) {
                 onBack()
             }
             return@rememberLauncherForActivityResult
         }
-        selectedUri = uri
+        autoOpenedPicker = true
+        hasImportCompleted = false
+        selectedUriString = uri.toString()
         isScanning = true
         scanError = null
         scanSummary = null
@@ -182,7 +194,13 @@ fun ReaderBackupImportScreen(
     }
 
     LaunchedEffect(Unit) {
-        if (!autoOpenedPicker && selectedUri == null && !isImporting && importResult == null) {
+        if (shouldAutoOpenBackupPicker(
+                autoOpenedPicker = autoOpenedPicker,
+                hasSelectedUri = selectedUri != null,
+                isImporting = isImporting,
+                hasImportCompleted = hasImportCompleted
+            )
+        ) {
             autoOpenedPicker = true
             pickBackupLauncher.launch(arrayOf("*/*"))
         }
@@ -488,6 +506,8 @@ fun ReaderBackupImportScreen(
                                                 onProgress = { msg, frac -> onProgress(msg, frac) }
                                             )
                                             withContext(Dispatchers.Main) {
+                                                hasImportCompleted = true
+                                                autoOpenedPicker = true
                                                 importResult = res
                                             }
                                             com.omnitrack.app.data.sync.GlobalSyncResult(
@@ -495,6 +515,8 @@ fun ReaderBackupImportScreen(
                                                 message = "Reader backup imported (${res.bookmarksImported} bookmarks, ${res.highlightsImported} highlights)"
                                             )
                                         }
+                                        autoOpenedPicker = true
+                                        hasImportCompleted = true
                                         onImportMatchingEpubs()
                                     }
                                 } else {
@@ -519,6 +541,8 @@ fun ReaderBackupImportScreen(
                             .clickable {
                                 val targetUri = selectedUri ?: return@clickable
                                 runWithNoteImagePermissionIfNeeded {
+                                    autoOpenedPicker = true
+                                    hasImportCompleted = true
                                     importResult = null
                                     val appCtx = context.applicationContext
                                     val chosenOptions = options
@@ -536,6 +560,8 @@ fun ReaderBackupImportScreen(
                                             onProgress = { msg, frac -> onProgress(msg, frac) }
                                         )
                                         withContext(Dispatchers.Main) {
+                                            hasImportCompleted = true
+                                            autoOpenedPicker = true
                                             importResult = res
                                         }
                                         com.omnitrack.app.data.sync.GlobalSyncResult(

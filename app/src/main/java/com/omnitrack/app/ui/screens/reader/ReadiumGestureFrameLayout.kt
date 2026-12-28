@@ -46,7 +46,9 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
     var onUserScrolled: (() -> Unit)? = null
     var onJsSelectionChanging: (() -> Unit)? = null
     var onJsSelectionChanged: ((String) -> Unit)? = null
+    var onJsSelectionDragEdge: ((Int, Float, Float, Float, String) -> Unit)? = null
     var onJsScrollProgress: ((Double) -> Unit)? = null
+    var isSelectionHandleDragging: () -> Boolean = { false }
     var jsAtTopSnapshot: () -> Boolean = { false }
     var jsAtBottomSnapshot: () -> Boolean = { false }
     var onUserTouchUp: (() -> Unit)? = null
@@ -83,7 +85,10 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
     val selectionBridge = OmniTrackSelectionBridge(
         onChanging = { onJsSelectionChanging?.invoke() },
         onChanged = { payload -> onJsSelectionChanged?.invoke(payload) },
-        onScrollProg = { prog -> onJsScrollProgress?.invoke(prog) }
+        onScrollProg = { prog -> onJsScrollProgress?.invoke(prog) },
+        onDragEdge = { dir, prox, xf, yf, movedEnd ->
+            onJsSelectionDragEdge?.invoke(dir, prox, xf, yf, movedEnd)
+        }
     )
 
     fun syncChildViews() {
@@ -392,7 +397,7 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
                     // while gesturesBlocked() is true because a selection is active.
                     pullScrollMoved = true
                     pullArmed = 0
-                    if (!pullScrollNotified) {
+                    if (!pullScrollNotified && !isSelectionHandleDragging()) {
                         pullScrollNotified = true
                         onUserScrolled?.invoke()
                     }

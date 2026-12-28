@@ -186,6 +186,34 @@ class ReaderSelectionLayoutRegistry {
         return Offset(origin.x + x, origin.y + (box.top + box.bottom) * 0.5f)
     }
 
+    fun buildSelectionFromWordAnchor(
+        anchorBlock: Int,
+        anchorWordStart: Int,
+        anchorWordEnd: Int,
+        focusBlock: Int,
+        focusOffset: Int,
+        base: ActiveInPlaceSelection,
+        allBlocks: List<EpubBlock> = emptyList(),
+        compiledReplaceRules: List<CompiledReplaceRule> = emptyList()
+    ): ActiveInPlaceSelection {
+        val merged = mergeWordAnchorSelection(
+            anchorBlock = anchorBlock,
+            anchorWordStart = anchorWordStart,
+            anchorWordEnd = anchorWordEnd,
+            focusBlock = focusBlock,
+            focusOffset = focusOffset
+        )
+        return buildSelectionBetween(
+            anchorBlock = merged.startBlock,
+            anchorOffset = merged.startOffset,
+            focusBlock = merged.endBlock,
+            focusOffset = merged.endOffset,
+            base = base,
+            allBlocks = allBlocks,
+            compiledReplaceRules = compiledReplaceRules
+        )
+    }
+
     fun buildSelectionBetween(
         anchorBlock: Int,
         anchorOffset: Int,
@@ -264,6 +292,54 @@ class ReaderSelectionLayoutRegistry {
             multiParagraphText = joined.ifBlank { null },
             anchorOffset = newAnchor
         )
+    }
+}
+
+internal data class MergedSelectionSpan(
+    val startBlock: Int,
+    val startOffset: Int,
+    val endBlock: Int,
+    val endOffset: Int
+)
+
+/**
+ * Pure bidirectional long-press drag merge keeping the initially snapped anchor word intact
+ * whether the user drags forward (down/right) or backward (up/left), within one block or
+ * across multiple paragraphs.
+ */
+internal fun mergeWordAnchorSelection(
+    anchorBlock: Int,
+    anchorWordStart: Int,
+    anchorWordEnd: Int,
+    focusBlock: Int,
+    focusOffset: Int
+): MergedSelectionSpan {
+    val safeAnchorStart = anchorWordStart.coerceAtLeast(0)
+    val safeAnchorEnd = anchorWordEnd.coerceAtLeast(safeAnchorStart)
+    val safeFocus = focusOffset.coerceAtLeast(0)
+    return when {
+        focusBlock > anchorBlock -> MergedSelectionSpan(
+            startBlock = anchorBlock,
+            startOffset = safeAnchorStart,
+            endBlock = focusBlock,
+            endOffset = safeFocus
+        )
+        focusBlock < anchorBlock -> MergedSelectionSpan(
+            startBlock = focusBlock,
+            startOffset = safeFocus,
+            endBlock = anchorBlock,
+            endOffset = safeAnchorEnd
+        )
+        else -> {
+            val s = minOf(safeAnchorStart, safeFocus)
+            val e = maxOf(safeAnchorEnd, safeFocus)
+            MergedSelectionSpan(
+                startBlock = anchorBlock,
+                startOffset = s,
+                endBlock = anchorBlock,
+                endOffset = e
+            )
+        }
     }
 }
 
@@ -613,7 +689,9 @@ private fun buildPillRectsForTap(
             val lineBottom = layout.getLineBottom(line) - pillPadVPx
             if (lineBottom <= lineTop) continue
             val lineStart = layout.getLineStart(line).coerceIn(0, annotatedLength - 1)
-            val lineEnd = (layout.getLineEnd(line, visibleEnd = false) - 1).coerceIn(lineStart, annotatedLength - 1)
+            val visibleEndExcl = layout.getLineEnd(line, visibleEnd = true).coerceIn(lineStart, annotatedLength)
+            val rawEndExcl = layout.getLineEnd(line, visibleEnd = false).coerceIn(lineStart, annotatedLength)
+            val lineEnd = ((if (visibleEndExcl > lineStart) visibleEndExcl else rawEndExcl) - 1).coerceIn(lineStart, annotatedLength - 1)
             val segStart = if (line == sLine) s else lineStart
             val segEnd = if (line == eLine) e else lineEnd
             val (segLeft, segRight) = measureLineSegmentHorizontalBounds(layout, segStart, segEnd, annotatedLength) ?: continue
