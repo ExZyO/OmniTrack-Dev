@@ -465,8 +465,12 @@ class EnrichmentRepository(
     fun invalidateMangaCache(title: String? = null, anilistId: Long? = null, malId: Long? = null, mangadexId: String? = null) = invalidateMangaCacheImpl(title, anilistId, malId, mangadexId)
     fun clearMangaSeriesCacheFor(item: com.omnitrack.app.data.db.entity.MediaItemEntity) = clearMangaSeriesCacheForImpl(item)
     suspend fun fetchMangaVolumesAndChapters(title: String, anilistId: Long? = null, malId: Long? = null, mangadexId: String? = null, knownTotalChapters: Int? = null, knownTotalVolumes: Int? = null, fallbackCoverUrl: String? = null, englishTitle: String? = null, romajiTitle: String? = null, nativeTitle: String? = null, currentProgressFloor: Int = 0, mangaUpdatesId: String? = null, aliases: List<String> = emptyList()) : MangaSeriesContent = fetchMangaVolumesAndChaptersImpl(title = title, anilistId = anilistId, malId = malId, mangadexId = mangadexId, knownTotalChapters = knownTotalChapters, knownTotalVolumes = knownTotalVolumes, fallbackCoverUrl = fallbackCoverUrl, englishTitle = englishTitle, romajiTitle = romajiTitle, nativeTitle = nativeTitle, currentProgressFloor = currentProgressFloor, mangaUpdatesId = mangaUpdatesId, aliases = aliases)
-    fun getCachedRanobeBookDetail(bookId: Long) : RanobeDbBookDetail? = getCachedRanobeBookDetailImpl(bookId)
-    fun clearNovelSeriesCacheFor(item: MediaItemEntity) = clearNovelSeriesCacheForImpl(item)
+    fun getCachedRanobeBookDetail(bookId: Long): RanobeDbBookDetail? = ranobeDbBookCache[bookId]
+    fun clearNovelSeriesCacheFor(item: MediaItemEntity) {
+        val cleanTitle = stripNovelEditionSuffix(item.title).lowercase()
+        val prefix = "novel:${item.anilistId ?: item.malId ?: item.bangumiId ?: "${item.platform ?: "AUTO"}:$cleanTitle"}"
+        novelSeriesContentCache.keys.removeAll { it.startsWith(prefix) || (cleanTitle.isNotBlank() && it.contains(cleanTitle)) }
+    }
     suspend fun fetchHeroMultiRatings(mediaType: MediaType, title: String, nativeTitle: String? = null, anilistId: Long? = null, malId: Long? = null, tmdbId: Long? = null, imdbId: String? = null, bangumiId: Long? = null, steamAppId: Long? = null, igdbId: Long? = null, vndbId: String? = null, hardcoverId: String? = null, openLibraryId: String? = null, bookAuthor: String? = null, tmdbApiKey: String = PreferenceManager.cachedTmdbApiKey, mdblistApiKey: String = PreferenceManager.cachedMdblistApiKey, omdbApiKey: String = PreferenceManager.cachedOmdbApiKey) : CachedMultiRatings = fetchHeroMultiRatingsImpl(mediaType = mediaType, title = title, nativeTitle = nativeTitle, anilistId = anilistId, malId = malId, tmdbId = tmdbId, imdbId = imdbId, bangumiId = bangumiId, steamAppId = steamAppId, igdbId = igdbId, vndbId = vndbId, hardcoverId = hardcoverId, openLibraryId = openLibraryId, bookAuthor = bookAuthor, tmdbApiKey = tmdbApiKey, mdblistApiKey = mdblistApiKey, omdbApiKey = omdbApiKey)
 
 }
