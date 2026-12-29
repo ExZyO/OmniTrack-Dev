@@ -104,15 +104,12 @@ fun PosterCustomizationSheet(
     var draftCoverage by remember(style.cardDepthEdgeCoverage) { mutableFloatStateOf(style.cardDepthEdgeCoverage.toFloat()) }
 
     val widthPresets = listOf(
-        PresetOption("Compact", 104),
+        PresetOption("Compact", 96),
         PresetOption("Dense", 114),
-        PresetOption("Standard", 126),
-        PresetOption("Comfort", 134),
-        PresetOption("Large", 144),
-        PresetOption("X-Large", 164),
-        PresetOption("Max", 185),
-        PresetOption("Ultra", 205),
-        PresetOption("Widescreen", 230)
+        PresetOption("Standard", 130),
+        PresetOption("Comfort", 156),
+        PresetOption("Large", 186),
+        PresetOption("Full", 240)
     )
 
     val radiusPresets = listOf(
@@ -179,16 +176,40 @@ fun PosterCustomizationSheet(
                     }
                 }
 
+                var showResetPosterConfirm by remember { mutableStateOf(false) }
                 IconButton(
-                    onClick = {
-                        scope.launch { preferenceManager.resetPosterStyle() }
-                    }
+                    onClick = { showResetPosterConfirm = true }
                 ) {
                     Icon(
                         imageVector = Icons.Default.RestartAlt,
                         contentDescription = "Reset to Defaults",
-                        tint = TextSecondary,
+                        tint = Color(0xFFEF4444),
                         modifier = Modifier.size(22.dp)
+                    )
+                }
+                if (showResetPosterConfirm) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showResetPosterConfirm = false },
+                        containerColor = AmoledBlack,
+                        titleContentColor = TextPrimary,
+                        textContentColor = TextSecondary,
+                        title = { Text("Reset Poster Card Style?", fontWeight = FontWeight.Bold) },
+                        text = { Text("Restore card width, corner radius, depth lighting, and overlay toggles back to defaults?") },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    showResetPosterConfirm = false
+                                    scope.launch { preferenceManager.resetPosterStyle() }
+                                }
+                            ) {
+                                Text("Reset", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(onClick = { showResetPosterConfirm = false }) {
+                                Text("Cancel", color = TextSecondary)
+                            }
+                        }
                     )
                 }
             }
@@ -292,12 +313,19 @@ fun PosterCustomizationSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Card Width",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Card Width",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Applies to Library & Discover portrait grids (Home shelf size is in Home & Hero Layout)",
+                            fontSize = 11.sp,
+                            color = TextSecondary
+                        )
+                    }
                     Text(
                         text = "${draftWidth.roundToInt()} dp",
                         fontSize = 12.5.sp,

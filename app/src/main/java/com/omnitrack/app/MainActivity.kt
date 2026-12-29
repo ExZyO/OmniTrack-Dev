@@ -27,6 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.omnitrack.app.data.model.extractFirstFanficUrl
 import com.omnitrack.app.data.preferences.PerformanceSettings
@@ -191,12 +193,45 @@ class MainActivity : FragmentActivity() {
                             )
                         } else {
                             val navController = rememberNavController()
+                            val navBackStackEntry by navController.currentBackStackEntryAsState()
+                            val currentNavRoute = navBackStackEntry?.destination?.route.orEmpty()
+                            val globalAudioState by app.audiobookController.uiState.collectAsState()
+                            val showSecondaryRouteAudioBar = globalAudioState.hasActiveBook &&
+                                currentNavRoute.isNotBlank() &&
+                                currentNavRoute != Routes.HOME &&
+                                currentNavRoute != Routes.ONBOARDING &&
+                                !currentNavRoute.startsWith("reader")
                             Box(modifier = Modifier.fillMaxSize()) {
                                 OmniTrackNavigation(
                                     navController = navController,
                                     repository = app.repository,
                                     startDestination = startDest
                                 )
+                                if (showSecondaryRouteAudioBar) {
+                                    val hasLinkedBookTarget = !globalAudioState.epubUri.isNullOrBlank() ||
+                                        (globalAudioState.mediaId ?: 0L) > 0L
+                                    com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalMiniBar(
+                                        state = globalAudioState,
+                                        settings = audiobookSettings,
+                                        onTogglePlayPause = { app.audiobookController.togglePlayPause() },
+                                        onSkipBack = { app.audiobookController.skipBack() },
+                                        onOpenFullPlayer = { app.audiobookController.openGlobalFullPlayer() },
+                                        onOpenEbook = if (hasLinkedBookTarget) {
+                                            {
+                                                val directUri = globalAudioState.epubUri?.takeIf { it.isNotBlank() }
+                                                val mId = globalAudioState.mediaId ?: -1L
+                                                if (directUri != null) {
+                                                    navController.navigate(Routes.reader(directUri, mId)) { launchSingleTop = true }
+                                                } else if (mId > 0L) {
+                                                    navController.navigate(Routes.detail(mId)) { launchSingleTop = true }
+                                                }
+                                            }
+                                        } else null,
+                                        modifier = Modifier
+                                            .align(androidx.compose.ui.Alignment.BottomCenter)
+                                            .navigationBarsPadding()
+                                    )
+                                }
                                 com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalFullPlayerOverlay(
                                     visible = showGlobalAudiobookPlayer,
                                     onDismiss = { app.audiobookController.dismissGlobalFullPlayer() },

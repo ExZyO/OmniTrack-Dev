@@ -69,12 +69,15 @@ fun ReleaseAlertsSheet(
     val saved by preferenceManager.releaseAlertSettings.collectAsState(initial = ReleaseAlertSettings())
 
     var enabled by remember(saved.enabled) { mutableStateOf(saved.enabled) }
+    var currentlyTrackingOnly by remember(saved.currentlyTrackingOnly) { mutableStateOf(saved.currentlyTrackingOnly) }
+    var includeArtwork by remember(saved.includeArtwork) { mutableStateOf(saved.includeArtwork) }
     var discordUrl by remember(saved.discordWebhookUrl) { mutableStateOf(saved.discordWebhookUrl) }
     var telegramToken by remember(saved.telegramBotToken) { mutableStateOf(saved.telegramBotToken) }
     var telegramChatId by remember(saved.telegramChatId) { mutableStateOf(saved.telegramChatId) }
     var enabledMediaTypes by remember(saved.enabledMediaTypes) { mutableStateOf(saved.enabledMediaTypes) }
     var isTesting by remember { mutableStateOf(false) }
     var testStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    val hasDestination = discordUrl.isNotBlank() || (telegramToken.isNotBlank() && telegramChatId.isNotBlank())
 
     ModalBottomSheet(
 
@@ -143,6 +146,70 @@ fun ReleaseAlertsSheet(
                 Switch(
                     checked = enabled,
                     onCheckedChange = { enabled = it },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = AmoledBlack,
+                        checkedTrackColor = AccentGold
+                    )
+                )
+            }
+
+            if (enabled && !hasDestination) {
+                Text(
+                    text = "Add a Discord webhook URL or Telegram bot token and chat ID below for alerts to send.",
+                    color = Color(0xFFEF4444),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Only Currently Tracking",
+                        color = TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Skip Completed and Plan to Watch/Read entries",
+                        color = TextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Switch(
+                    checked = currentlyTrackingOnly,
+                    onCheckedChange = { currentlyTrackingOnly = it },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = AmoledBlack,
+                        checkedTrackColor = AccentGold
+                    )
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Include Cover Artwork",
+                        color = TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Switch(
+                    checked = includeArtwork,
+                    onCheckedChange = { includeArtwork = it },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = AmoledBlack,
                         checkedTrackColor = AccentGold
@@ -326,7 +393,9 @@ fun ReleaseAlertsSheet(
                                 discordWebhookUrl = discordUrl.trim(),
                                 telegramBotToken = telegramToken.trim(),
                                 telegramChatId = telegramChatId.trim(),
-                                enabledMediaTypes = enabledMediaTypes
+                                enabledMediaTypes = enabledMediaTypes,
+                                currentlyTrackingOnly = currentlyTrackingOnly,
+                                includeArtwork = includeArtwork
                             )
                             onDismiss()
                         }

@@ -314,7 +314,7 @@ fun HomeCustomizerSheet(
                     Icon(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = "Reset Defaults",
-                        tint = TextSecondary,
+                        tint = Color(0xFFEF4444),
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -339,7 +339,7 @@ fun HomeCustomizerSheet(
                                         preferenceManager.resetHomeAndHeroDefaults()
                                     }
                                 }
-                            ) { Text("Reset", color = AccentGold) }
+                            ) { Text("Reset", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold) }
                         },
                         dismissButton = {
                             androidx.compose.material3.TextButton(onClick = { showResetDefaultsConfirm = false }) {

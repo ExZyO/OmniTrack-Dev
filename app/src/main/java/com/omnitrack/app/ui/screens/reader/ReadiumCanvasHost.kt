@@ -1384,6 +1384,19 @@ class ReadiumReaderController {
         ?.takeIf { it.isNotBlank() }
 
     /**
+     * Reads the exact live JS vertical scroll ratio `scrollTop / (scrollHeight - innerHeight)`
+     * directly from the active Readium WebView so bookmark save & jump share one exact scale.
+     */
+    suspend fun readCurrentScrollRatioAsync(): Double? {
+        val raw = evaluateJs(
+            "(function(){var el=document.scrollingElement||document.documentElement;" +
+                "if(!el)return '';var maxS=Math.max(1,el.scrollHeight-window.innerHeight);" +
+                "return String(Math.max(0,Math.min(1,el.scrollTop/maxS)));})()"
+        )?.trim()?.trim('"') ?: return null
+        return raw.toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0)
+    }
+
+    /**
      * Jump to [href] (matched against the reading order by normalized path
      * suffix, so TOC hrefs with/without the OPF folder prefix both resolve),
      * optionally at [anchorId] within the resource. An anchor embedded in

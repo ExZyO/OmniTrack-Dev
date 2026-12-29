@@ -86,6 +86,7 @@ internal fun overlayTabFilters(
         filterIncludeCategoryIds = f.filterIncludeCategoryIds,
         filterExcludeCategoryIds = f.filterExcludeCategoryIds,
         filterGroupsOnly = f.filterGroupsOnly,
+        filterHideGroups = f.filterHideGroups,
         filterLocalEpubsOnly = f.filterLocalEpubsOnly,
         filterMediaTypes = f.filterMediaTypes
     )
@@ -436,6 +437,7 @@ internal fun LibraryTabScaffoldContent(
             activeTabEffectiveSettings.filterIncludeCategoryIds.isNotEmpty() ||
             activeTabEffectiveSettings.filterExcludeCategoryIds.isNotEmpty() ||
             activeTabEffectiveSettings.filterGroupsOnly ||
+            activeTabEffectiveSettings.filterHideGroups ||
             activeTabEffectiveSettings.filterLocalEpubsOnly
     }
     val scrollerSortMode = remember(libSettings.sortOption) {
@@ -452,7 +454,9 @@ internal fun LibraryTabScaffoldContent(
             .statusBarsPadding()
     ) {
         if (modalState.isLibraryMultiSelect) {
-            val topLevelGroupIdsInTab = remember(activeTabFilteredItems, allLibraryGroups, allLibraryGroupMemberships, modalState.debouncedSearchQuery, activeTab?.key) {
+            val hideGroupsFlat = activeTabEffectiveSettings.filterHideGroups ||
+                (activeTabEffectiveSettings.filterFavorite == TriStateFilter.INCLUDE && !activeTabEffectiveSettings.filterGroupsOnly)
+            val topLevelGroupIdsInTab = if (hideGroupsFlat) emptySet() else remember(activeTabFilteredItems, allLibraryGroups, allLibraryGroupMemberships, modalState.debouncedSearchQuery, activeTab?.key) {
                 val visibleIds = activeTabFilteredItems.mapTo(HashSet()) { it.id }
                 val q = modalState.debouncedSearchQuery.trim().lowercase()
                 val isAllTab = activeTab?.key == "ALL" || activeTab?.key?.endsWith("_ALL") == true
@@ -496,9 +500,16 @@ internal fun LibraryTabScaffoldContent(
             val memberMediaIds = remember(allLibraryGroupMemberships) {
                 allLibraryGroupMemberships.map { it.mediaId }.toSet()
             }
-            val looseItemIdsInTab = remember(activeTabFilteredItems, memberMediaIds, modalState.debouncedSearchQuery, activeTabEffectiveSettings.filterGroupsOnly) {
+            val looseItemIdsInTab = remember(
+                activeTabFilteredItems,
+                memberMediaIds,
+                modalState.debouncedSearchQuery,
+                activeTabEffectiveSettings.filterGroupsOnly,
+                hideGroupsFlat
+            ) {
                 when {
                     activeTabEffectiveSettings.filterGroupsOnly -> emptySet()
+                    hideGroupsFlat -> activeTabFilteredItems.map { it.id }.toSet()
                     modalState.debouncedSearchQuery.isNotBlank() -> activeTabFilteredItems.map { it.id }.toSet()
                     else -> activeTabFilteredItems.filter { it.id !in memberMediaIds }.map { it.id }.toSet()
                 }
@@ -742,6 +753,7 @@ internal fun LibraryTabScaffoldContent(
                     f.filterIncludeCategoryIds.isNotEmpty() ||
                     f.filterExcludeCategoryIds.isNotEmpty() ||
                     f.filterGroupsOnly ||
+                    f.filterHideGroups ||
                     f.filterLocalEpubsOnly
                 if (active) tab.key else null
             }.toSet()
@@ -864,7 +876,7 @@ internal fun LibraryTabScaffoldContent(
                     posterStyle.isLandscape -> if (isLandscapeScreen) 2 else 1
                     isLandscapeScreen -> libSettings.landscapeColumns.coerceIn(4, 8)
                     libSettings.portraitColumns > 0 -> libSettings.portraitColumns.coerceIn(2, 6)
-                    else -> ((maxWidth - 28.dp) / (posterStyle.widthDp.dp + 8.dp)).roundToInt().coerceIn(2, 6)
+                    else -> ((maxWidth - 28.dp) / (posterStyle.widthDp.dp + 8.dp)).roundToInt().coerceIn(1, 6)
                 }
                 val isDense = resolvedCols >= 4 && !posterStyle.isLandscape
                 val groupById = remember(allLibraryGroups) { allLibraryGroups.associateBy { it.id } }

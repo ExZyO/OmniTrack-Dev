@@ -650,6 +650,12 @@ internal suspend fun MediaRepository.deleteAudiobookByUriImpl(uri: String) {
     localAudiobookDao?.deleteByUri(uri)
 }
 
+internal suspend fun MediaRepository.deleteAudiobooksByFolderImpl(folderId: String) {
+    val rows = localAudiobookDao?.getAllOnce().orEmpty().filter { it.folderId == folderId }
+    rows.forEach { audiobookBookmarkDao?.deleteForAudiobook(it.uri) }
+    localAudiobookDao?.deleteByFolder(folderId)
+}
+
 internal fun MediaRepository.observeAudiobookBookmarksImpl(audiobookUri: String): Flow<List<AudiobookBookmarkEntity>> =
     (audiobookBookmarkDao?.observeForAudiobook(audiobookUri) ?: emptyFlow()).distinctUntilChanged()
 

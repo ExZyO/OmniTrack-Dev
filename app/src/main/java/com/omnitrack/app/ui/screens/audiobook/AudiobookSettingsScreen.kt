@@ -28,11 +28,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -86,6 +88,7 @@ fun AudiobookSettingsScreen(
     val settings by prefManager.audiobookSettings.collectAsState(initial = AudiobookSettings())
     var isScanning by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
+    var pendingRemoveFolder by remember { mutableStateOf<AudiobookFolderConfig?>(null) }
 
     fun update(transform: (AudiobookSettings) -> AudiobookSettings) {
         scope.launch { prefManager.updateAudiobookSettings(transform) }
@@ -96,7 +99,12 @@ fun AudiobookSettingsScreen(
             isScanning = true
             statusText = "Scanning ${folder.displayName}..."
             val res = runCatching {
-                LocalAudiobookScanner.scanFolder(context, folder, repository) { msg -> statusText = msg }
+                LocalAudiobookScanner.scanFolder(
+                    context = context,
+                    folder = folder,
+                    repository = repository,
+                    dismissedAutoLinkUris = settings.dismissedAutoLinkUris
+                ) { msg -> statusText = msg }
             }.getOrNull()
             if (res != null) {
                 prefManager.updateAudiobookSettings { cur ->
@@ -236,9 +244,7 @@ fun AudiobookSettingsScreen(
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                     )
                     IconButton(
-                        onClick = {
-                            update { cur -> cur.copy(folders = cur.folders.filterNot { it.id == folder.id }) }
-                        },
+                        onClick = { pendingRemoveFolder = folder },
                         modifier = Modifier.size(32.dp)
                     ) {
                         Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove folder", tint = TextMuted, modifier = Modifier.size(18.dp))
@@ -257,7 +263,7 @@ fun AudiobookSettingsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Add Audiobook Folder", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text(".m4b, .mp3, .m4a, .opus", color = TextMuted, fontSize = 11.5.sp)
+                    Text(".m4b, .m4a, .mp3, .opus, .ogg, .flac, .aac, .wav", color = TextMuted, fontSize = 11.5.sp)
                 }
                 Text("Add", color = AccentGold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
@@ -318,7 +324,7 @@ fun AudiobookSettingsScreen(
             // Section: Sync, Tracking & Background Behavior
             SettingsSectionEyebrow("SYNC & PLAYBACK BEHAVIOR")
             CycleChoiceRow(
-                title = "Default Chapter Sync Mode",
+                title = "Default Chapter Sync (New Books)",
                 valueLabel = settings.defaultSyncMode.label,
                 subtitle = settings.defaultSyncMode.description,
                 onClick = {
@@ -363,6 +369,45 @@ fun AudiobookSettingsScreen(
                 }
             )
         }
+    }
+
+    pendingRemoveFolder?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoveFolder = null },
+            containerColor = DarkSurfaceElevated,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary,
+            title = { Text("Remove Audiobook Folder?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Remove \"${folder.displayName}\" and clear its scanned audiobooks from OmniTrack? Your actual audio files on disk will not be deleted.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingRemoveFolder = null
+                        scope.launch {
+                            val activeUri = app.audiobookController.uiState.value.audiobookUri
+                            val folderRows = repository.getAllAudiobooksOnce().filter { it.folderId == folder.id }
+                            if (activeUri != null && folderRows.any { it.uri == activeUri }) {
+                                app.audiobookController.stopAndClose()
+                            }
+                            repository.deleteAudiobooksByFolder(folder.id)
+                            prefManager.updateAudiobookSettings { cur ->
+                                cur.copy(folders = cur.folders.filterNot { it.id == folder.id })
+                            }
+                            statusText = "Removed ${folder.displayName}"
+                        }
+                    }
+                ) {
+                    Text("Remove", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoveFolder = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
     }
 }
 

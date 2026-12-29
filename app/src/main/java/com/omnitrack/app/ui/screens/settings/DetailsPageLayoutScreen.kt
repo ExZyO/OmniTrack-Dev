@@ -192,7 +192,7 @@ fun DetailsPageLayoutScreen(
                 Icon(
                     imageVector = Icons.Default.Refresh,
                     contentDescription = "Reset Category Layout",
-                    tint = TextMuted,
+                    tint = Color(0xFFEF4444),
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -388,7 +388,7 @@ fun DetailsPageLayoutScreen(
                         }
                     }
                 ) {
-                    Text("Reset", color = AccentGold, fontWeight = FontWeight.Bold)
+                    Text("Reset", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

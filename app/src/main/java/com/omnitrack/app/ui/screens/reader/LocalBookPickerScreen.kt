@@ -236,10 +236,11 @@ fun LocalBookPickerScreen(
         if (activeFolderUri == null) {
             val savedPickerUri = localBooksSettings.pickerFolderUri?.takeIf { it.isNotBlank() }
             if (savedPickerUri != null) {
+                val matchingFolder = localBooksSettings.folders.firstOrNull { it.treeUri == savedPickerUri }
                 scanFolder(
                     savedPickerUri,
-                    "local_picker",
-                    localBooksSettings.pickerFolderName?.ifBlank { "Books Folder" } ?: "Books Folder"
+                    matchingFolder?.id ?: "local_picker",
+                    matchingFolder?.displayName ?: localBooksSettings.pickerFolderName?.ifBlank { "Books Folder" } ?: "Books Folder"
                 )
             } else if (localBooksSettings.folders.isNotEmpty()) {
                 val first = localBooksSettings.folders.first()
@@ -261,13 +262,27 @@ fun LocalBookPickerScreen(
         val label = extractFolderLabel(uri)
         val uriStr = uri.toString()
         scope.launch {
+            var resolvedFolderId = localBooksSettings.folders.firstOrNull { it.treeUri == uriStr }?.id
             prefManager.updateLocalBooksSettings { cur ->
+                val existing = cur.folders.firstOrNull { it.treeUri == uriStr }
+                val folderId = existing?.id ?: UUID.randomUUID().toString()
+                resolvedFolderId = folderId
+                val updatedFolders = if (existing != null) {
+                    cur.folders
+                } else {
+                    cur.folders + LocalEpubFolderConfig(
+                        id = folderId,
+                        treeUri = uriStr,
+                        displayName = label
+                    )
+                }
                 cur.copy(
+                    folders = updatedFolders,
                     pickerFolderUri = uriStr,
-                    pickerFolderName = label
+                    pickerFolderName = existing?.displayName ?: label
                 )
             }
-            scanFolder(uriStr, "local_picker", label)
+            scanFolder(uriStr, resolvedFolderId ?: "local_picker", label)
         }
     }
 

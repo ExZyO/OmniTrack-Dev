@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -294,6 +295,71 @@ fun EpisodeLayoutSheet(
                     fontWeight = FontWeight.Bold,
                     color = AccentGold
                 )
+            }
+
+            // Real-time scaled episode card preview
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White.copy(alpha = 0.03f))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+                    .padding(12.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                val previewThumbW = (116f * draftScale).dp
+                val previewThumbH = (65f * draftScale).dp
+                when (currentMode) {
+                    EpisodeLayoutMode.LIST -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width((84f * draftScale).dp)
+                                    .height((48f * draftScale).dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(AccentGold.copy(alpha = 0.22f))
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Ep 1 · Sample Episode", color = TextPrimary, fontSize = (12.5f * draftScale).coerceIn(11f, 16f).sp, fontWeight = FontWeight.SemiBold)
+                                Text("24m · Preview size ${(draftScale * 100).roundToInt()}%", color = TextSecondary, fontSize = (10.5f * draftScale).coerceIn(9.5f, 13.5f).sp)
+                            }
+                        }
+                    }
+                    EpisodeLayoutMode.TEXT_ONLY -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth().padding(vertical = (4f * draftScale).dp)) {
+                            Text("Chapter 1 · Sample Title", color = TextPrimary, fontSize = (13f * draftScale).coerceIn(11f, 17f).sp, fontWeight = FontWeight.SemiBold)
+                            Text("Preview row height · ${(draftScale * 100).roundToInt()}%", color = TextSecondary, fontSize = (10.5f * draftScale).coerceIn(9.5f, 13.5f).sp)
+                        }
+                    }
+                    EpisodeLayoutMode.POSTER_GRID -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .width((72f * draftScale).dp)
+                                    .height((104f * draftScale).dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(AccentGold.copy(alpha = 0.22f))
+                            )
+                            Text("Vol. 1", color = TextPrimary, fontSize = (11f * draftScale).coerceIn(10f, 14f).sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    else -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(previewThumbW)
+                                    .height(previewThumbH)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(AccentGold.copy(alpha = 0.22f))
+                            )
+                            Text("Ep 1 · Live Preview", color = TextPrimary, fontSize = (11.5f * draftScale).coerceIn(10f, 15f).sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
             }
 
             // Size presets

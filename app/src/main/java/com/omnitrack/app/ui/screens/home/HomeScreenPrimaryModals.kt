@@ -202,7 +202,20 @@ internal fun HomeScreenPrimaryModalsHost(
             onToggleOverlay = { key, enabled -> coroutineScope.launch { prefManager.setChimanewOverlayToggle(key, enabled) } },
             onSelectGroupMode = { mode -> coroutineScope.launch { prefManager.setChimanewGroupMode(mode) } },
             onToggleGroupsOnly = { enabled ->
-                applyFilterMutation { it.copy(filterGroupsOnly = enabled) }
+                applyFilterMutation {
+                    it.copy(
+                        filterGroupsOnly = enabled,
+                        filterHideGroups = if (enabled) false else it.filterHideGroups
+                    )
+                }
+            },
+            onToggleHideGroups = { enabled ->
+                applyFilterMutation {
+                    it.copy(
+                        filterHideGroups = enabled,
+                        filterGroupsOnly = if (enabled) false else it.filterGroupsOnly
+                    )
+                }
             },
             onToggleLocalEpubsOnly = { enabled ->
                 applyFilterMutation { it.copy(filterLocalEpubsOnly = enabled) }

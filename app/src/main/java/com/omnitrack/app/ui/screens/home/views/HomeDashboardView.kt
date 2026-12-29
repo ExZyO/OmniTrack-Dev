@@ -168,6 +168,13 @@ fun HomeDashboardView(
     }
     var lastVisibleHeroKey by remember { mutableStateOf<String?>(null) }
     var avoidFirstHeroKeyOnRefresh by remember { mutableStateOf<String?>(null) }
+    var lockedInitialHeroKey by remember(
+        heroSettings.heroSource,
+        heroSettings.heroCategoryMode,
+        heroSettings.slideOrder,
+        heroSettings.heroCategories,
+        heroSettings.heroCustomCategoryIds
+    ) { mutableStateOf<String?>(null) }
     var lastHandledRefreshNonce by remember { mutableIntStateOf(0) }
     var localRefreshing by remember { mutableStateOf(false) }
 
@@ -528,7 +535,25 @@ fun HomeDashboardView(
             }
         }
 
-        (if (heroSettings.slideCount <= 0) ordered else ordered.take(heroSettings.slideCount.coerceIn(1, 50))).toImmutableList()
+        val capped = if (heroSettings.slideCount <= 0) ordered else ordered.take(heroSettings.slideCount.coerceIn(1, 50))
+        val stabilized = if (appliedRefreshNonce == 0 && lockedInitialHeroKey != null) {
+            val pinIdx = ordered.indexOfFirst { it.slideKey() == lockedInitialHeroKey }
+            if (pinIdx > 0) {
+                val pinned = ordered[pinIdx]
+                val rest = capped.filterNot { it.slideKey() == lockedInitialHeroKey }
+                (listOf(pinned) + rest).let { list ->
+                    if (heroSettings.slideCount <= 0) list else list.take(heroSettings.slideCount.coerceIn(1, 50))
+                }
+            } else capped
+        } else capped
+        stabilized.toImmutableList()
+    }
+    LaunchedEffect(heroSlides, appliedRefreshNonce, selectedCategory) {
+        if (appliedRefreshNonce > 0) {
+            lockedInitialHeroKey = null
+        } else if (lockedInitialHeroKey == null && heroSlides.isNotEmpty()) {
+            lockedInitialHeroKey = heroSlides.first().slideKey()
+        }
     }
 
     val statsSnapshot = remember(allMedia, watchedTimestamps90d) {

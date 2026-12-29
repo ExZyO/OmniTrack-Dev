@@ -134,6 +134,7 @@ private fun ChimanewFilterTabContent(
     onSetFilterTrackers: (Set<String>) -> Unit,
     onSetCategoryFilterSets: (Set<Long>, Set<Long>) -> Unit,
     onToggleGroupsOnly: (Boolean) -> Unit,
+    onToggleHideGroups: (Boolean) -> Unit,
     onToggleLocalEpubsOnly: (Boolean) -> Unit,
     onOpenManageCategories: () -> Unit
 ) {
@@ -148,12 +149,19 @@ private fun ChimanewFilterTabContent(
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
     }
 
-    // TAB 0: FILTER (Tri-state Quick Filters + Groups Only + Status + Categories + Media Types + Trackers)
+    // TAB 0: FILTER (Tri-state Quick Filters + Groups Only + Hide Groups + Status + Categories + Media Types + Trackers)
     LibSwitchRow(
         title = "Show Groups Only",
         subtitle = "Show only your Library groups and hide loose entries",
         checked = settings.filterGroupsOnly,
         onCheckedChange = onToggleGroupsOnly
+    )
+
+    LibSwitchRow(
+        title = "Hide Groups",
+        subtitle = "Hide group cards and show all entries directly in this tab",
+        checked = settings.filterHideGroups,
+        onCheckedChange = onToggleHideGroups
     )
 
     LibSwitchRow(
@@ -368,6 +376,7 @@ fun ChimanewLibrarySheet(
     onToggleOverlay: (String, Boolean) -> Unit,
     onSelectGroupMode: (LibraryGroupMode) -> Unit,
     onToggleGroupsOnly: (Boolean) -> Unit = {},
+    onToggleHideGroups: (Boolean) -> Unit = {},
     onToggleLocalEpubsOnly: (Boolean) -> Unit = {},
     onSelectGroupCardStyle: (com.omnitrack.app.data.preferences.LibraryGroupCardStyle) -> Unit = {},
     onToggleShowGroupMediumLabels: (Boolean) -> Unit = {},
@@ -537,6 +546,7 @@ fun ChimanewLibrarySheet(
                             onSetFilterTrackers = onSetFilterTrackers,
                             onSetCategoryFilterSets = onSetCategoryFilterSets,
                             onToggleGroupsOnly = onToggleGroupsOnly,
+                            onToggleHideGroups = onToggleHideGroups,
                             onToggleLocalEpubsOnly = onToggleLocalEpubsOnly,
                             onOpenManageCategories = onOpenManageCategories
                         )

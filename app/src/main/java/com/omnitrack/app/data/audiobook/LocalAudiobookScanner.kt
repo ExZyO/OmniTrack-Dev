@@ -81,6 +81,7 @@ object LocalAudiobookScanner {
         context: Context,
         folder: AudiobookFolderConfig,
         repository: MediaRepository,
+        dismissedAutoLinkUris: Set<String> = emptySet(),
         onProgress: (String) -> Unit = {}
     ): AudiobookScanSummary = withContext(Dispatchers.IO) {
         if (!com.omnitrack.app.data.localbooks.LocalEpubScanner.hasFolderReadPermission(context, folder.treeUri)) {
@@ -102,10 +103,11 @@ object LocalAudiobookScanner {
             DocumentsContract.Document.COLUMN_SIZE
         )
 
+        var queryError = false
         while (queue.isNotEmpty()) {
             val (dirId, dirName) = queue.removeFirst()
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirId)
-            runCatching {
+            val ok = runCatching {
                 context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
                     val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                     val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
@@ -129,21 +131,31 @@ object LocalAudiobookScanner {
                         }
                     }
                 }
-            }
+            }.isSuccess
+            if (!ok) queryError = true
         }
 
-        if (discovered.isEmpty()) return@withContext AudiobookScanSummary(0, 0, 0)
+        val allExisting = repository.getAllAudiobooksOnce()
+        val existingByUri = allExisting.associateBy { it.uri }
+
+        if (discovered.isEmpty()) {
+            if (!queryError) {
+                allExisting.filter { it.folderId == folder.id }.forEach { stale ->
+                    repository.deleteAudiobookByUri(stale.uri)
+                }
+            }
+            return@withContext AudiobookScanSummary(0, 0, 0)
+        }
 
         val allMedia = repository.getAllMediaOnce()
         val allEpubs = repository.getAllLocalEpubsOnce()
-        val existingByUri = repository.getAllAudiobooksOnce().associateBy { it.uri }
 
         // Treat single .m4b/.m4a files as standalone books; group multi-file .mp3/.opus/.ogg folders into one chaptered book.
         val singleFiles = mutableListOf<AudioDoc>()
         val groupedByDir = LinkedHashMap<String, MutableList<AudioDoc>>()
         for (doc in discovered) {
             val ext = doc.displayName.substringAfterLast('.', "").lowercase()
-            if (ext == "m4b" || doc.folderDocId == rootDocId) {
+            if (ext == "m4b" || ext == "m4a" || doc.folderDocId == rootDocId) {
                 singleFiles += doc
             } else {
                 groupedByDir.getOrPut(doc.folderDocId) { mutableListOf() }.add(doc)
@@ -163,7 +175,8 @@ object LocalAudiobookScanner {
                 AudiobookChapterParser.parseSingleAudioFile(context, doc.uri, doc.displayName)
             }
             val title = parsed?.title ?: cached?.displayTitle ?: doc.displayName.substringBeforeLast('.')
-            val match = findBestLibraryMatch(title, doc.displayName, doc.folderName, allMedia, allEpubs)
+            val skipAutoLink = uriStr in dismissedAutoLinkUris
+            val match = if (skipAutoLink) (null to null) else findBestLibraryMatch(title, doc.displayName, doc.folderName, allMedia, allEpubs)
             val resolvedMediaId = cached?.mediaId ?: match.first
             val resolvedEpubUri = cached?.epubUri ?: match.second
             if (resolvedMediaId != null || resolvedEpubUri != null) linkedCount++
@@ -203,7 +216,8 @@ object LocalAudiobookScanner {
                 runningMs += dur
             }
             val title = firstDoc.folderName.trim().ifBlank { firstDoc.displayName.substringBeforeLast('.') }
-            val match = findBestLibraryMatch(title, firstDoc.displayName, firstDoc.folderName, allMedia, allEpubs)
+            val skipAutoLink = keyUri in dismissedAutoLinkUris
+            val match = if (skipAutoLink) (null to null) else findBestLibraryMatch(title, firstDoc.displayName, firstDoc.folderName, allMedia, allEpubs)
             val resolvedMediaId = cached?.mediaId ?: match.first
             val resolvedEpubUri = cached?.epubUri ?: match.second
             if (resolvedMediaId != null || resolvedEpubUri != null) linkedCount++
@@ -230,6 +244,13 @@ object LocalAudiobookScanner {
         if (resultEntities.isNotEmpty()) {
             repository.upsertAudiobooks(resultEntities)
         }
+        // Prune audiobooks from this folder that were deleted or renamed on disk
+        if (!queryError) {
+            val activeUris = resultEntities.mapTo(HashSet()) { it.uri }
+            allExisting
+                .filter { it.folderId == folder.id && it.uri !in activeUris }
+                .forEach { stale -> repository.deleteAudiobookByUri(stale.uri) }
+        }
         AppLogger.i("AudiobookScan", "Scanned ${folder.displayName}: total=${resultEntities.size} linked=$linkedCount")
         AudiobookScanSummary(
             totalFound = resultEntities.size,
@@ -252,9 +273,27 @@ object LocalAudiobookScanner {
         ).filter { it.length >= 3 }.distinct()
         if (candidates.isEmpty()) return null to null
 
+        fun digitsSignature(k: String): String =
+            Regex("\\d+").findAll(k).joinToString(",") { it.value.trimStart('0').ifEmpty { "0" } }
+
+        fun isStrongContainment(a: String, b: String): Boolean {
+            if (a == b) return true
+            val shorter = if (a.length <= b.length) a else b
+            val longer = if (a.length > b.length) a else b
+            if (shorter.length < 6) return false
+            if (!longer.contains(shorter)) return false
+            val ratio = shorter.length.toFloat() / longer.length.toFloat()
+            if (ratio < 0.72f) return false
+            val dA = digitsSignature(a)
+            val dB = digitsSignature(b)
+            if ((dA.isNotEmpty() || dB.isNotEmpty()) && dA != dB) return false
+            return true
+        }
+
+        // Pass 1: exact normalized match against local EPUBs, then library books
         for (ep in allEpubs) {
             val epKeys = listOf(normalizeKey(ep.displayTitle), normalizeKey(ep.fileName.substringBeforeLast('.')))
-            if (candidates.any { c -> epKeys.any { it.isNotBlank() && (it == c || it.contains(c) || c.contains(it)) } }) {
+            if (candidates.any { c -> epKeys.any { it.isNotBlank() && it == c } }) {
                 return ep.mediaId to ep.uri
             }
         }
@@ -263,7 +302,21 @@ object LocalAudiobookScanner {
         }
         for (m in bookMedia) {
             val mKey = normalizeKey(m.title)
-            if (mKey.length >= 3 && candidates.any { c -> mKey == c || mKey.contains(c) || c.contains(mKey) }) {
+            if (mKey.length >= 3 && candidates.any { c -> mKey == c }) {
+                return m.id to m.localEpubUri
+            }
+        }
+
+        // Pass 2: high-confidence similarity match (guards against short/sequel collisions like Dune vs Dune Messiah)
+        for (ep in allEpubs) {
+            val epKeys = listOf(normalizeKey(ep.displayTitle), normalizeKey(ep.fileName.substringBeforeLast('.')))
+            if (candidates.any { c -> epKeys.any { it.isNotBlank() && isStrongContainment(it, c) } }) {
+                return ep.mediaId to ep.uri
+            }
+        }
+        for (m in bookMedia) {
+            val mKey = normalizeKey(m.title)
+            if (mKey.length >= 6 && candidates.any { c -> isStrongContainment(mKey, c) }) {
                 return m.id to m.localEpubUri
             }
         }

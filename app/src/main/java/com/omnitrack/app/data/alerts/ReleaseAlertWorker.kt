@@ -60,7 +60,11 @@ class ReleaseAlertWorker(
             if (!hasDestination) return@runCatching Result.success()
 
             val activeLibrary = app.repository.getAllMedia().first().filter {
-                it.status != TrackingStatus.DROPPED && it.status != TrackingStatus.ON_HOLD
+                if (settings.currentlyTrackingOnly) {
+                    it.status == TrackingStatus.IN_PROGRESS
+                } else {
+                    it.status != TrackingStatus.DROPPED && it.status != TrackingStatus.ON_HOLD
+                }
             }
             if (activeLibrary.isEmpty()) return@runCatching Result.success()
 

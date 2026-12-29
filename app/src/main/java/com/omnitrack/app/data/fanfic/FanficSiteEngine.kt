@@ -156,6 +156,7 @@ data class FanficParsedWork(
         return if (existing != null) {
             existing.copy(
                 mediaType = resolvedType,
+                status = status,
                 title = title.ifBlank { existing.title },
                 synopsis = summary ?: existing.synopsis,
                 coverUrl = existing.coverUrl.ifBlank { coverUrl.orEmpty() },

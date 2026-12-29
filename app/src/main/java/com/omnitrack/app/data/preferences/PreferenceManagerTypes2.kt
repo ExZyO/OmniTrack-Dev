@@ -106,6 +106,7 @@ data class CategoryLibraryFilterState(
     val filterIncludeCategoryIds: Set<Long> = emptySet(),
     val filterExcludeCategoryIds: Set<Long> = emptySet(),
     val filterGroupsOnly: Boolean = false,
+    val filterHideGroups: Boolean = false,
     val filterLocalEpubsOnly: Boolean = false,
     val filterMediaTypes: Set<String> = emptySet()
 )
@@ -139,6 +140,7 @@ data class ChimanewLibrarySettings(
     val groupAnimeSeasonsInLibrary: Boolean = false,
     val defaultCategoryId: Long? = null,
     val filterGroupsOnly: Boolean = false,
+    val filterHideGroups: Boolean = false,
     val filterLocalEpubsOnly: Boolean = false,
     val groupCardStyle: LibraryGroupCardStyle = LibraryGroupCardStyle.STACK_PEEK,
     val showGroupMediumLabels: Boolean = false,

@@ -40,7 +40,7 @@ object ReleaseAlertDispatcher {
                     title = rel.title,
                     subtitle = "$unitLabel • ${rel.mediaType.displayName}",
                     footer = "Drops $timeStr",
-                    thumbnailUrl = rel.coverUrl
+                    thumbnailUrl = if (settings.includeArtwork) rel.coverUrl else null
                 ).isSuccess
             } else false
 

@@ -252,8 +252,16 @@ fun SettingsView(
             icon = Icons.Default.NotificationsActive,
             title = "Release Alerts (Discord / Telegram)",
             keywords = "release alerts notifications discord webhook telegram bot episode drop",
-            trailingText = if (alertSettings.enabled) "Active" else null,
-            accentIcon = alertSettings.enabled,
+            trailingText = when {
+                !alertSettings.enabled -> null
+                alertSettings.discordWebhookUrl.isNotBlank() ||
+                    (alertSettings.telegramBotToken.isNotBlank() && alertSettings.telegramChatId.isNotBlank()) -> "Active"
+                else -> "Needs setup"
+            },
+            accentIcon = alertSettings.enabled && (
+                alertSettings.discordWebhookUrl.isNotBlank() ||
+                    (alertSettings.telegramBotToken.isNotBlank() && alertSettings.telegramChatId.isNotBlank())
+                ),
             onClick = { showReleaseAlertsSheet = true }
         )
     )

@@ -199,6 +199,7 @@ internal fun LibraryPagerPageContent(
         summaryById,
         modalState.debouncedSearchQuery,
         libSettings.filterGroupsOnly,
+        libSettings.filterHideGroups,
         libSettings.sortOption,
         libSettings.sortAscending,
         pageStatus,
@@ -208,6 +209,8 @@ internal fun LibraryPagerPageContent(
         libSettings.filterRated,
         libSettings.filterFavorite,
         libSettings.filterLocalEpubsOnly,
+        libSettings.filterMediaTypes,
+        libSettings.filterTrackers,
         libSettings.filterIncludeCategoryIds,
         libSettings.filterExcludeCategoryIds,
         pageTab.key,
@@ -223,6 +226,8 @@ internal fun LibraryPagerPageContent(
             libSettings.filterRated != TriStateFilter.OFF ||
             libSettings.filterFavorite != TriStateFilter.OFF ||
             libSettings.filterLocalEpubsOnly ||
+            libSettings.filterMediaTypes.isNotEmpty() ||
+            libSettings.filterTrackers.isNotEmpty() ||
             libSettings.filterIncludeCategoryIds.isNotEmpty() ||
             libSettings.filterExcludeCategoryIds.isNotEmpty()
         val visibleItemIds = displayedItems.mapTo(HashSet()) { it.id }
@@ -236,8 +241,9 @@ internal fun LibraryPagerPageContent(
             orderedMembersByGroupId[gid].orEmpty().forEach { out.add(it) }
             childrenByParent[gid].orEmpty().forEach { child -> collectAllMembers(child.id, seen, out) }
         }
-        val flattenFavorites = libSettings.filterFavorite == TriStateFilter.INCLUDE && !libSettings.filterGroupsOnly
-        val rawModels = if (flattenFavorites) emptyList() else allLibraryGroups.filter { it.parentGroupId == null }.mapNotNull { g ->
+        val hideGroupsFlat = libSettings.filterHideGroups ||
+            (libSettings.filterFavorite == TriStateFilter.INCLUDE && !libSettings.filterGroupsOnly)
+        val rawModels = if (hideGroupsFlat) emptyList() else allLibraryGroups.filter { it.parentGroupId == null }.mapNotNull { g ->
             val rawMembers = ArrayList<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>()
             collectAllMembers(g.id, HashSet(), rawMembers)
             val members = rawMembers.distinctBy { it.mediaId }
@@ -306,7 +312,7 @@ internal fun LibraryPagerPageContent(
 
         val rawLoose = when {
             libSettings.filterGroupsOnly -> emptyList()
-            flattenFavorites -> displayedItems
+            hideGroupsFlat -> displayedItems
             q.isNotEmpty() -> displayedItems
             else -> displayedItems.filter { groupIdsByMediaId[it.id].isNullOrEmpty() }
         }

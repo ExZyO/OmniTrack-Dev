@@ -7,6 +7,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -115,20 +117,10 @@ fun OmniTrackNavigation(
             route = Routes.HOME,
             enterTransition = { fadeIn(tween(180, easing = FastOutSlowInEasing)) },
             exitTransition = {
-                fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutOfContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Start,
-                    tween(210, easing = FastOutSlowInEasing),
-                    targetOffset = { it / 4 }
-                )
+                fadeOut(tween(220, easing = FastOutSlowInEasing), targetAlpha = 0.72f)
             },
             popEnterTransition = {
-                fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-                slideIntoContainer(
-                    AnimatedContentTransitionScope.SlideDirection.End,
-                    tween(210, easing = FastOutSlowInEasing),
-                    initialOffset = { it / 4 }
-                )
+                fadeIn(tween(200, easing = FastOutSlowInEasing), initialAlpha = 0.72f)
             }
         ) {
             val context = androidx.compose.ui.platform.LocalContext.current
@@ -194,19 +186,17 @@ fun OmniTrackNavigation(
                 navArgument("mediaId") { type = NavType.LongType }
             ),
             enterTransition = {
-                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                slideIntoContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Start,
-                    tween(220, easing = FastOutSlowInEasing),
-                    initialOffset = { it / 3 }
+                fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                scaleIn(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    initialScale = 0.96f
                 )
             },
             popExitTransition = {
                 fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutOfContainer(
-                    AnimatedContentTransitionScope.SlideDirection.End,
-                    tween(200, easing = FastOutSlowInEasing),
-                    targetOffset = { it / 3 }
+                scaleOut(
+                    animationSpec = tween(190, easing = FastOutSlowInEasing),
+                    targetScale = 0.96f
                 )
             }
         ) { backStackEntry ->
@@ -251,19 +241,17 @@ fun OmniTrackNavigation(
                 navArgument("groupId") { type = NavType.LongType }
             ),
             enterTransition = {
-                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                slideIntoContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Start,
-                    tween(220, easing = FastOutSlowInEasing),
-                    initialOffset = { it / 3 }
+                fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                scaleIn(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    initialScale = 0.96f
                 )
             },
             popExitTransition = {
                 fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutOfContainer(
-                    AnimatedContentTransitionScope.SlideDirection.End,
-                    tween(200, easing = FastOutSlowInEasing),
-                    targetOffset = { it / 3 }
+                scaleOut(
+                    animationSpec = tween(190, easing = FastOutSlowInEasing),
+                    targetScale = 0.96f
                 )
             }
         ) { backStackEntry ->
@@ -299,19 +287,17 @@ fun OmniTrackNavigation(
         composable(
             route = Routes.CALENDAR,
             enterTransition = {
-                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                slideIntoContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Start,
-                    tween(220, easing = FastOutSlowInEasing),
-                    initialOffset = { it / 3 }
+                fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                scaleIn(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    initialScale = 0.96f
                 )
             },
             popExitTransition = {
                 fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutOfContainer(
-                    AnimatedContentTransitionScope.SlideDirection.End,
-                    tween(200, easing = FastOutSlowInEasing),
-                    targetOffset = { it / 3 }
+                scaleOut(
+                    animationSpec = tween(190, easing = FastOutSlowInEasing),
+                    targetScale = 0.96f
                 )
             }
         ) {
@@ -477,19 +463,17 @@ fun OmniTrackNavigation(
         composable(
             route = Routes.LOCAL_BOOKS_SETTINGS,
             enterTransition = {
-                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                slideIntoContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Start,
-                    tween(220, easing = FastOutSlowInEasing),
-                    initialOffset = { it / 3 }
+                fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                scaleIn(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    initialScale = 0.96f
                 )
             },
             popExitTransition = {
                 fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutOfContainer(
-                    AnimatedContentTransitionScope.SlideDirection.End,
-                    tween(200, easing = FastOutSlowInEasing),
-                    targetOffset = { it / 3 }
+                scaleOut(
+                    animationSpec = tween(190, easing = FastOutSlowInEasing),
+                    targetScale = 0.96f
                 )
             }
         ) {
@@ -506,19 +490,17 @@ fun OmniTrackNavigation(
         composable(
             route = Routes.AUDIOBOOK_SETTINGS,
             enterTransition = {
-                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                slideIntoContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Start,
-                    tween(220, easing = FastOutSlowInEasing),
-                    initialOffset = { it / 3 }
+                fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                scaleIn(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    initialScale = 0.96f
                 )
             },
             popExitTransition = {
                 fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutOfContainer(
-                    AnimatedContentTransitionScope.SlideDirection.End,
-                    tween(200, easing = FastOutSlowInEasing),
-                    targetOffset = { it / 3 }
+                scaleOut(
+                    animationSpec = tween(190, easing = FastOutSlowInEasing),
+                    targetScale = 0.96f
                 )
             }
         ) {
@@ -530,19 +512,17 @@ fun OmniTrackNavigation(
         composable(
             route = Routes.READER_SETTINGS,
             enterTransition = {
-                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                slideIntoContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Start,
-                    tween(220, easing = FastOutSlowInEasing),
-                    initialOffset = { it / 3 }
+                fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                scaleIn(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    initialScale = 0.96f
                 )
             },
             popExitTransition = {
                 fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutOfContainer(
-                    AnimatedContentTransitionScope.SlideDirection.End,
-                    tween(200, easing = FastOutSlowInEasing),
-                    targetOffset = { it / 3 }
+                scaleOut(
+                    animationSpec = tween(190, easing = FastOutSlowInEasing),
+                    targetScale = 0.96f
                 )
             }
         ) {
@@ -575,19 +555,17 @@ fun OmniTrackNavigation(
                 navArgument("onlyInBackup") { type = NavType.BoolType; defaultValue = false }
             ),
             enterTransition = {
-                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                slideIntoContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Start,
-                    tween(220, easing = FastOutSlowInEasing),
-                    initialOffset = { it / 3 }
+                fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                scaleIn(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    initialScale = 0.96f
                 )
             },
             popExitTransition = {
                 fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutOfContainer(
-                    AnimatedContentTransitionScope.SlideDirection.End,
-                    tween(200, easing = FastOutSlowInEasing),
-                    targetOffset = { it / 3 }
+                scaleOut(
+                    animationSpec = tween(190, easing = FastOutSlowInEasing),
+                    targetScale = 0.96f
                 )
             }
         ) { backStackEntry ->
@@ -654,19 +632,17 @@ fun OmniTrackNavigation(
         composable(
             route = Routes.CHIMANEW_BRIDGE,
             enterTransition = {
-                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                slideIntoContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Start,
-                    tween(220, easing = FastOutSlowInEasing),
-                    initialOffset = { it / 3 }
+                fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                scaleIn(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    initialScale = 0.96f
                 )
             },
             popExitTransition = {
                 fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutOfContainer(
-                    AnimatedContentTransitionScope.SlideDirection.End,
-                    tween(200, easing = FastOutSlowInEasing),
-                    targetOffset = { it / 3 }
+                scaleOut(
+                    animationSpec = tween(190, easing = FastOutSlowInEasing),
+                    targetScale = 0.96f
                 )
             }
         ) {
@@ -678,19 +654,17 @@ fun OmniTrackNavigation(
         composable(
             route = Routes.EXTERNAL_APPS_SETTINGS,
             enterTransition = {
-                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                slideIntoContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Start,
-                    tween(220, easing = FastOutSlowInEasing),
-                    initialOffset = { it / 3 }
+                fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                scaleIn(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    initialScale = 0.96f
                 )
             },
             popExitTransition = {
                 fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutOfContainer(
-                    AnimatedContentTransitionScope.SlideDirection.End,
-                    tween(200, easing = FastOutSlowInEasing),
-                    targetOffset = { it / 3 }
+                scaleOut(
+                    animationSpec = tween(190, easing = FastOutSlowInEasing),
+                    targetScale = 0.96f
                 )
             }
         ) {
@@ -705,19 +679,17 @@ fun OmniTrackNavigation(
         composable(
             route = Routes.CATALOG_ADDONS,
             enterTransition = {
-                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                slideIntoContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Start,
-                    tween(220, easing = FastOutSlowInEasing),
-                    initialOffset = { it / 3 }
+                fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                scaleIn(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    initialScale = 0.96f
                 )
             },
             popExitTransition = {
                 fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutOfContainer(
-                    AnimatedContentTransitionScope.SlideDirection.End,
-                    tween(200, easing = FastOutSlowInEasing),
-                    targetOffset = { it / 3 }
+                scaleOut(
+                    animationSpec = tween(190, easing = FastOutSlowInEasing),
+                    targetScale = 0.96f
                 )
             }
         ) {

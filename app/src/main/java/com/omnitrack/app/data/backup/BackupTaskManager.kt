@@ -45,9 +45,28 @@ object BackupTaskManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var activeJob: kotlinx.coroutines.Job? = null
 
     private val _state = MutableStateFlow(BackupTaskState())
     val state: StateFlow<BackupTaskState> = _state.asStateFlow()
+
+    fun cancelActiveTask(context: Context) {
+        val job = activeJob
+        activeJob = null
+        job?.cancel()
+        if (_state.value.isRunning) {
+            _state.value = BackupTaskState(
+                isRunning = false,
+                mode = BackupTaskMode.IDLE,
+                errorMessage = "Cancelled by user"
+            )
+            GlobalSyncStatusManager.finish(SYNC_TASK_ID)
+            mainHandler.post {
+                Toast.makeText(context.applicationContext, "Backup task cancelled", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     fun clearFeedback() {
         _state.update { cur ->
@@ -75,7 +94,7 @@ object BackupTaskManager {
             label = "Creating backup…",
             progress = 0.02f
         )
-        scope.launch {
+        activeJob = scope.launch {
             try {
                 val stream = appCtx.contentResolver.openOutputStream(destinationUri)
                 if (stream == null) {
@@ -136,7 +155,7 @@ object BackupTaskManager {
             label = "Restoring backup…",
             progress = 0.05f
         )
-        scope.launch {
+        activeJob = scope.launch {
             try {
                 val result = when {
                     sourceUri != null -> {
@@ -220,7 +239,7 @@ object BackupTaskManager {
             id = SYNC_TASK_ID,
             label = "Repairing library…"
         )
-        scope.launch {
+        activeJob = scope.launch {
             try {
                 val outcome = LibraryRepairEngine.runSafeRepair(appCtx, app.database)
                 val fixedTotal = outcome.removedOrphans + outcome.clearedBrokenArtworkPaths +

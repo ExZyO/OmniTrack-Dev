@@ -226,23 +226,23 @@ fun DiagnosticsSheet(
     }
 
     fun buildExportText(): String {
-        val eventsText = appEventLogs.joinToString("\n") { it.toFormattedString() }.trim()
+        val eventsText = filteredEvents.joinToString("\n") { it.toFormattedString() }.trim()
         val healthHeader = if (com.omnitrack.app.BuildConfig.DEBUG && com.omnitrack.app.util.DebugHealthTelemetry.hasActivity()) {
             com.omnitrack.app.util.DebugHealthTelemetry.formatSummary() + "\n\n"
         } else {
             ""
         }
         val body = if (activeTab == 0) {
-            val logcatText = filteredLogcat.joinToString("\n") { it.raw }
+            val logcatText = filteredLogcat.joinToString("\n") { AppLogger.sanitize(it.raw) }
             if (eventsText.isNotBlank()) {
-                "=== OMNITRACK APP EVENTS (${appEventLogs.size}) ===\n$eventsText\n\n=== ANDROID LOGCAT ===\n$logcatText"
+                "=== OMNITRACK APP EVENTS (${filteredEvents.size}) ===\n$eventsText\n\n=== ANDROID LOGCAT ===\n$logcatText"
             } else {
                 logcatText
             }
         } else {
-            filteredEvents.joinToString("\n") { it.toFormattedString() }
+            eventsText
         }
-        val crash = lastCrashReport?.trim()?.takeIf { it.isNotBlank() }
+        val crash = lastCrashReport?.trim()?.takeIf { it.isNotBlank() }?.let { AppLogger.sanitize(it) }
         return if (crash != null) {
             "=== PREVIOUS CRASH REPORT ===\n$crash\n\n$healthHeader$body"
         } else {

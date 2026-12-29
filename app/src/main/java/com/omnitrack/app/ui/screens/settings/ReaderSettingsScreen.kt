@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -38,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import com.omnitrack.app.ui.components.TappableSlider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -338,6 +340,7 @@ fun ReaderSettingsScreen(
                 checked = live.useBuiltInReaderByDefault,
                 onToggle = { commit(live.copy(useBuiltInReaderByDefault = it)) }
             )
+            var pendingGlobalEngineChange by remember { mutableStateOf<Boolean?>(null) }
             ReaderSettingsToggleRow(
                 title = "Reader Engine: Readium (Beta)",
                 subtitle = "Uses publisher EPUB formatting instead of the default Native reader",
@@ -347,13 +350,46 @@ fun ReaderSettingsScreen(
                         live = live.copy(useReadiumBetaEngine = enabled)
                         onToggleReadiumEngine(enabled)
                     } else {
-                        commit(live.copy(useReadiumBetaEngine = enabled))
-                        scope.launch {
-                            runCatching { repository.clearAllReaderEngineOverrides() }
-                        }
+                        pendingGlobalEngineChange = enabled
                     }
                 }
             )
+            pendingGlobalEngineChange?.let { targetReadium ->
+                val engineLabel = if (targetReadium) "Readium (Beta)" else "Native Reader"
+                AlertDialog(
+                    onDismissRequest = { pendingGlobalEngineChange = null },
+                    containerColor = AmoledBlack,
+                    titleContentColor = TextPrimary,
+                    textContentColor = TextSecondary,
+                    title = { Text("Switch default engine to $engineLabel?", fontWeight = FontWeight.Bold) },
+                    text = {
+                        Text("Keep books you pinned to a specific engine, or switch all books to $engineLabel?")
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                pendingGlobalEngineChange = null
+                                commit(live.copy(useReadiumBetaEngine = targetReadium))
+                                scope.launch {
+                                    runCatching { repository.clearAllReaderEngineOverrides() }
+                                }
+                            }
+                        ) {
+                            Text("All Books", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                pendingGlobalEngineChange = null
+                                commit(live.copy(useReadiumBetaEngine = targetReadium))
+                            }
+                        ) {
+                            Text("Keep Pins", color = AccentGold, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                )
+            }
 
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))

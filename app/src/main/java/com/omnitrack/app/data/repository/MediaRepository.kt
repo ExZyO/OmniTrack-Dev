@@ -691,6 +691,8 @@ class MediaRepository(
 
     suspend fun deleteAudiobookByUri(uri: String) = deleteAudiobookByUriImpl(uri = uri)
 
+    suspend fun deleteAudiobooksByFolder(folderId: String) = deleteAudiobooksByFolderImpl(folderId = folderId)
+
     fun observeAudiobookBookmarks(audiobookUri: String): Flow<List<AudiobookBookmarkEntity>> = observeAudiobookBookmarksImpl(audiobookUri = audiobookUri)
 
     suspend fun upsertAudiobookBookmark(bookmark: AudiobookBookmarkEntity): Long = upsertAudiobookBookmarkImpl(bookmark = bookmark)

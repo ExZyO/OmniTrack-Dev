@@ -595,6 +595,18 @@ fun BackupRestoreSheet(
                                 )
                             }
                         }
+                        if (taskState.isRunning) {
+                            TextButton(
+                                onClick = { BackupTaskManager.cancelActiveTask(context) }
+                            ) {
+                                Text(
+                                    text = "Cancel",
+                                    color = Color(0xFFEF4444),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                     if (taskState.isRunning) {
                         val prog = taskState.progress

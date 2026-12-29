@@ -83,6 +83,8 @@ internal class OmniReaderReadiumState(
     var initialLocatorJson by mutableStateOf<String?>(null)
     var progression by mutableFloatStateOf(0f)
     var liveChapterProgression by mutableDoubleStateOf(0.0)
+    var hasLiveJsScrollProg by mutableStateOf(false)
+    var optimisticallyRemovedBookmarkIds by mutableStateOf<Set<Long>>(emptySet())
     var chapterIndex by mutableIntStateOf(0)
     var locatorJson by mutableStateOf<String?>(null)
     var locatorEmitted by mutableStateOf(false)
@@ -102,7 +104,9 @@ internal class OmniReaderReadiumState(
         val estimatedBlock = if (currentChapterBlockCount > 0 && effectiveProg != null) {
             ReadiumParityLogic.blockIndexForProgression(effectiveProg, currentChapterBlockCount)
         } else -1
+        val removed = optimisticallyRemovedBookmarkIds
         return bookmarks.any { bm ->
+            if (bm.id in removed) return@any false
             if (!bm.locatorJson.isNullOrBlank()) {
                 val (bmHref, bmProg) = locatorHrefAndProgression(bm.locatorJson)
                 ReadiumParityLogic.bookmarkMatches(
@@ -123,6 +127,7 @@ internal class OmniReaderReadiumState(
     }
 
     fun onLiveChapterProgression(newChapterProg: Double) {
+        hasLiveJsScrollProg = true
         liveChapterProgression = newChapterProg.coerceIn(0.0, 1.0)
     }
 
@@ -133,12 +138,20 @@ internal class OmniReaderReadiumState(
         currentChapterIndex: Int,
         onChapterIndexSync: (Int) -> Unit
     ) {
+        val chapterChanged = chapterIndex != newChapterIndex
         progression = newProgression
         chapterIndex = newChapterIndex
+        if (chapterChanged) {
+            hasLiveJsScrollProg = false
+        }
         if (newLocatorJson.isNotBlank()) {
             locatorJson = newLocatorJson
-            locatorHrefAndProgression(newLocatorJson).second?.let { prog ->
-                liveChapterProgression = prog.coerceIn(0.0, 1.0)
+            // Only seed from Readium's scrollTop/scrollHeight locator before JS scrollTop/maxScroll arrives,
+            // otherwise Readium overwrites live scroll ratio with a different scale and causes bookmark drift/flashing.
+            if (!hasLiveJsScrollProg || chapterChanged) {
+                locatorHrefAndProgression(newLocatorJson).second?.let { prog ->
+                    liveChapterProgression = prog.coerceIn(0.0, 1.0)
+                }
             }
         }
         locatorEmitted = true
@@ -498,25 +511,49 @@ internal class OmniReaderReadiumState(
         val chIdx = chapterIndex
         val curLocator = controller.currentLocatorJson() ?: locatorJson
         val (curHref, locProg) = locatorHrefAndProgression(curLocator)
-        val effectiveProg = liveChapterProgression.takeIf { it.isFinite() } ?: locProg ?: controller.chapterProgression
-        val estBlock = ReadiumParityLogic.blockIndexForProgression(
-            effectiveProg,
+        val initialProg = liveChapterProgression.takeIf { it.isFinite() } ?: locProg ?: controller.chapterProgression
+        val initialBlock = ReadiumParityLogic.blockIndexForProgression(
+            initialProg,
             currentChapter?.blocks?.size ?: 0
         )
-        val existing = bookmarks.firstOrNull { bm ->
+        fun findMatching(prog: Double, block: Int): List<ReaderBookmarkEntity> = bookmarks.filter { bm ->
+            if (bm.id in optimisticallyRemovedBookmarkIds) return@filter false
             if (!bm.locatorJson.isNullOrBlank()) {
                 val (bmHref, bmProg) = locatorHrefAndProgression(bm.locatorJson)
                 ReadiumParityLogic.bookmarkMatches(
-                    bmHref, bmProg, bm.locatorJson, curHref, effectiveProg,
-                    if (locProg != null && abs(effectiveProg - locProg) > ReadiumParityLogic.BOOKMARK_MATCH_TOLERANCE) null else curLocator
+                    bmHref, bmProg, bm.locatorJson, curHref, prog,
+                    if (locProg != null && abs(prog - locProg) > ReadiumParityLogic.BOOKMARK_MATCH_TOLERANCE) null else curLocator
                 )
             } else {
-                bm.chapterIndex == chIdx && abs(bm.blockIndex - estBlock) <= 1
+                bm.chapterIndex == chIdx && abs(bm.blockIndex - block) <= 1
             }
         }
+        val immediateMatches = findMatching(initialProg, initialBlock)
+        if (immediateMatches.isNotEmpty()) {
+            val removeIds = immediateMatches.map { it.id }.toSet()
+            optimisticallyRemovedBookmarkIds = optimisticallyRemovedBookmarkIds + removeIds
+            scope.launch {
+                immediateMatches.forEach { repository.deleteReaderBookmarkById(it.id) }
+                Toast.makeText(context, "Bookmark removed", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         scope.launch {
-            if (existing != null) {
-                repository.deleteReaderBookmarkById(existing.id)
+            val liveJsRatio = runCatching { controller.readCurrentScrollRatioAsync() }.getOrNull()
+            val effectiveProg = liveJsRatio ?: initialProg
+            if (liveJsRatio != null) {
+                hasLiveJsScrollProg = true
+                liveChapterProgression = liveJsRatio
+            }
+            val estBlock = ReadiumParityLogic.blockIndexForProgression(
+                effectiveProg,
+                currentChapter?.blocks?.size ?: 0
+            )
+            val lateMatches = findMatching(effectiveProg, estBlock)
+            if (lateMatches.isNotEmpty()) {
+                val removeIds = lateMatches.map { it.id }.toSet()
+                optimisticallyRemovedBookmarkIds = optimisticallyRemovedBookmarkIds + removeIds
+                lateMatches.forEach { repository.deleteReaderBookmarkById(it.id) }
                 Toast.makeText(context, "Bookmark removed", Toast.LENGTH_SHORT).show()
             } else {
                 val title = session?.chapters?.getOrNull(chIdx)?.title
@@ -542,7 +579,7 @@ internal class OmniReaderReadiumState(
                     chapterProgression = effectiveProg,
                     compiledReplaceRules = compiledReplaceRules
                 )
-                // Enrich saved locatorJson with exact live progression and visible text context
+                // Enrich saved locatorJson with exact live scroll ratio and visible text context
                 val enrichedLocator = runCatching {
                     val baseObj = if (!curLocator.isNullOrBlank()) JSONObject(curLocator) else JSONObject()
                     if (baseObj.optString("href").isBlank()) {
@@ -1018,7 +1055,8 @@ internal fun rememberChapterSwitchNestedScroll(
                 if (source != NestedScrollSource.UserInput ||
                     latestSelection != null ||
                     latestTtsActive ||
-                    latestSettings.continuousChapterScroll
+                    latestSettings.continuousChapterScroll ||
+                    !latestSettings.chapterPullToSwitch
                 ) {
                     return Offset.Zero
                 }
@@ -1068,7 +1106,7 @@ internal fun rememberChapterSwitchNestedScroll(
                 val pull = boundaryPullRef.value
                 boundaryPullRef.value = 0f
                 boundaryPullRef.didHaptic = false
-                if (latestSettings.continuousChapterScroll) return Velocity.Zero
+                if (latestSettings.continuousChapterScroll || !latestSettings.chapterPullToSwitch) return Velocity.Zero
                 val s = latestSession ?: return Velocity.Zero
                 val now = System.currentTimeMillis()
                 if (latestSelection == null && now - lastChapterSwitchMsProvider() > 500L) {

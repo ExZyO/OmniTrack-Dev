@@ -298,6 +298,9 @@ fun BoxScope.AudiobookInReaderHost(
     val handleUnlinkVolume: (LocalAudiobookEntity) -> Unit = { vol ->
         scope.launch {
             repository.updateAudiobookLinks(vol.uri, null, null)
+            prefManager.updateAudiobookSettings { cur ->
+                cur.copy(dismissedAutoLinkUris = cur.dismissedAutoLinkUris + vol.uri)
+            }
             if (controller.uiState.value.audiobookUri == vol.uri) {
                 controller.stopAndClose()
             }
@@ -306,6 +309,9 @@ fun BoxScope.AudiobookInReaderHost(
     val handleRelinkVolume: (LocalAudiobookEntity) -> Unit = { vol ->
         scope.launch {
             repository.updateAudiobookLinks(vol.uri, mediaId.takeIf { it > 0L } ?: vol.mediaId, epubUri)
+            prefManager.updateAudiobookSettings { cur ->
+                cur.copy(dismissedAutoLinkUris = cur.dismissedAutoLinkUris - vol.uri)
+            }
         }
     }
 
@@ -336,6 +342,9 @@ fun BoxScope.AudiobookInReaderHost(
             onLinkExistingAudiobook = { ab ->
                 scope.launch {
                     repository.updateAudiobookLinks(ab.uri, mediaId.takeIf { it > 0L } ?: ab.mediaId, epubUri)
+                    prefManager.updateAudiobookSettings { cur ->
+                        cur.copy(dismissedAutoLinkUris = cur.dismissedAutoLinkUris - ab.uri)
+                    }
                     if (ttsActive) onStopTts()
                     controller.openAndPlay(ab.copy(mediaId = mediaId.takeIf { it > 0L } ?: ab.mediaId, epubUri = epubUri), autoPlay = true)
                     onShowControlsChange(true)

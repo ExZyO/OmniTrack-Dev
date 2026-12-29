@@ -664,7 +664,12 @@ fun TrackerAccountsSheet(
                             val clean = tokenInput.trim()
                             when (activeService) {
                                 TrackerServiceId.VNDB -> tokenManager.saveVndbToken(clean)
-                                TrackerServiceId.TMDB -> tokenManager.saveTmdbToken(clean)
+                                TrackerServiceId.TMDB -> {
+                                    tokenManager.saveTmdbToken(clean)
+                                    if (clean.isNotBlank() && !clean.contains('.')) {
+                                        app.preferenceManager.updateTmdbApiKey(clean)
+                                    }
+                                }
                                 TrackerServiceId.HARDCOVER -> tokenManager.saveHardcoverToken(clean)
                                 TrackerServiceId.ANILIST -> tokenManager.saveAnilistToken(clean)
                                 TrackerServiceId.MAL -> tokenManager.saveMalToken(clean)

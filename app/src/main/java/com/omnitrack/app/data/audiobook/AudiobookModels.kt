@@ -85,7 +85,8 @@ data class AudiobookSettings(
     val earbudDoubleTapAction: AudiobookEarbudAction = AudiobookEarbudAction.SKIP_FORWARD,
     val earbudTripleTapAction: AudiobookEarbudAction = AudiobookEarbudAction.SKIP_BACK,
     val autoScanSiblingEpubFolders: Boolean = true,
-    val folders: List<AudiobookFolderConfig> = emptyList()
+    val folders: List<AudiobookFolderConfig> = emptyList(),
+    val dismissedAutoLinkUris: Set<String> = emptySet()
 )
 
 data class AudiobookJumpPoint(
