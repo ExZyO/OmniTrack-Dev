@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,6 +47,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -304,15 +306,9 @@ fun HomeCustomizerSheet(
                     )
                 }
 
+                var showResetDefaultsConfirm by remember { mutableStateOf(false) }
                 IconButton(
-                    onClick = {
-                        currentUnifiedRows.clear()
-                        rowsInitialized = false
-                        coroutineScope.launch {
-                            preferenceManager.setHomeUnifiedShelfOrder(emptyList())
-                            preferenceManager.resetHomeAndHeroDefaults()
-                        }
-                    },
+                    onClick = { showResetDefaultsConfirm = true },
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
@@ -320,6 +316,36 @@ fun HomeCustomizerSheet(
                         contentDescription = "Reset Defaults",
                         tint = TextSecondary,
                         modifier = Modifier.size(19.dp)
+                    )
+                }
+                if (showResetDefaultsConfirm) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showResetDefaultsConfirm = false },
+                        containerColor = AmoledBlack,
+                        titleContentColor = TextPrimary,
+                        textContentColor = TextSecondary,
+                        title = { Text("Reset Home & Hero Defaults?") },
+                        text = {
+                            Text("This restores your Home shelves, Hero banner settings, banner blur, and rating visibility back to defaults.")
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    showResetDefaultsConfirm = false
+                                    currentUnifiedRows.clear()
+                                    rowsInitialized = false
+                                    coroutineScope.launch {
+                                        preferenceManager.setHomeUnifiedShelfOrder(emptyList())
+                                        preferenceManager.resetHomeAndHeroDefaults()
+                                    }
+                                }
+                            ) { Text("Reset", color = AccentGold) }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(onClick = { showResetDefaultsConfirm = false }) {
+                                Text("Cancel", color = TextSecondary)
+                            }
+                        }
                     )
                 }
 

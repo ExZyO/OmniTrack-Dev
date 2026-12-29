@@ -513,7 +513,7 @@ data class HomeHeroSettings(
     val heroCategoryMode: String = "ALL", // "ALL", "FOLLOW_HOME", "CUSTOM", "CUSTOM_CATEGORIES"
     val heroCategories: Set<String> = emptySet(),
     val heroCustomCategoryIds: Set<Long> = emptySet(),
-    val slideCount: Int = 10, // 5, 8, 12, 15, 20, 0 = Unlimited
+    val slideCount: Int = 8, // 5, 8, 12, 20, 0 = Unlimited
     val slideOrder: String = "RECENT", // "RECENT", "SHUFFLE", "TOP_RATED", "INTERLEAVED"
     val autoRotate: Boolean = true,
     val autoRotateSeconds: Int = 6, // 0 = Off, 4, 6, 9, 12

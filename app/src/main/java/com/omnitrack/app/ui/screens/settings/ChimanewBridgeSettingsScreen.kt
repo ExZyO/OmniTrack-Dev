@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -31,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -406,21 +408,11 @@ fun ChimanewBridgeSettingsScreen(
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
 
+            var showResetRememberedConfirm by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable {
-                        scope.launch {
-                            val cleared = ChimanewBridgeManager.resetAllRememberedSources(repository)
-                            val msg = if (cleared > 0) {
-                                "Reset remembered Chimanew source on $cleared ${if (cleared == 1) "entry" else "entries"}"
-                            } else {
-                                "No remembered Chimanew sources to reset"
-                            }
-                            statusMessage = msg
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    .clickable { showResetRememberedConfirm = true }
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -438,6 +430,40 @@ fun ChimanewBridgeSettingsScreen(
                         fontSize = 11.5.sp
                     )
                 }
+            }
+            if (showResetRememberedConfirm) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showResetRememberedConfirm = false },
+                    containerColor = AmoledBlack,
+                    titleContentColor = TextPrimary,
+                    textContentColor = TextSecondary,
+                    title = { Text("Reset Remembered Sources?") },
+                    text = {
+                        Text("This clears the remembered Chimanew manga link across all entries in your library. The next sync will re-match entries automatically.")
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                showResetRememberedConfirm = false
+                                scope.launch {
+                                    val cleared = ChimanewBridgeManager.resetAllRememberedSources(repository)
+                                    val msg = if (cleared > 0) {
+                                        "Reset remembered Chimanew source on $cleared ${if (cleared == 1) "entry" else "entries"}"
+                                    } else {
+                                        "No remembered Chimanew sources to reset"
+                                    }
+                                    statusMessage = msg
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        ) { Text("Reset", color = AccentGold) }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(onClick = { showResetRememberedConfirm = false }) {
+                            Text("Cancel", color = TextSecondary)
+                        }
+                    }
+                )
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
@@ -611,10 +637,17 @@ fun ChimanewBridgeSettingsScreen(
                 }
             },
             onSkip = { entry ->
-                ChimanewBridgeManager.removeUntrackedEntry(context, entry.title, entry.chimanewMangaId)
-                val remaining = ChimanewBridgeManager.loadUntrackedEntries(context)
-                untrackedEntries = remaining
-                if (remaining.isEmpty()) showUntrackedSheet = false
+                scope.launch(Dispatchers.IO) {
+                    if (entry.chimanewMangaId > 0L) {
+                        prefManager.addDismissedChimanewMangaId(entry.chimanewMangaId)
+                    }
+                    ChimanewBridgeManager.removeUntrackedEntry(context, entry.title, entry.chimanewMangaId)
+                    val remaining = ChimanewBridgeManager.loadUntrackedEntries(context)
+                    withContext(Dispatchers.Main) {
+                        untrackedEntries = remaining
+                        if (remaining.isEmpty()) showUntrackedSheet = false
+                    }
+                }
             },
             onDismiss = { showUntrackedSheet = false }
         )

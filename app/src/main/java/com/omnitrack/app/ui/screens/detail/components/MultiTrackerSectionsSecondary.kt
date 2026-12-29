@@ -30,6 +30,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -212,8 +213,36 @@ internal fun MultiTrackerRatingDatesNotesSection(
             else -> ""
         }
     }
-    var draftNote by remember(localItem.id, selectedTrackerKey, isCustomOverride, activeNoteText) {
+    var draftNote by remember(localItem.id, selectedTrackerKey, isCustomOverride) {
         mutableStateOf(activeNoteText)
+    }
+    var lastCommittedNote by remember(localItem.id, selectedTrackerKey, isCustomOverride) {
+        mutableStateOf(activeNoteText)
+    }
+    fun commitDraftNoteNow(text: String) {
+        if (text == lastCommittedNote) return
+        lastCommittedNote = text
+        val clean = text.takeIf { it.isNotEmpty() }
+        if (isCustomOverride) {
+            val nextMap = overridesMap.toMutableMap()
+            nextMap[activeTracker.key] = curOverride.copy(useCustomNote = true, customNote = clean)
+            commitLocalUpdate(localItem.copy(trackerOverridesJson = TrackerMetadataCodec.encodeOverrides(nextMap)))
+        } else {
+            commitLocalUpdate(
+                localItem.copy(
+                    personalNotes = clean,
+                    anilistNotes = clean?.take(2000),
+                    malComments = clean?.take(1000),
+                    bangumiComment = clean?.take(380),
+                    simklMemo = clean?.take(140)
+                )
+            )
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(draftNote, localItem.id, selectedTrackerKey, isCustomOverride) {
+        if (draftNote == lastCommittedNote) return@LaunchedEffect
+        kotlinx.coroutines.delay(450L)
+        commitDraftNoteNow(draftNote)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -276,27 +305,14 @@ internal fun MultiTrackerRatingDatesNotesSection(
                 value = draftNote,
                 onValueChange = { next ->
                     draftNote = next
-                    val clean = next.takeIf { it.isNotEmpty() }
-                    if (isCustomOverride) {
-                        val nextMap = overridesMap.toMutableMap()
-                        nextMap[activeTracker.key] = curOverride.copy(useCustomNote = true, customNote = clean)
-                        commitLocalUpdate(localItem.copy(trackerOverridesJson = TrackerMetadataCodec.encodeOverrides(nextMap)))
-                    } else {
-                        commitLocalUpdate(
-                            localItem.copy(
-                                personalNotes = clean,
-                                anilistNotes = clean?.take(2000),
-                                malComments = clean?.take(1000),
-                                bangumiComment = clean?.take(380),
-                                simklMemo = clean?.take(140)
-                            )
-                        )
-                    }
                 },
                 textStyle = TextStyle(color = TextPrimary, fontSize = 13.5.sp, lineHeight = 19.sp),
                 cursorBrush = SolidColor(AccentGold),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                keyboardActions = KeyboardActions(onDone = {
+                    commitDraftNoteNow(draftNote)
+                    focusManager.clearFocus()
+                }),
                 modifier = Modifier.fillMaxWidth()
             )
             if (draftNote.isEmpty()) {

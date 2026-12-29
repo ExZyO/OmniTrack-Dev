@@ -287,9 +287,18 @@ fun DiscoverView(
     var localLastExecutedFilter by remember { mutableStateOf(homeViewModel?.discoverLastExecutedFilter) }
     var localLastExecutedAi by remember { mutableStateOf(homeViewModel?.discoverLastExecutedAi) }
     var localLastExecutedModel by remember { mutableStateOf<String?>(null) }
+    var localLastExecutedEnvKey by remember { mutableStateOf<String?>(null) }
     var localLastEffectiveQuery by remember { mutableStateOf(homeViewModel?.discoverLastEffectiveQuery) }
     var localLastEffectiveFilter by remember { mutableStateOf(homeViewModel?.discoverLastEffectiveFilter) }
     val searchGenRef = remember { AtomicLong(0L) }
+    val enabledAddonsSignature = remember(catalogAddonsSettings) {
+        catalogAddonsSettings.addons
+            .filter { it.enabled }
+            .joinToString("|") { it.manifestUrl }
+    }
+    val searchEnvSignature = remember(tmdbKey, geminiKey, openRouterKey, enabledAddonsSignature) {
+        "${tmdbKey.isNotBlank()}|${geminiKey.hashCode()}|${openRouterKey.hashCode()}|$enabledAddonsSignature"
+    }
 
     var subFilters by remember { mutableStateOf(DiscoverSubFilterState()) }
 
@@ -355,7 +364,7 @@ fun DiscoverView(
     }
 
     // Multi-Vertical OmniSearch Trigger (strictly guarded by monotonic searchGenRef)
-    LaunchedEffect(searchQuery, selectedFilter, useAiSearch, activeGeminiModel, discoverSettings.showAiToggle) {
+    LaunchedEffect(searchQuery, selectedFilter, useAiSearch, activeGeminiModel, discoverSettings.showAiToggle, searchEnvSignature) {
         val myGen = searchGenRef.incrementAndGet()
         val trimmed = searchQuery.trim()
         val prevQuery = homeViewModel?.discoverLastExecutedQuery ?: localLastExecutedQuery
@@ -365,12 +374,14 @@ fun DiscoverView(
 
         if (trimmed.length >= 2) {
             val modelChanged = useAiSearch && localLastExecutedModel != null && localLastExecutedModel != activeGeminiModel
-            if (!modelChanged && resultsFlow.value.isNotEmpty() && trimmed == prevQuery && selectedFilter == prevFilter && useAiSearch == prevAi) {
+            val envChanged = localLastExecutedEnvKey != null && localLastExecutedEnvKey != searchEnvSignature
+            if (!modelChanged && !envChanged && resultsFlow.value.isNotEmpty() && trimmed == prevQuery && selectedFilter == prevFilter && useAiSearch == prevAi) {
                 return@LaunchedEffect
             }
             localLastExecutedModel = activeGeminiModel
+            localLastExecutedEnvKey = searchEnvSignature
             val filterChanged = prevFilter != null && selectedFilter != prevFilter
-            if (!filterChanged && !modelChanged && trimmed != prevDebounceQuery) {
+            if (!filterChanged && !modelChanged && !envChanged && trimmed != prevDebounceQuery) {
                 delay(380)
                 if (searchGenRef.get() != myGen) return@LaunchedEffect
                 localLastDebounceQuery = trimmed
@@ -434,7 +445,7 @@ fun DiscoverView(
 
             val lastEffQuery = homeViewModel?.discoverLastEffectiveQuery ?: localLastEffectiveQuery
             val lastEffFilter = homeViewModel?.discoverLastEffectiveFilter ?: localLastEffectiveFilter
-            if (aiResolvedTitles.size <= 1 && resultsFlow.value.isNotEmpty() && queryToRun == lastEffQuery && filterToRun == lastEffFilter) {
+            if (!envChanged && aiResolvedTitles.size <= 1 && resultsFlow.value.isNotEmpty() && queryToRun == lastEffQuery && filterToRun == lastEffFilter) {
                 localLastExecutedQuery = trimmed
                 localLastExecutedFilter = selectedFilter
                 localLastExecutedAi = useAiSearch
@@ -635,14 +646,23 @@ fun DiscoverView(
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        val visibleCategorySet = remember(visibleCategories) {
+            visibleCategories.filter { it != MediaType.ALL }.toSet()
+        }
         val visibleResults = remember(
             searchResults,
             selectedFilter,
+            visibleCategorySet,
             subFilters,
             fanfictionEnabled,
             fanficNsfwMode
         ) {
-            val base = if (selectedFilter == MediaType.ALL) searchResults else searchResults.filter { it.mediaType == selectedFilter }
+            val base = if (selectedFilter == MediaType.ALL) {
+                if (visibleCategorySet.isEmpty()) searchResults
+                else searchResults.filter { it.mediaType in visibleCategorySet }
+            } else {
+                searchResults.filter { it.mediaType == selectedFilter }
+            }
             filterDiscoverItemsBySubfilters(base, selectedFilter, fanfictionEnabled, fanficNsfwMode, subFilters)
         }
 
@@ -760,8 +780,7 @@ fun DiscoverView(
             useCustomGeminiModel = useCustomGeminiModel,
             onSelectPresetModel = { modelId ->
                 scope.launch {
-                    prefManager.updateUseCustomGeminiModel(false)
-                    prefManager.updateGeminiModel(modelId)
+                    prefManager.selectPresetGeminiModel(modelId)
                 }
             },
             onSelectCustomModelMode = { scope.launch { prefManager.updateUseCustomGeminiModel(true) } },

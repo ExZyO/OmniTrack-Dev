@@ -101,6 +101,7 @@ internal fun DetailPrimaryModalsHost(
             canLinkEditions = !uiState.isPreviewMode && item.id > 0L,
             canMoveToGroup = !uiState.isPreviewMode && item.id > 0L,
             canManageSeasons = canCustomizeSeasons,
+            canRemoveFromLibrary = !uiState.isPreviewMode && item.id > 0L,
             onDismiss = { modalState.showOptionsMenu = false },
             onManageSeasons = {
                 modalState.showOptionsMenu = false

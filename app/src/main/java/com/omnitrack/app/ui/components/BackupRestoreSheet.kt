@@ -1011,12 +1011,11 @@ fun BackupRestoreSheet(
                             Text("Scan Library", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
 
+                        var showSafeRepairConfirm by remember { mutableStateOf(false) }
                         Button(
                             onClick = {
                                 if (!isScanningRepair && !isProcessing) {
-                                    localErrorMessage = null
-                                    localStatusMessage = null
-                                    BackupTaskManager.startSafeRepair(app)
+                                    showSafeRepairConfirm = true
                                 }
                             },
                             enabled = !isScanningRepair && !isProcessing,
@@ -1029,6 +1028,33 @@ fun BackupRestoreSheet(
                             Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Run Safe Repair", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        if (showSafeRepairConfirm) {
+                            AlertDialog(
+                                onDismissRequest = { showSafeRepairConfirm = false },
+                                containerColor = AmoledBlack,
+                                titleContentColor = TextPrimary,
+                                textContentColor = TextSecondary,
+                                title = { Text("Run Safe Library Repair?") },
+                                text = {
+                                    Text("This cleans orphaned sub-entries, removes broken links to deleted artwork files, removes single-item cross-medium links, and reattaches missing Local EPUB entries. Your custom entries and existing files stay untouched.")
+                                },
+                                confirmButton = {
+                                    TextButton(
+                                        onClick = {
+                                            showSafeRepairConfirm = false
+                                            localErrorMessage = null
+                                            localStatusMessage = null
+                                            BackupTaskManager.startSafeRepair(app)
+                                        }
+                                    ) { Text("Run Repair", color = AccentGold) }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { showSafeRepairConfirm = false }) {
+                                        Text("Cancel", color = TextSecondary)
+                                    }
+                                }
+                            )
                         }
                     }
 

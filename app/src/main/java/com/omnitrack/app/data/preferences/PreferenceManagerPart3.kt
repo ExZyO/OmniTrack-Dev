@@ -54,7 +54,7 @@ internal suspend fun PreferenceManager.resetHomeAndHeroDefaultsImpl() {
         prefs[PreferencesKeys.HOME_HERO_CATEGORY_MODE] = "ALL"
         prefs[PreferencesKeys.HOME_HERO_CATEGORIES] = emptySet()
         prefs[PreferencesKeys.HOME_HERO_CUSTOM_CATEGORY_IDS] = emptySet()
-        prefs[PreferencesKeys.HOME_HERO_SLIDE_COUNT] = 10
+        prefs[PreferencesKeys.HOME_HERO_SLIDE_COUNT] = 8
         prefs[PreferencesKeys.HOME_HERO_SLIDE_ORDER] = "RECENT"
         prefs[PreferencesKeys.HOME_HERO_ROTATE_SECONDS] = 6
         prefs[PreferencesKeys.HOME_HERO_HEIGHT_PRESET] = "STANDARD"
@@ -76,6 +76,12 @@ internal suspend fun PreferenceManager.resetHomeAndHeroDefaultsImpl() {
         prefs[PreferencesKeys.HOME_SHELF_POSTER_WIDTH_DP] = 114
         prefs[PreferencesKeys.HOME_SHELF_ITEM_LIMIT] = 0
         prefs[PreferencesKeys.HOME_DEFAULT_CATEGORY] = MediaType.ALL.name
+        prefs[PreferencesKeys.UNIVERSAL_HERO_BANNER_BLUR] = HeroBannerBlurLevel.OFF.name
+        prefs[PreferencesKeys.CATEGORY_HERO_BANNER_BLUR_OVERRIDES] = ""
+        prefs[PreferencesKeys.HIDE_UNRATED_POSTER_RATINGS] = false
+        prefs[PreferencesKeys.HIDE_USER_POSTER_RATINGS] = false
+        PreferenceManager.cachedHideUnratedPosterRatings = false
+        PreferenceManager.cachedHideUserPosterRatings = false
     }
 }
 
@@ -465,6 +471,29 @@ internal suspend fun PreferenceManager.resetPerGroupSettingsImpl(groupId: Long) 
     }
 }
 
+internal suspend fun PreferenceManager.cleanupDeletedGroupsImpl(groupIds: Collection<Long>) {
+    if (groupIds.isEmpty()) return
+    val idStrings = groupIds.filter { it > 0L }.mapTo(HashSet()) { it.toString() }
+    if (idStrings.isEmpty()) return
+    context.dataStore.edit { prefs ->
+        val rawViewMap = prefs[PreferencesKeys.PER_GROUP_VIEW_SETTINGS]
+        if (!rawViewMap.isNullOrBlank()) {
+            val map = runCatching { groupViewJson.decodeFromString<Map<String, GroupViewSettings>>(rawViewMap) }
+                .getOrNull()?.toMutableMap()
+            if (map != null && map.keys.removeAll(idStrings)) {
+                prefs[PreferencesKeys.PER_GROUP_VIEW_SETTINGS] = groupViewJson.encodeToString(map)
+            }
+        }
+        val pinned = prefs[PreferencesKeys.PINNED_GROUP_IDS]
+        if (!pinned.isNullOrEmpty()) {
+            val nextPinned = pinned - idStrings
+            if (nextPinned.size != pinned.size) {
+                prefs[PreferencesKeys.PINNED_GROUP_IDS] = nextPinned
+            }
+        }
+    }
+}
+
 internal fun PreferenceManager.buildPromptCategoriesOnAddFlow(): Flow<Boolean> = context.dataStore.data
     .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
     .map { (it[PreferencesKeys.PROMPT_CATEGORIES_ON_ADD] ?: true).also { v -> PreferenceManager.cachedPromptCategoriesOnAdd = v } }
@@ -615,6 +644,27 @@ internal suspend fun PreferenceManager.removeCategoryFromAllMediaImpl(categoryId
         prefs[PreferencesKeys.CHIMANEW_LIB_FILTER_CAT_INC] = inc
         prefs[PreferencesKeys.CHIMANEW_LIB_FILTER_CAT_EXC] = exc
         prefs[PreferencesKeys.HOME_HERO_CUSTOM_CATEGORY_IDS] = heroCats
+        val rawPerTab = prefs[PreferencesKeys.PER_TAB_LIBRARY_FILTERS_JSON]
+        if (!rawPerTab.isNullOrBlank()) {
+            val perTabJson = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+            val perTabMap = runCatching {
+                perTabJson.decodeFromString<Map<String, CategoryLibraryFilterState>>(rawPerTab)
+            }.getOrNull()
+            if (perTabMap != null) {
+                var changed = false
+                val cleaned = perTabMap.mapValues { (_, st) ->
+                    val nextInc = st.filterIncludeCategoryIds - categoryId
+                    val nextExc = st.filterExcludeCategoryIds - categoryId
+                    if (nextInc.size != st.filterIncludeCategoryIds.size || nextExc.size != st.filterExcludeCategoryIds.size) {
+                        changed = true
+                        st.copy(filterIncludeCategoryIds = nextInc, filterExcludeCategoryIds = nextExc)
+                    } else st
+                }
+                if (changed) {
+                    prefs[PreferencesKeys.PER_TAB_LIBRARY_FILTERS_JSON] = perTabJson.encodeToString(cleaned)
+                }
+            }
+        }
         if (prefs[PreferencesKeys.CHIMANEW_LIB_DEFAULT_CATEGORY_ID] == categoryId) {
             prefs.remove(PreferencesKeys.CHIMANEW_LIB_DEFAULT_CATEGORY_ID)
         }

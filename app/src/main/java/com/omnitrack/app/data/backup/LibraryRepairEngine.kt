@@ -78,6 +78,9 @@ object LibraryRepairEngine {
                     integrityOk = integrityDetail.equals("ok", ignoreCase = true)
                 }
             }
+        }.onFailure { err ->
+            integrityOk = false
+            integrityDetail = "Check failed: ${err.message?.take(60) ?: "unknown error"}"
         }
 
         val unindexedLocalEpubs = runCatching {

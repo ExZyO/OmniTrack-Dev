@@ -614,9 +614,16 @@ class MediaRepository(
         work: com.omnitrack.app.data.fanfic.FanficParsedWork,
         initialStatus: TrackingStatus = TrackingStatus.PLAN_TO_TRACK,
         targetMediaType: MediaType = MediaType.FANFICTION,
-        forceTargetMediaType: Boolean = false
+        forceTargetMediaType: Boolean = false,
+        applyStatusToExisting: Boolean = false
     ): Pair<MediaItemEntity, Boolean> =
-        saveOrUpdateFanficWorkImpl(work = work, initialStatus = initialStatus, targetMediaType = targetMediaType, forceTargetMediaType = forceTargetMediaType)
+        saveOrUpdateFanficWorkImpl(
+            work = work,
+            initialStatus = initialStatus,
+            targetMediaType = targetMediaType,
+            forceTargetMediaType = forceTargetMediaType,
+            applyStatusToExisting = applyStatusToExisting
+        )
 
     // --- Local Audiobooks & Timestamped Audio Bookmarks ---
 

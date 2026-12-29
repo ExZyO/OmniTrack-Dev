@@ -411,6 +411,9 @@ internal suspend fun MediaRepository.deleteLibraryGroupsImpl(
     toDelete.asReversed().forEach { gid ->
         dao.deleteGroupById(gid)
     }
+    runCatching {
+        com.omnitrack.app.OmniTrackApplication.instance.preferenceManager.cleanupDeletedGroups(toDelete)
+    }
     if (containedMediaIds.isNotEmpty()) {
         val mediaList = containedMediaIds.toList()
         mediaList.chunked(250).forEach { chunk ->
@@ -484,7 +487,8 @@ internal suspend fun MediaRepository.saveOrUpdateFanficWorkImpl(
     work: com.omnitrack.app.data.fanfic.FanficParsedWork,
     initialStatus: TrackingStatus = TrackingStatus.PLAN_TO_TRACK,
     targetMediaType: MediaType = MediaType.FANFICTION,
-    forceTargetMediaType: Boolean = false
+    forceTargetMediaType: Boolean = false,
+    applyStatusToExisting: Boolean = false
 ): Pair<MediaItemEntity, Boolean> {
     val existing = findExistingMedia(
         fanficWorkId = work.workId,
@@ -494,7 +498,7 @@ internal suspend fun MediaRepository.saveOrUpdateFanficWorkImpl(
     )
     return if (existing != null) {
         val merged = work.toMediaItemEntity(
-            status = existing.status,
+            status = if (applyStatusToExisting) initialStatus else existing.status,
             existing = existing,
             targetMediaType = if (forceTargetMediaType) targetMediaType else existing.mediaType,
             forceTargetMediaType = forceTargetMediaType

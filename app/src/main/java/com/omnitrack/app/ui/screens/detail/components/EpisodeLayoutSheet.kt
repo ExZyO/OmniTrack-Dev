@@ -274,7 +274,8 @@ fun EpisodeLayoutSheet(
                 thickness = 0.6.dp
             )
 
-            // Section 2: Card Size Scaling
+            // Section 2: Card Size Scaling (buffered draft for smooth drag without per-tick DataStore lag)
+            var draftScale by remember(currentScale) { androidx.compose.runtime.mutableFloatStateOf(currentScale) }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -288,7 +289,7 @@ fun EpisodeLayoutSheet(
                     color = AccentGold
                 )
                 Text(
-                    text = "${(currentScale * 100).roundToInt()}%",
+                    text = "${(draftScale * 100).roundToInt()}%",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = AccentGold
@@ -306,7 +307,7 @@ fun EpisodeLayoutSheet(
                     "Expanded" to 1.15f,
                     "Large" to 1.30f
                 ).forEach { (label, scaleVal) ->
-                    val isSelected = kotlin.math.abs(currentScale - scaleVal) < 0.05f
+                    val isSelected = kotlin.math.abs(draftScale - scaleVal) < 0.05f
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -316,6 +317,7 @@ fun EpisodeLayoutSheet(
                                 else Color.White.copy(alpha = 0.05f)
                             )
                             .clickable {
+                                draftScale = scaleVal
                                 scope.launch { preferenceManager.updateEpisodeLayoutScale(scaleVal) }
                             }
                             .padding(vertical = 8.dp),
@@ -332,9 +334,11 @@ fun EpisodeLayoutSheet(
             }
 
             Slider(
-                value = currentScale,
-                onValueChange = {
-                    scope.launch { preferenceManager.updateEpisodeLayoutScale(it) }
+                value = draftScale,
+                onValueChange = { draftScale = it },
+                onValueChangeFinished = {
+                    val committed = draftScale.coerceIn(0.80f, 1.35f)
+                    scope.launch { preferenceManager.updateEpisodeLayoutScale(committed) }
                 },
                 valueRange = 0.80f..1.35f,
                 colors = SliderDefaults.colors(

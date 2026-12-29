@@ -463,6 +463,8 @@ class PreferenceManager(internal val context: Context) {
     suspend fun updateGeminiApiKey(key: String) = updateGeminiApiKeyImpl(key)
     val geminiModel: Flow<String> = buildGeminiModelFlow()
     suspend fun updateGeminiModel(model: String) = updateGeminiModelImpl(model)
+
+    suspend fun selectPresetGeminiModel(model: String) = selectPresetGeminiModelImpl(model)
     val customGeminiModel: Flow<String> = buildCustomGeminiModelFlow()
     suspend fun updateCustomGeminiModel(customModel: String) = updateCustomGeminiModelImpl(customModel)
     val useCustomGeminiModel: Flow<Boolean> = buildUseCustomGeminiModelFlow()
@@ -623,6 +625,7 @@ class PreferenceManager(internal val context: Context) {
     suspend fun applyGroupSettingsAsGlobalDefault(settings: GroupViewSettings) = applyGroupSettingsAsGlobalDefaultImpl(settings)
     suspend fun updatePerGroupSettings(groupId: Long, transform: (GroupViewSettings) -> GroupViewSettings) = updatePerGroupSettingsImpl(groupId, transform)
     suspend fun resetPerGroupSettings(groupId: Long) = resetPerGroupSettingsImpl(groupId)
+    suspend fun cleanupDeletedGroups(groupIds: Collection<Long>) = cleanupDeletedGroupsImpl(groupIds)
     val promptCategoriesOnAdd: Flow<Boolean> = buildPromptCategoriesOnAddFlow()
     suspend fun setPromptCategoriesOnAdd(enabled: Boolean) = setPromptCategoriesOnAddImpl(enabled)
     val promptGroupOnAdd: Flow<Boolean> = buildPromptGroupOnAddFlow()

@@ -138,7 +138,7 @@ class Wave1AudiobookAndAppUiVisualTest {
     }
 
     @Test
-    fun minimalStrip_expandIsOnLeft_playPauseIsOnRight_andClearsFooter() {
+    fun minimalStrip_closeIsOnLeft_playPauseIsOnRight_andClearsFooter() {
         rule.setContent {
             OmniTrackTheme {
                 Box(Modifier.fillMaxSize().background(AmoledBlack)) {
@@ -162,6 +162,7 @@ class Wave1AudiobookAndAppUiVisualTest {
                         onSkipBack = {},
                         onSkipForward = {},
                         onExpand = {},
+                        onStopAndClose = {},
                         bottomFooterClearanceDp = 44.dp,
                         modifier = Modifier.align(Alignment.BottomCenter)
                     )
@@ -169,13 +170,13 @@ class Wave1AudiobookAndAppUiVisualTest {
             }
         }
 
-        val expandBounds = rule.assertWithinViewport(rule.onNodeWithContentDescription("Expand player"), "Minimal Strip expand")
+        val closeBounds = rule.assertWithinViewport(rule.onNodeWithContentDescription("Close audiobook player"), "Minimal Strip close")
         val pauseBounds = rule.assertWithinViewport(rule.onNodeWithContentDescription("Pause"), "Minimal Strip pause")
         val footerBounds = rule.assertWithinViewport(rule.onNodeWithTag("reader_footer"), "Reader bottom footer")
 
         assertTrue(
-            "Expand button (${expandBounds.left}) must sit left of Play/Pause (${pauseBounds.left})",
-            expandBounds.left < pauseBounds.left
+            "Close button (${closeBounds.left}) must sit left of Play/Pause (${pauseBounds.left})",
+            closeBounds.left < pauseBounds.left
         )
         assertNoVerticalOverlap(pauseBounds, footerBounds, "Minimal Strip controls", "Reader bottom footer")
         rule.captureOmniScreen("wave1_audiobook_minimal_strip_with_footer")

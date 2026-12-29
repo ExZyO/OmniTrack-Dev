@@ -337,6 +337,13 @@ internal suspend fun PreferenceManager.updateGeminiModelImpl(model: String) {
     context.dataStore.edit { it[PreferencesKeys.GEMINI_MODEL] = model }
 }
 
+internal suspend fun PreferenceManager.selectPresetGeminiModelImpl(model: String) {
+    context.dataStore.edit {
+        it[PreferencesKeys.USE_CUSTOM_GEMINI_MODEL] = false
+        it[PreferencesKeys.GEMINI_MODEL] = model
+    }
+}
+
 internal fun PreferenceManager.buildCustomGeminiModelFlow(): Flow<String> = context.dataStore.data
     .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
     .map { it[PreferencesKeys.CUSTOM_GEMINI_MODEL] ?: "" }

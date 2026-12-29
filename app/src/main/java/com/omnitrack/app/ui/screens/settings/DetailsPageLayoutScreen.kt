@@ -36,12 +36,14 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -128,6 +130,8 @@ fun DetailsPageLayoutScreen(
     val pagerState = rememberPagerState(initialPage = 0) { categories.size }
     val tabListState = rememberLazyListState()
     var isDraggingAnyRow by remember { mutableStateOf(false) }
+    var pendingResetCategory by remember { mutableStateOf<MediaType?>(null) }
+    var resetSignal by remember { mutableStateOf(0) }
 
     LaunchedEffect(pagerState.currentPage, categories.size) {
         if (categories.isNotEmpty()) {
@@ -182,14 +186,7 @@ fun DetailsPageLayoutScreen(
                 onClick = {
                     val activeType = categories.getOrNull(pagerState.currentPage) ?: MediaType.ANIME
                     hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                    coroutineScope.launch {
-                        prefManager.resetDetailsPageSectionOrderForMedia(activeType)
-                        Toast.makeText(
-                            context,
-                            "Reset ${activeType.displayName} layout to default",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                    pendingResetCategory = activeType
                 }
             ) {
                 Icon(
@@ -359,10 +356,47 @@ fun DetailsPageLayoutScreen(
                     savedSections = sectionOrdersByMedia[mediaType]
                         ?: DetailsPageLayoutDefaults.defaultSectionsFor(mediaType),
                     prefManager = prefManager,
+                    resetSignal = resetSignal,
                     onDraggingChange = { isDraggingAnyRow = it }
                 )
             }
         }
+    }
+
+    pendingResetCategory?.let { targetType ->
+        AlertDialog(
+            onDismissRequest = { pendingResetCategory = null },
+            containerColor = DarkSurfaceElevated,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary,
+            title = { Text("Reset ${targetType.displayName} layout?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("This restores the default section order and makes all sections visible again for ${targetType.displayName}.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingResetCategory = null
+                        coroutineScope.launch {
+                            prefManager.resetDetailsPageSectionOrderForMedia(targetType)
+                            resetSignal++
+                            Toast.makeText(
+                                context,
+                                "Reset ${targetType.displayName} layout to default",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                ) {
+                    Text("Reset", color = AccentGold, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingResetCategory = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
     }
 }
 
@@ -371,6 +405,7 @@ private fun MediaDetailsSectionList(
     mediaType: MediaType,
     savedSections: List<DetailSectionItem>,
     prefManager: PreferenceManager,
+    resetSignal: Int,
     onDraggingChange: (Boolean) -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -380,6 +415,16 @@ private fun MediaDetailsSectionList(
     var initialized by remember(mediaType) { mutableStateOf(false) }
     var pendingLocalCommit by remember(mediaType) { mutableStateOf<List<DetailSectionItem>?>(null) }
     var isDraggingAny by remember(mediaType) { mutableStateOf(false) }
+
+    LaunchedEffect(resetSignal) {
+        if (resetSignal > 0) {
+            pendingLocalCommit = null
+            if (initialized && !isDraggingAny) {
+                currentSections.clear()
+                currentSections.addAll(savedSections)
+            }
+        }
+    }
 
     LaunchedEffect(savedSections, mediaType) {
         val pending = pendingLocalCommit

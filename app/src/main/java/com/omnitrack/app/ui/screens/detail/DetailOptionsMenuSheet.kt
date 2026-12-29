@@ -29,13 +29,19 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewCarousel
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +65,7 @@ internal fun DetailOptionsMenuBottomSheet(
     canLinkEditions: Boolean = false,
     canMoveToGroup: Boolean = false,
     canManageSeasons: Boolean = false,
+    canRemoveFromLibrary: Boolean = true,
     onDismiss: () -> Unit,
     onManageSeasons: () -> Unit = {},
     onLinkEditions: () -> Unit = {},
@@ -424,33 +431,63 @@ internal fun DetailOptionsMenuBottomSheet(
                 }
             }
 
-            // 3. Remove from Library
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { onRemoveFromLibrary() }
-                    .padding(vertical = 12.dp, horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Delete,
-                    contentDescription = null,
-                    tint = Color(0xFFEF4444),
-                    modifier = Modifier.size(22.dp)
-                )
-                Column {
-                    Text(
-                        text = "Remove from Library",
-                        color = Color(0xFFEF4444),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
+            // 3. Remove from Library (hidden on preview entries, requires confirmation)
+            if (canRemoveFromLibrary) {
+                var showRemoveConfirm by androidx.compose.runtime.remember {
+                    androidx.compose.runtime.mutableStateOf(false)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showRemoveConfirm = true }
+                        .padding(vertical = 12.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = null,
+                        tint = Color(0xFFEF4444),
+                        modifier = Modifier.size(22.dp)
                     )
-                    Text(
-                        text = "Delete this media entry and its local cache",
-                        color = Color(0xFFEF4444).copy(alpha = 0.7f),
-                        fontSize = 12.sp
+                    Column {
+                        Text(
+                            text = "Remove from Library",
+                            color = Color(0xFFEF4444),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Delete this media entry and its local cache",
+                            color = Color(0xFFEF4444).copy(alpha = 0.7f),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                if (showRemoveConfirm) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showRemoveConfirm = false },
+                        containerColor = AmoledBlack,
+                        titleContentColor = TextPrimary,
+                        textContentColor = TextSecondary,
+                        title = { Text("Remove from Library?") },
+                        text = {
+                            Text("This deletes this entry and its local tracking data from OmniTrack. Your reader highlights, bookmarks, and notes stay safe unless cleared in Repair.")
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    showRemoveConfirm = false
+                                    onRemoveFromLibrary()
+                                }
+                            ) { Text("Remove", color = Color(0xFFEF4444)) }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(onClick = { showRemoveConfirm = false }) {
+                                Text("Cancel", color = TextSecondary)
+                            }
+                        }
                     )
                 }
             }

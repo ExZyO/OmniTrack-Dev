@@ -571,7 +571,8 @@ fun FanficImportSheet(
                                                 work = work,
                                                 initialStatus = selectedStatus,
                                                 targetMediaType = chosenType,
-                                                forceTargetMediaType = true
+                                                forceTargetMediaType = true,
+                                                applyStatusToExisting = true
                                             )
                                             isSaving = false
                                             Toast.makeText(
@@ -681,6 +682,20 @@ fun FanficImportSheet(
                                         IconButton(onClick = {
                                             scope.launch {
                                                 app.trackerTokenManager.saveFanficCookie(site, null)
+                                                runCatching {
+                                                    val cm = android.webkit.CookieManager.getInstance()
+                                                    val urls = listOf(site.baseUrl, "https://www.${site.baseUrl.removePrefix("https://").removePrefix("http://")}")
+                                                    urls.forEach { u ->
+                                                        val raw = cm.getCookie(u).orEmpty()
+                                                        raw.split(';').forEach { pair ->
+                                                            val name = pair.substringBefore('=').trim()
+                                                            if (name.isNotBlank()) {
+                                                                cm.setCookie(u, "$name=; Max-Age=0; path=/")
+                                                            }
+                                                        }
+                                                    }
+                                                    cm.flush()
+                                                }
                                                 Toast.makeText(context, "Cleared ${site.shortBadge} session", Toast.LENGTH_SHORT).show()
                                             }
                                         }) {
