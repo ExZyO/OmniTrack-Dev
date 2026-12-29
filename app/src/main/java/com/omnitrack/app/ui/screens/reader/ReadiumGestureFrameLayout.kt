@@ -26,7 +26,6 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
     var onPinchEnd: ((Float) -> Unit)? = null
 
     var pullEnabled: () -> Boolean = { false }
-    var continuousScrollEnabled: () -> Boolean = { false }
     var chapterProgressionSnapshot: () -> Double = { 0.0 }
     var onPullPrevious: (() -> Unit)? = null
     var onPullNext: (() -> Unit)? = null
@@ -273,8 +272,6 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
     private var pullAtChapterEnd: Boolean = false
     private var pullTracking: Boolean = false
     private var pullArmed: Int = 0 // -1 prev, +1 next (fires on release)
-    private var continuousEdgeAnchorY: Float = Float.NaN
-    private var continuousEdgeDir: Int = 0 // -1 prev, +1 next
     private var swipeLock: Int = 0 // 0 undecided, 1 horizontal, 2 vertical
     private var swipeThresholdHapticFired: Boolean = false
     private var ttsDownX: Float = 0f
@@ -381,8 +378,6 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
                 }
                 pullTracking = true
                 pullArmed = 0
-                continuousEdgeAnchorY = Float.NaN
-                continuousEdgeDir = 0
                 swipeLock = 0
                 swipeThresholdHapticFired = false
             }
@@ -390,8 +385,6 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
                 if (swipeLock == 1) onHorizontalSwipeCancel?.invoke()
                 pullTracking = false
                 pullArmed = 0
-                continuousEdgeAnchorY = Float.NaN
-                continuousEdgeDir = 0
                 swipeLock = 0
                 swipeThresholdHapticFired = false
             }
@@ -435,51 +428,7 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
                     }
                     onHorizontalSwipeDrag?.invoke(visualDx)
                 }
-                val continuousMode = continuousScrollEnabled()
-                if (continuousMode && pullEnabled() && swipeLock != 1 &&
-                    kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.15f
-                ) {
-                    val prog = chapterProgressionSnapshot()
-                    val atTopNow = jsAtTopSnapshot() ||
-                        (wv != null && !wv.canScrollVertically(-1) && prog <= 0.03)
-                    val atBottomNow = jsAtBottomSnapshot() ||
-                        (wv != null && !wv.canScrollVertically(1) && prog >= 0.97)
-                    val triggerPx = 28f * density
-                    val now = System.currentTimeMillis()
-                    val cooled = now - lastChapterGestureMs > 600L
-                    when {
-                        atTopNow && dy > 0f -> {
-                            if (continuousEdgeDir != -1) {
-                                continuousEdgeDir = -1
-                                continuousEdgeAnchorY = event.y
-                            } else if (cooled && (event.y - continuousEdgeAnchorY) >= triggerPx) {
-                                lastChapterGestureMs = now
-                                pullTracking = false
-                                pullArmed = 0
-                                continuousEdgeDir = 0
-                                continuousEdgeAnchorY = Float.NaN
-                                onPullPrevious?.invoke()
-                            }
-                        }
-                        atBottomNow && dy < 0f -> {
-                            if (continuousEdgeDir != 1) {
-                                continuousEdgeDir = 1
-                                continuousEdgeAnchorY = event.y
-                            } else if (cooled && (continuousEdgeAnchorY - event.y) >= triggerPx) {
-                                lastChapterGestureMs = now
-                                pullTracking = false
-                                pullArmed = 0
-                                continuousEdgeDir = 0
-                                continuousEdgeAnchorY = Float.NaN
-                                onPullNext?.invoke()
-                            }
-                        }
-                        else -> {
-                            continuousEdgeDir = 0
-                            continuousEdgeAnchorY = Float.NaN
-                        }
-                    }
-                } else if (!continuousMode && pullEnabled() && swipeLock != 1 &&
+                if (pullEnabled() && swipeLock != 1 &&
                     !pullScrollMoved && (pullAtChapterStart || pullAtChapterEnd) &&
                     kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.15f
                 ) {
@@ -539,8 +488,6 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
                 pullWebView = null
                 pullTracking = false
                 pullArmed = 0
-                continuousEdgeAnchorY = Float.NaN
-                continuousEdgeDir = 0
                 swipeLock = 0
                 swipeThresholdHapticFired = false
                 pullScrollMoved = false
@@ -551,8 +498,6 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
                 pullWebView = null
                 pullTracking = false
                 pullArmed = 0
-                continuousEdgeAnchorY = Float.NaN
-                continuousEdgeDir = 0
                 swipeLock = 0
                 swipeThresholdHapticFired = false
                 pullScrollMoved = false

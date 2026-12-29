@@ -71,6 +71,7 @@ fun ReaderTypographySheet(
     coverModel: String?,
     settings: ReaderThemeSettings,
     embeddedFontNames: List<String>,
+    readiumEnabled: Boolean = false,
     onUpdateSettings: (ReaderThemeSettings) -> Unit,
     onCommitSettings: (ReaderThemeSettings) -> Unit = onUpdateSettings,
     onPickCustomFontFolder: () -> Unit,
@@ -571,7 +572,9 @@ fun ReaderTypographySheet(
                         )
                         TypographyToggleRow(
                             label = "Continuous Chapter Scroll",
-                            checked = settings.continuousChapterScroll,
+                            badgeText = "Native only",
+                            checked = if (readiumEnabled) false else settings.continuousChapterScroll,
+                            enabled = !readiumEnabled,
                             onCheckedChange = {
                                 val updated = settings.copy(continuousChapterScroll = it)
                                 onUpdateSettings(updated)
@@ -713,31 +716,60 @@ private fun TypographyOptionChip(
 private fun TypographyToggleRow(
     label: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    badgeText: String? = null,
+    enabled: Boolean = true
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            text = label,
-            color = TextPrimary,
-            fontSize = 14.sp,
-            modifier = Modifier.weight(1f)
-        )
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = label,
+                color = if (enabled) TextPrimary else TextSecondary.copy(alpha = 0.55f),
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (!badgeText.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(AccentGold.copy(alpha = if (enabled) 0.14f else 0.10f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = badgeText,
+                        color = AccentGold.copy(alpha = if (enabled) 0.92f else 0.65f),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
         Spacer(Modifier.width(12.dp))
         Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
+            checked = checked && enabled,
+            onCheckedChange = { if (enabled) onCheckedChange(it) },
+            enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = AmoledBlack,
                 checkedTrackColor = AccentGold,
                 uncheckedThumbColor = TextSecondary,
-                uncheckedTrackColor = Color.White.copy(alpha = 0.14f)
+                uncheckedTrackColor = Color.White.copy(alpha = 0.14f),
+                disabledUncheckedThumbColor = TextSecondary.copy(alpha = 0.45f),
+                disabledUncheckedTrackColor = Color.White.copy(alpha = 0.08f)
             )
         )
     }

@@ -207,11 +207,15 @@ internal fun BoxScope.OmniReaderChromeHost(
                 showInstantNotice(if (nextCin) "Cinematic · ON" else "Cinematic · OFF")
             }
             ReaderMenuAction.CONTINUOUS -> {
-                val nextCont = !liveReaderSettings.continuousChapterScroll
-                val updated = liveReaderSettings.copy(continuousChapterScroll = nextCont)
-                onUpdateLiveSettings(updated)
-                scope.launch { prefManager.setReaderThemeSettings(updated) }
-                showInstantNotice("Continuous Scroll · ${if (nextCont) "ON" else "OFF"}")
+                if (readiumEnabled) {
+                    showInstantNotice("Continuous Scroll is Native reader only")
+                } else {
+                    val nextCont = !liveReaderSettings.continuousChapterScroll
+                    val updated = liveReaderSettings.copy(continuousChapterScroll = nextCont)
+                    onUpdateLiveSettings(updated)
+                    scope.launch { prefManager.setReaderThemeSettings(updated) }
+                    showInstantNotice("Continuous Scroll · ${if (nextCont) "ON" else "OFF"}")
+                }
             }
             ReaderMenuAction.RSVP -> {
                 onShowOverlayChange(false)
@@ -279,7 +283,7 @@ internal fun BoxScope.OmniReaderChromeHost(
         readiumEnabled = readiumEnabled,
         showReadiumSwitch = showReadiumSwitch,
         cinematicEnabled = liveReaderSettings.useCinematicReaderBackground,
-        continuousEnabled = liveReaderSettings.continuousChapterScroll,
+        continuousEnabled = liveReaderSettings.continuousChapterScroll && !readiumEnabled,
         modifier = Modifier.align(Alignment.TopCenter)
     )
 
@@ -348,7 +352,7 @@ internal fun BoxScope.OmniReaderChromeHost(
         showReadiumSwitch = showReadiumSwitch,
         readiumEnabled = readiumEnabled,
         cinematicEnabled = liveReaderSettings.useCinematicReaderBackground,
-        continuousEnabled = liveReaderSettings.continuousChapterScroll,
+        continuousEnabled = liveReaderSettings.continuousChapterScroll && !readiumEnabled,
         keepAwakeEnabled = liveReaderSettings.keepScreenAwake,
         ttsActive = ttsState.isActive,
         audiobookActive = audiobookActiveNow,

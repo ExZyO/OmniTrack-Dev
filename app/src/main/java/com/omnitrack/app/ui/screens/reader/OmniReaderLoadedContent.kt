@@ -976,6 +976,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
         showNameReplacement = showNameReplacement,
         onShowNameReplacementChange = onShowNameReplacementChange,
         showTypographySheet = showTypographySheet,
+        readiumEnabled = readiumEnabled,
         onShowTypographySheetChange = onShowTypographySheetChange,
         showAutoScrollSheet = showAutoScrollSheet,
         onShowAutoScrollSheetChange = onShowAutoScrollSheetChange,

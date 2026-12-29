@@ -126,14 +126,21 @@ fun ReaderTopBarOverlay(
                 val act = ReaderMenuAction.fromKey(key) ?: return@forEach
                 if (act == ReaderMenuAction.READIUM && !showReadiumSwitch) return@forEach
                 IconButton(onClick = { onDispatchAction(act) }) {
-                    val isTopActive = (act == ReaderMenuAction.READIUM && readiumEnabled) ||
-                        (act == ReaderMenuAction.CINEMATIC && cinematicEnabled) ||
-                        (act == ReaderMenuAction.CONTINUOUS && continuousEnabled) ||
-                        (act == ReaderMenuAction.KEEP_AWAKE && keepScreenAwake)
+                    val isTopDisabled = act == ReaderMenuAction.CONTINUOUS && readiumEnabled
+                    val isTopActive = !isTopDisabled && (
+                        (act == ReaderMenuAction.READIUM && readiumEnabled) ||
+                            (act == ReaderMenuAction.CINEMATIC && cinematicEnabled) ||
+                            (act == ReaderMenuAction.CONTINUOUS && continuousEnabled) ||
+                            (act == ReaderMenuAction.KEEP_AWAKE && keepScreenAwake)
+                        )
                     Icon(
                         imageVector = iconForReaderMenuAction(act),
                         contentDescription = act.label,
-                        tint = if (isTopActive) com.omnitrack.app.ui.theme.AccentGold else Color.White,
+                        tint = when {
+                            isTopDisabled -> Color.White.copy(alpha = 0.36f)
+                            isTopActive -> com.omnitrack.app.ui.theme.AccentGold
+                            else -> Color.White
+                        },
                         modifier = Modifier.size(21.dp)
                     )
                 }
@@ -151,16 +158,26 @@ fun ReaderTopBarOverlay(
                     menuLayout.overflowActions.forEach { key ->
                         val act = ReaderMenuAction.fromKey(key) ?: return@forEach
                         if (act == ReaderMenuAction.READIUM && !showReadiumSwitch) return@forEach
+                        val isOverflowDisabled = act == ReaderMenuAction.CONTINUOUS && readiumEnabled
                         val itemLabel = when (act) {
                             ReaderMenuAction.KEEP_AWAKE -> if (keepScreenAwake) "Keep Screen Awake: ON" else "Keep Screen Awake: OFF"
                             ReaderMenuAction.READIUM -> if (readiumEnabled) "Readium Engine: ON" else "Readium Engine: OFF"
                             ReaderMenuAction.CINEMATIC -> if (cinematicEnabled) "Cinematic Backdrop: ON" else "Cinematic Backdrop: OFF"
-                            ReaderMenuAction.CONTINUOUS -> if (continuousEnabled) "Continuous Scroll: ON" else "Continuous Scroll: OFF"
+                            ReaderMenuAction.CONTINUOUS -> when {
+                                readiumEnabled -> "Continuous Scroll (Native only)"
+                                continuousEnabled -> "Continuous Scroll: ON"
+                                else -> "Continuous Scroll: OFF"
+                            }
                             ReaderMenuAction.SETTINGS -> "Reader Settings"
                             else -> act.label
                         }
                         DropdownMenuItem(
-                            text = { Text(itemLabel, color = Color.White) },
+                            text = {
+                                Text(
+                                    itemLabel,
+                                    color = if (isOverflowDisabled) Color.White.copy(alpha = 0.45f) else Color.White
+                                )
+                            },
                             onClick = {
                                 onToggleOverflowMenu(false)
                                 when (act) {
@@ -374,13 +391,14 @@ fun ReaderBottomControlsOverlay(
                                 ReaderMenuAction.READIUM -> if (readiumEnabled) "Readium On" else "Readium"
                                 else -> action.label
                             }
+                            val isContinuousDisabled = action == ReaderMenuAction.CONTINUOUS && readiumEnabled
                             val isActive = when (action) {
                                 ReaderMenuAction.READIUM -> readiumEnabled
                                 ReaderMenuAction.LISTEN -> speakActive
                                 ReaderMenuAction.READ_ALOUD -> ttsActive
                                 ReaderMenuAction.AUDIOBOOK -> audiobookActive
                                 ReaderMenuAction.CINEMATIC -> cinematicEnabled
-                                ReaderMenuAction.CONTINUOUS -> continuousEnabled
+                                ReaderMenuAction.CONTINUOUS -> continuousEnabled && !readiumEnabled
                                 ReaderMenuAction.KEEP_AWAKE -> keepAwakeEnabled
                                 ReaderMenuAction.QUICK_BOOKMARK -> isCurrentPositionBookmarked
                                 else -> false
@@ -410,6 +428,8 @@ fun ReaderBottomControlsOverlay(
                                 },
                                 modifier = Modifier.weight(1f),
                                 active = isActive,
+                                dimmed = isContinuousDisabled,
+                                subLabel = if (isContinuousDisabled) "Native only" else null,
                                 onLongClick = onLong
                             )
                         }
@@ -503,9 +523,15 @@ private fun ReaderBottomActionIcon(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     active: Boolean = false,
+    dimmed: Boolean = false,
+    subLabel: String? = null,
     onLongClick: (() -> Unit)? = null
 ) {
-    val tint = if (active) com.omnitrack.app.ui.theme.AccentGold else Color.White
+    val tint = when {
+        dimmed -> Color.White.copy(alpha = 0.40f)
+        active -> com.omnitrack.app.ui.theme.AccentGold
+        else -> Color.White
+    }
     Column(
         modifier = modifier
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
@@ -527,5 +553,14 @@ private fun ReaderBottomActionIcon(
             fontSize = 10.sp,
             maxLines = 1
         )
+        if (!subLabel.isNullOrBlank()) {
+            Text(
+                text = subLabel,
+                color = com.omnitrack.app.ui.theme.AccentGold.copy(alpha = 0.78f),
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+        }
     }
 }

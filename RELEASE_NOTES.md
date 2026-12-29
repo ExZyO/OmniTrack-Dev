@@ -4,6 +4,9 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Continuous Chapter Scroll Disabled in Readium Mode (Native Only):**
+  - **Native-Only Continuous Scroll:** Removed and disabled **Continuous Chapter Scroll** while using the **Readium** reader engine (where chapters load individually) and added a clear **Native only** tag next to the Continuous Scroll toggle in **Reader Settings**, the in-reader **Typography & Reading** menu, the bottom bar, and the 3-dot overflow menu. Tapping it in Readium shows a quick notice that it is Native reader only, while switching back to Native mode restores your saved setting automatically.
+
 - **User Fonts Win Over EPUB Styling (Native + Readium), Zero-Flash Custom Fonts, Cleaner Library/Group Sheets, Global Sort Scroll-to-Top, Non-Blocking Sync Bar, Better Chimanew Breakdown & Manhwa/Manhua Detection, and Full Goodreads Synopses:**
   - **Selected Font Always Wins Over Embedded EPUB Styling (Native & Readium):** Choosing a built-in or custom `.ttf` / `.otf` font now overrides embedded publisher styling (such as EPUBs like *Malazan* that hardcode their own font family), and custom `.ttf` / `.otf` fonts now work in **Readium** mode as well as Native mode.
   - **Instant Custom Fonts in Reader Settings (No Loading Flash):** Custom fonts are now warmed in memory on startup and cached so opening **Reader Settings** or the in-reader **Typography** menu shows your custom font chips immediately without visibly loading in.
@@ -422,6 +425,10 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Disable Continuous Chapter Scroll in Readium Mode + Native-Only Badge (`ReadiumCanvasHost`, `ReadiumGestureFrameLayout`, `OmniReaderChromeHost`, `ReaderOverlayControls`, `OmniReaderLoadedContent`, `OmniReaderOverlaysHost`, `ReaderTypographySheet`, `ReaderSettingsScreen`, `SettingsDeepSearchCatalog`):**
+  - Removed `continuousScrollEnabled` and continuous-edge auto-cross tracking from `ReadiumCanvasHost` and `ReadiumGestureFrameLayout` so Readium strictly follows `chapterPullToSwitch` and `chapterSwipeToSwitch`.
+  - Updated `OmniReaderChromeHost` (`ReaderMenuAction.CONTINUOUS`), `ReaderOverlayControls` (top bar, overflow menu, and bottom bar), `ReaderTypographySheet`, and `ReaderSettingsScreen` to show a compact `Native only` badge/notice and disable toggling while Readium is active while preserving the user's saved Native preference.
 
 - **User Font Priority (Native & Readium), Cached Custom Fonts, Group/Library Sheet Cleanup, Global Sort Scroll-to-Top, Non-Overlay Sync Banner, Chimanew Origin/Unlinked Parity & Goodreads Synopsis Expansion (`ReaderTypographyRenderer`, `CustomFontFolderLoader`, `ReadiumXhtmlTransformer`, `ReadiumCanvasHost`, `ReaderSettingsScreen`, `ReaderTypographySheet`, `OmniReaderScreen`, `GroupOptionsSheet`, `ChimanewLibrarySheet`, `LibraryGroupDetailScreen`, `HomeLibraryPagerPage`, `GlobalSyncBanner`, `MainActivity`, `ChimanewBridgeManager`, `ChimanewBridgeSettingsScreen`, `BookEnrichmentSource`, `DetailViewModelMediaAux`, `DetailViewModelSplitPart7`, `ChimanewMatchingSafetyTest`):**
   - Updated `ReaderFontRegistry.resolveFont` so `userOverrodeBodyFont == true` always overrides embedded EPUB `@font-face` and generic CSS families; added `CustomFontFolderLoader.buildReadiumFontFaceCss` (cached base64 `@font-face` CSS) + `ReadiumTransformConfig.customFontFaceCss` + full selector `!important` rules in `ReadiumXhtmlTransformer` and `ReadiumCanvasHost` so custom `.ttf`/`.otf` fonts work in Readium too; added lock-free `CustomFontFolderLoader.getCachedFonts` + startup pre-warm in `MainActivity` to eliminate Reader Settings / Typography font chip loading flicker.

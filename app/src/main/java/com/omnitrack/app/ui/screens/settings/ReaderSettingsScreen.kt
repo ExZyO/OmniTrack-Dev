@@ -372,10 +372,13 @@ fun ReaderSettingsScreen(
                 checked = live.chapterPullToSwitch,
                 onToggle = { commit(live.copy(chapterPullToSwitch = it)) }
             )
+            val isReadiumActive = readiumEnabledOverride ?: live.useReadiumBetaEngine
             ReaderSettingsToggleRow(
                 title = "Continuous Chapter Scroll",
-                subtitle = "Scroll smoothly across chapters without stopping at breaks",
-                checked = live.continuousChapterScroll,
+                badgeText = "Native only",
+                subtitle = if (isReadiumActive) "Disabled while Readium engine is active" else "Scroll smoothly across chapters without stopping at breaks",
+                checked = if (isReadiumActive) false else live.continuousChapterScroll,
+                enabled = !isReadiumActive,
                 onToggle = { commit(live.copy(continuousChapterScroll = it)) }
             )
             ReaderSettingsToggleRow(
@@ -619,31 +622,69 @@ internal fun ReaderSettingsSliderRow(
 internal fun ReaderSettingsToggleRow(
     title: String,
     subtitle: String? = null,
+    badgeText: String? = null,
     checked: Boolean,
+    enabled: Boolean = true,
     onToggle: (Boolean) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onToggle(!checked) }
+            .clickable(enabled = enabled) { onToggle(!checked) }
             .padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    title,
+                    color = if (enabled) TextPrimary else TextSecondary.copy(alpha = 0.55f),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (!badgeText.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White.copy(alpha = if (enabled) 0.12f else 0.08f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = badgeText,
+                            color = if (enabled) Color.White.copy(alpha = 0.88f) else TextSecondary.copy(alpha = 0.65f),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
             if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, color = TextSecondary, fontSize = 11.5.sp)
+                Text(
+                    subtitle,
+                    color = if (enabled) TextSecondary else TextSecondary.copy(alpha = 0.50f),
+                    fontSize = 11.5.sp
+                )
             }
         }
         Switch(
-            checked = checked,
-            onCheckedChange = onToggle,
+            checked = checked && enabled,
+            onCheckedChange = { if (enabled) onToggle(it) },
+            enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.Black,
                 checkedTrackColor = Color.White,
                 uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = Color.White.copy(alpha = 0.22f)
+                uncheckedTrackColor = Color.White.copy(alpha = 0.22f),
+                disabledUncheckedThumbColor = TextSecondary.copy(alpha = 0.45f),
+                disabledUncheckedTrackColor = Color.White.copy(alpha = 0.10f)
             )
         )
     }

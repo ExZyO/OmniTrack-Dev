@@ -89,6 +89,7 @@ fun OmniReaderOverlaysHost(
     showNameReplacement: Boolean,
     onShowNameReplacementChange: (Boolean) -> Unit,
     showTypographySheet: Boolean,
+    readiumEnabled: Boolean = false,
     onShowTypographySheetChange: (Boolean) -> Unit,
     showAutoScrollSheet: Boolean,
     onShowAutoScrollSheetChange: (Boolean) -> Unit,
@@ -556,6 +557,7 @@ fun OmniReaderOverlaysHost(
             coverModel = resolvedCoverModel,
             settings = liveReaderSettings,
             embeddedFontNames = activeSession.embeddedFonts.map { it.familyName },
+            readiumEnabled = readiumEnabled,
             onUpdateSettings = onUpdateLiveSettings,
             onCommitSettings = { next ->
                 onUpdateLiveSettings(next)

@@ -152,9 +152,9 @@ internal fun buildDeepSettingsSearchCatalog(
     ),
     DeepSettingSearchItem(
         icon = Icons.Default.AutoStories,
-        title = "Continuous Chapter Scroll",
+        title = "Continuous Chapter Scroll (Native only)",
         sectionBreadcrumb = "External Apps > Local Books > Built-in Reader Settings",
-        keywords = "continuous chapter scroll seamless flow merge front matter pages break wall",
+        keywords = "continuous chapter scroll seamless flow merge front matter pages break wall native only",
         onClick = onNavigateToLocalBooks
     ),
     DeepSettingSearchItem(
