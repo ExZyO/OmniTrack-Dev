@@ -73,6 +73,21 @@ internal fun HomeHeroSlide.slideKey(): String = when (this) {
     is HomeHeroSlide.TrendingSlide -> "T_${item.mediaType.name}_${item.title.lowercase()}"
 }
 
+/**
+ * Content-identity cache key for hero title logos so a Room row ID reuse or backup restore
+ * can never bind a cached logo from one title/media type onto a different entry.
+ */
+internal fun HomeHeroSlide.logoCacheKey(): String = when (this) {
+    is HomeHeroSlide.LocalSlide -> {
+        val normTitle = item.title.trim().lowercase()
+        "L2_${item.id}_${item.mediaType.name}_${item.tmdbId ?: 0L}_${item.anilistId ?: 0L}_${item.imdbId.orEmpty().trim().lowercase()}_${normTitle.hashCode()}"
+    }
+    is HomeHeroSlide.TrendingSlide -> {
+        val normTitle = item.title.trim().lowercase()
+        "T2_${item.mediaType.name}_${item.tmdbId ?: 0L}_${item.anilistId ?: 0L}_${item.imdbId.orEmpty().trim().lowercase()}_${normTitle.hashCode()}"
+    }
+}
+
 internal fun HomeHeroSlide.toLogoLookupPair(): Pair<String, MediaItemEntity>? = when (this) {
     is HomeHeroSlide.LocalSlide -> {
         val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
@@ -80,7 +95,7 @@ internal fun HomeHeroSlide.toLogoLookupPair(): Pair<String, MediaItemEntity>? = 
             pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE &&
             item.clearartUrl?.contains("image.tmdb.org", ignoreCase = true) == true
         if (!item.clearartUrl.isNullOrBlank() && !isUpgradableTmdbLogo) null
-        else slideKey() to MediaItemEntity(
+        else logoCacheKey() to MediaItemEntity(
             id = item.id,
             title = item.title,
             mediaType = item.mediaType,
@@ -93,7 +108,7 @@ internal fun HomeHeroSlide.toLogoLookupPair(): Pair<String, MediaItemEntity>? = 
             malId = item.malId
         )
     }
-    is HomeHeroSlide.TrendingSlide -> slideKey() to item.toMediaItemEntity()
+    is HomeHeroSlide.TrendingSlide -> logoCacheKey() to item.toMediaItemEntity()
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -168,12 +183,13 @@ fun HomeDashboardView(
     }
     var lastVisibleHeroKey by remember { mutableStateOf<String?>(null) }
     var avoidFirstHeroKeyOnRefresh by remember { mutableStateOf<String?>(null) }
-    var lockedInitialHeroKey by remember(
+    val lockedInitialHeroKeyRef = remember(
         heroSettings.heroSource,
         heroSettings.heroCategoryMode,
         heroSettings.slideOrder,
         heroSettings.heroCategories,
-        heroSettings.heroCustomCategoryIds
+        heroSettings.heroCustomCategoryIds,
+        selectedCategory
     ) { mutableStateOf<String?>(null) }
     var lastHandledRefreshNonce by remember { mutableIntStateOf(0) }
     var localRefreshing by remember { mutableStateOf(false) }
@@ -536,24 +552,25 @@ fun HomeDashboardView(
         }
 
         val capped = if (heroSettings.slideCount <= 0) ordered else ordered.take(heroSettings.slideCount.coerceIn(1, 50))
-        val stabilized = if (appliedRefreshNonce == 0 && lockedInitialHeroKey != null) {
-            val pinIdx = ordered.indexOfFirst { it.slideKey() == lockedInitialHeroKey }
+        if (appliedRefreshNonce > 0) {
+            lockedInitialHeroKeyRef.value = null
+        } else if (lockedInitialHeroKeyRef.value == null && capped.isNotEmpty()) {
+            // Lock initial slide 0 synchronously on frame 0 so subsequent Room/Trending emissions
+            // cannot jump or mix slide 0 during cold start.
+            lockedInitialHeroKeyRef.value = capped.first().slideKey()
+        }
+        val lockedKey = lockedInitialHeroKeyRef.value
+        val stabilized = if (appliedRefreshNonce == 0 && lockedKey != null) {
+            val pinIdx = ordered.indexOfFirst { it.slideKey() == lockedKey }
             if (pinIdx > 0) {
                 val pinned = ordered[pinIdx]
-                val rest = capped.filterNot { it.slideKey() == lockedInitialHeroKey }
+                val rest = capped.filterNot { it.slideKey() == lockedKey }
                 (listOf(pinned) + rest).let { list ->
                     if (heroSettings.slideCount <= 0) list else list.take(heroSettings.slideCount.coerceIn(1, 50))
                 }
             } else capped
         } else capped
         stabilized.toImmutableList()
-    }
-    LaunchedEffect(heroSlides, appliedRefreshNonce, selectedCategory) {
-        if (appliedRefreshNonce > 0) {
-            lockedInitialHeroKey = null
-        } else if (lockedInitialHeroKey == null && heroSlides.isNotEmpty()) {
-            lockedInitialHeroKey = heroSlides.first().slideKey()
-        }
     }
 
     val statsSnapshot = remember(allMedia, watchedTimestamps90d) {

@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -106,43 +107,45 @@ internal fun ChimanewHeroForegroundRow(
                     }
                 }
                 if (posterModel != null) {
-                    val density = LocalDensity.current
-                    val heroPosterW = with(density) { 114.dp.roundToPx() }.coerceIn(200, 480)
-                    val heroPosterH = with(density) { 170.dp.roundToPx() }.coerceIn(300, 720)
-                    val posterRequest = rememberBoundedArtworkRequest(
-                        model = posterModel,
-                        widthPx = heroPosterW,
-                        heightPx = heroPosterH,
-                        scale = Scale.FILL,
-                        allowHardware = LocalPerformanceSettings.current.hardwareBitmaps,
-                        crossfade = false
-                    )
-                    AsyncImage(
-                        model = posterRequest ?: posterModel,
-                        contentDescription = title,
-                        contentScale = ContentScale.Crop,
-                        alignment = Alignment.TopCenter,
-                        onError = {
-                            (posterModel as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
-                                (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
-                            }
-                            if (data.localMediaId != null && data.localMediaId > 0L) {
-                                CoverAutoHealManager.requestHealLibraryCover(
-                                    context = context,
-                                    mediaId = data.localMediaId,
-                                    failedUrl = (posterModel as? String) ?: data.rawCoverUrl
-                                )
-                            } else if (data.externalHealRequest != null) {
-                                CoverAutoHealManager.requestHealExternalCover(
-                                    context = context,
-                                    request = data.externalHealRequest.copy(
-                                        failedUrl = (posterModel as? String) ?: data.rawCoverUrl ?: data.externalHealRequest.failedUrl
+                    key(data.slideKey, posterModel) {
+                        val density = LocalDensity.current
+                        val heroPosterW = with(density) { 114.dp.roundToPx() }.coerceIn(200, 480)
+                        val heroPosterH = with(density) { 170.dp.roundToPx() }.coerceIn(300, 720)
+                        val posterRequest = rememberBoundedArtworkRequest(
+                            model = posterModel,
+                            widthPx = heroPosterW,
+                            heightPx = heroPosterH,
+                            scale = Scale.FILL,
+                            allowHardware = LocalPerformanceSettings.current.hardwareBitmaps,
+                            crossfade = false
+                        )
+                        AsyncImage(
+                            model = posterRequest ?: posterModel,
+                            contentDescription = title,
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopCenter,
+                            onError = {
+                                (posterModel as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
+                                    (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
+                                }
+                                if (data.localMediaId != null && data.localMediaId > 0L) {
+                                    CoverAutoHealManager.requestHealLibraryCover(
+                                        context = context,
+                                        mediaId = data.localMediaId,
+                                        failedUrl = (posterModel as? String) ?: data.rawCoverUrl
                                     )
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                                } else if (data.externalHealRequest != null) {
+                                    CoverAutoHealManager.requestHealExternalCover(
+                                        context = context,
+                                        request = data.externalHealRequest.copy(
+                                            failedUrl = (posterModel as? String) ?: data.rawCoverUrl ?: data.externalHealRequest.failedUrl
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 } else if (posterFallback != null) {
                     posterFallback()
                 }
@@ -196,6 +199,7 @@ internal fun ChimanewHeroForegroundRow(
                     logoUrl = data.heroClearLogoUrl,
                     showLogoArt = showHeroTitleLogos,
                     isResolvingLogo = data.isResolvingLogo,
+                    slideKey = data.slideKey,
                     maxLogoHeight = 58.dp,
                     maxLogoWidthFraction = 0.92f,
                     alignment = Alignment.BottomStart

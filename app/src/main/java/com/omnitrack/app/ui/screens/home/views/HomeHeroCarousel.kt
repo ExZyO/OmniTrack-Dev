@@ -64,11 +64,13 @@ import com.omnitrack.app.ui.components.computeHeroBannerBoundsPx
 import com.omnitrack.app.ui.components.rememberBoundedArtworkRequest
 import com.omnitrack.app.ui.components.focusedAlignment
 import com.omnitrack.app.ui.components.HERO_CONTENT_PARALLAX
+import com.omnitrack.app.ui.components.HERO_LOOP_ORIGIN_PAGE
 import com.omnitrack.app.ui.components.HeroLogoOrTitle
 import com.omnitrack.app.ui.components.HeroPageLayer
 import com.omnitrack.app.ui.components.LocalPerformanceSettings
 import com.omnitrack.app.ui.components.prefetchBackdropFocus
 import com.omnitrack.app.ui.components.rememberBackdropFocusState
+import com.omnitrack.app.ui.components.heroItemIndexForPage
 import com.omnitrack.app.ui.components.heroPageForItem
 import com.omnitrack.app.ui.components.heroScrollForegroundAlpha
 import com.omnitrack.app.ui.components.heroStretchHeight
@@ -86,6 +88,8 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 internal data class ResolvedHomeHeroSlide(
+    val slideKey: String = "",
+    val logoCacheKey: String = "",
     val title: String,
     val heroClearLogoUrl: String? = null,
     val isResolvingLogo: Boolean = false,
@@ -188,12 +192,8 @@ internal fun HomeHeroCarouselSection(
         }
         val isLooping = activeHeroSlides.size > 1
         val virtualCount = if (isLooping) 100_000 else activeHeroSlides.size
-        val startIndex = remember(activeHeroSlides.size) {
-            if (isLooping) {
-                val mid = 50_000
-                mid - (mid % activeHeroSlides.size)
-            } else 0
-        }
+        val originPage = if (isLooping) HERO_LOOP_ORIGIN_PAGE else 0
+        val startIndex = originPage
         val heroKeys = remember(activeHeroSlides) { activeHeroSlides.map { it.slideKey() } }
         val pagerState = androidx.compose.runtime.key(isLooping) {
             rememberPagerState(
@@ -220,12 +220,12 @@ internal fun HomeHeroCarouselSection(
             if (!isDraggingHero && !pagerState.isScrollInProgress) {
                 val preservedIdx = lastVisibleHeroKey?.let { key -> heroKeys.indexOf(key) }?.takeIf { it >= 0 }
                 if (preservedIdx != null) {
-                    val target = if (isLooping) heroPageForItem(pagerState.currentPage, preservedIdx, activeHeroSlides.size) else preservedIdx
+                    val target = if (isLooping) heroPageForItem(pagerState.currentPage, preservedIdx, activeHeroSlides.size, originPage) else preservedIdx
                     if (pagerState.currentPage != target) {
                         runCatching { pagerState.scrollToPage(target) }
                     }
                 } else {
-                    val curMod = if (isLooping) pagerState.currentPage % activeHeroSlides.size else 0
+                    val curMod = if (isLooping) heroItemIndexForPage(pagerState.currentPage, activeHeroSlides.size, originPage) else 0
                     val target = if (isLooping) startIndex + curMod else 0
                     if (pagerState.currentPage != target) {
                         runCatching { pagerState.scrollToPage(target) }
@@ -288,7 +288,7 @@ internal fun HomeHeroCarouselSection(
         }
 
         val currentActualIndex = if (isLooping) {
-            pagerState.currentPage % activeHeroSlides.size
+            heroItemIndexForPage(pagerState.currentPage, activeHeroSlides.size, originPage)
         } else {
             pagerState.currentPage.coerceIn(0, activeHeroSlides.lastIndex)
         }
@@ -375,7 +375,7 @@ internal fun HomeHeroCarouselSection(
                     }
                 }
                 val logoUrl = if (!showHeroTitleLogos) null else (
-                    heroClearLogos[slide.slideKey()]
+                    heroClearLogos[slide.logoCacheKey()]
                         ?: localItem?.clearartUrl?.takeIf {
                             it.isNotBlank() && (!it.contains("thetvdb.com") || prefLang == PreferredTitleLanguage.NATIVE)
                         }
@@ -502,9 +502,28 @@ internal fun HomeHeroCarouselSection(
         ) {
             val heroWidthPx = with(density) { maxWidth.toPx() }
             val visibleLayers = if (animateHero) {
-                heroVisibleLayers(pagerState, activeHeroSlides.size)
+                heroVisibleLayers(pagerState, activeHeroSlides.size, originPage)
             } else {
                 listOf(HeroPageLayer(currentActualIndex, 1f, 0f))
+            }
+            // Atomic single-pass slide resolution: Backdrop, Cover, Status, Ratings, and Logo
+            // always bind to the exact same ResolvedHomeHeroSlide instance.
+            val resolvedVisibleLayers = ArrayList<Pair<HeroPageLayer, ResolvedHomeHeroSlide>>(visibleLayers.size)
+            for (layer in visibleLayers) {
+                val slide = activeHeroSlides.getOrNull(layer.itemIndex) ?: continue
+                val resolved = androidx.compose.runtime.key(slide.slideKey()) {
+                    rememberResolvedHomeHeroSlide(
+                        slide = slide,
+                        allMedia = activeAllMedia,
+                        heroMultiRatingsCache = activeHeroRatingsCache,
+                        heroSettings = activeHeroSettings,
+                        showHeroTitleLogos = showHeroTitleLogos,
+                        heroClearLogos = heroClearLogos,
+                        inFlightHeroLogoKeys = inFlightHeroLogoKeys,
+                        resolvedEmptyHeroLogoKeys = resolvedEmptyHeroLogoKeys
+                    )
+                }
+                resolvedVisibleLayers.add(layer to resolved)
             }
             val activeSlideIndex = visibleLayers.lastOrNull()?.itemIndex ?: currentActualIndex
             val activeSlide = activeHeroSlides.getOrNull(activeSlideIndex)
@@ -581,15 +600,8 @@ internal fun HomeHeroCarouselSection(
                         .height(heroHeightDp)
                         .then(if (animateHero) Modifier.heroStretchZoom(pullStretchPx) else Modifier)
                 ) {
-                    visibleLayers.forEach { layer ->
-                        val slide = activeHeroSlides.getOrNull(layer.itemIndex) ?: return@forEach
-                        androidx.compose.runtime.key("${layer.itemIndex}_${slide.slideKey()}") {
-                            val resolved = rememberResolvedHomeHeroSlide(
-                                slide = slide,
-                                allMedia = activeAllMedia,
-                                heroMultiRatingsCache = activeHeroRatingsCache,
-                                heroSettings = activeHeroSettings
-                            )
+                    resolvedVisibleLayers.forEach { (layer, resolved) ->
+                        androidx.compose.runtime.key(resolved.slideKey) {
                             ChimanewHeroBackdropLayer(
                                 data = resolved,
                                 heroSettings = activeHeroSettings,
@@ -636,23 +648,12 @@ internal fun HomeHeroCarouselSection(
                         .padding(start = 18.dp, end = 18.dp, bottom = 28.dp),
                     contentAlignment = Alignment.BottomStart
                 ) {
-                    visibleLayers.forEach { layer ->
-                        val slide = activeHeroSlides.getOrNull(layer.itemIndex) ?: return@forEach
-                        androidx.compose.runtime.key("${layer.itemIndex}_${slide.slideKey()}") {
-                            val resolved = rememberResolvedHomeHeroSlide(
-                                slide = slide,
-                                allMedia = activeAllMedia,
-                                heroMultiRatingsCache = activeHeroRatingsCache,
-                                heroSettings = activeHeroSettings,
-                                showHeroTitleLogos = showHeroTitleLogos,
-                                heroClearLogos = heroClearLogos,
-                                inFlightHeroLogoKeys = inFlightHeroLogoKeys,
-                                resolvedEmptyHeroLogoKeys = resolvedEmptyHeroLogoKeys
-                            )
-                            if (layer.itemIndex == 0) {
+                    resolvedVisibleLayers.forEach { (layer, resolved) ->
+                        androidx.compose.runtime.key(resolved.slideKey) {
+                            if (layer.itemIndex == 0 && !resolved.isResolvingLogo) {
                                 val snapBanner = (resolved.authenticBannerModel ?: resolved.posterModel)?.toString()
-                                val snapLogo = resolved.heroClearLogoUrl
-                                LaunchedEffect(snapBanner, snapLogo) {
+                                val snapLogo = resolved.heroClearLogoUrl.orEmpty()
+                                LaunchedEffect(resolved.slideKey, snapBanner, snapLogo) {
                                     if (!snapBanner.isNullOrBlank()) {
                                         actions.onSaveLastHeroSnapshot(snapBanner, snapLogo)
                                     }
@@ -700,7 +701,7 @@ internal fun HomeHeroCarouselSection(
                                         scope.launch {
                                             runCatching {
                                                 pagerState.animateScrollToPage(
-                                                    heroPageForItem(pagerState.currentPage, index, activeHeroSlides.size)
+                                                    heroPageForItem(pagerState.currentPage, index, activeHeroSlides.size, originPage)
                                                 )
                                             }
                                         }

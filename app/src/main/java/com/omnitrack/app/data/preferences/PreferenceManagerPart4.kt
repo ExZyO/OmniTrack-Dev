@@ -357,13 +357,22 @@ internal suspend fun PreferenceManager.setLocalEpubFilterByMoonShelfImpl(enabled
 
 internal suspend fun PreferenceManager.saveLastHeroSnapshotImpl(bannerUrl: String?, logoUrl: String?) {
     val cleanBanner = bannerUrl?.trim().orEmpty()
-    val cleanLogo = logoUrl?.trim().orEmpty()
+    val cleanLogo = if (cleanBanner.isNotBlank()) logoUrl?.trim().orEmpty() else ""
     if (cleanBanner == PreferenceManager.cachedLastHeroBannerUrl && cleanLogo == PreferenceManager.cachedLastHeroLogoUrl) return
-    if (cleanBanner.isNotBlank()) PreferenceManager.cachedLastHeroBannerUrl = cleanBanner
-    if (cleanLogo.isNotBlank()) PreferenceManager.cachedLastHeroLogoUrl = cleanLogo
+    PreferenceManager.cachedLastHeroBannerUrl = cleanBanner
+    PreferenceManager.cachedLastHeroLogoUrl = cleanLogo
     context.dataStore.edit { prefs ->
-        if (cleanBanner.isNotBlank()) prefs[PreferencesKeys.LAST_HERO_BANNER_URL] = cleanBanner
-        if (cleanLogo.isNotBlank()) prefs[PreferencesKeys.LAST_HERO_LOGO_URL] = cleanLogo
+        if (cleanBanner.isNotBlank()) {
+            prefs[PreferencesKeys.LAST_HERO_BANNER_URL] = cleanBanner
+        } else {
+            prefs.remove(PreferencesKeys.LAST_HERO_BANNER_URL)
+        }
+        if (cleanLogo.isNotBlank()) {
+            prefs[PreferencesKeys.LAST_HERO_LOGO_URL] = cleanLogo
+        } else {
+            // Always clear any stale logo from a previous slide when the current slide has none.
+            prefs.remove(PreferencesKeys.LAST_HERO_LOGO_URL)
+        }
     }
 }
 

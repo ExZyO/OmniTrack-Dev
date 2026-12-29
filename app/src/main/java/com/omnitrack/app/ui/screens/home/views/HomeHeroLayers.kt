@@ -106,16 +106,19 @@ internal fun rememberResolvedHomeHeroSlide(
         val progressLabel = remember(localItem) { formatConciseProgress(localItem) }
         val cachedRatings = heroMultiRatingsCache[heroRatingsCacheKey(localItem.id, localItem.mediaType, localItem.title)]
         val prefLang = PreferenceManager.cachedPreferredTitleLanguage
+        val logoKey = slide.logoCacheKey()
         val resolvedLogo = if (!showHeroTitleLogos) null else (
-            heroClearLogos[slide.slideKey()]
+            heroClearLogos[logoKey]
                 ?: localItem.clearartUrl?.takeIf {
                     it.isNotBlank() && (!it.contains("thetvdb.com") || prefLang == PreferredTitleLanguage.NATIVE)
                 }
         )
         val resolvingLogo = showHeroTitleLogos &&
             resolvedLogo.isNullOrBlank() &&
-            (slide.slideKey() in inFlightHeroLogoKeys || (slide.toLogoLookupPair() != null && slide.slideKey() !in resolvedEmptyHeroLogoKeys))
+            (logoKey in inFlightHeroLogoKeys || (slide.toLogoLookupPair() != null && logoKey !in resolvedEmptyHeroLogoKeys))
         ResolvedHomeHeroSlide(
+            slideKey = slide.slideKey(),
+            logoCacheKey = logoKey,
             title = localItem.title,
             heroClearLogoUrl = resolvedLogo,
             isResolvingLogo = resolvingLogo,
@@ -204,11 +207,14 @@ internal fun rememberResolvedHomeHeroSlide(
             listOfNotNull(item.releaseYear, item.bookAuthor).joinToString(" \u00B7 ")
         }
         val cachedRatings = heroMultiRatingsCache[heroRatingsCacheKey(null, item.mediaType, item.title)]
-        val resolvedLogo = if (!showHeroTitleLogos) null else heroClearLogos[slide.slideKey()]
+        val logoKey = slide.logoCacheKey()
+        val resolvedLogo = if (!showHeroTitleLogos) null else heroClearLogos[logoKey]
         val resolvingLogo = showHeroTitleLogos &&
             resolvedLogo.isNullOrBlank() &&
-            (slide.slideKey() in inFlightHeroLogoKeys || (slide.toLogoLookupPair() != null && slide.slideKey() !in resolvedEmptyHeroLogoKeys))
+            (logoKey in inFlightHeroLogoKeys || (slide.toLogoLookupPair() != null && logoKey !in resolvedEmptyHeroLogoKeys))
         ResolvedHomeHeroSlide(
+            slideKey = slide.slideKey(),
+            logoCacheKey = logoKey,
             title = item.title,
             heroClearLogoUrl = resolvedLogo,
             isResolvingLogo = resolvingLogo,
@@ -298,7 +304,7 @@ internal fun ChimanewHeroBackdropLayer(
         } else {
             focusState.focusedAlignment(Alignment.Center)
         }
-        key(data.authenticBannerModel) {
+        key(data.slideKey, data.authenticBannerModel) {
         AsyncImage(
             model = bannerRequest,
             contentDescription = null,
@@ -341,7 +347,7 @@ internal fun ChimanewHeroBackdropLayer(
                 "hero_slide_0:$rawPosterKey"
             } else null
         )
-        key(data.posterModel) {
+        key(data.slideKey, data.posterModel) {
         AsyncImage(
             model = fallbackBannerRequest ?: data.posterModel,
             contentDescription = null,

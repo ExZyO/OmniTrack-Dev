@@ -409,10 +409,10 @@ internal suspend fun PreferenceManager.loadLastHeroSnapshotImpl(): Pair<String, 
     val prefs = context.dataStore.data
         .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
         .first()
-    val banner = prefs[PreferencesKeys.LAST_HERO_BANNER_URL].orEmpty()
-    val logo = prefs[PreferencesKeys.LAST_HERO_LOGO_URL].orEmpty()
-    if (banner.isNotBlank()) PreferenceManager.cachedLastHeroBannerUrl = banner
-    if (logo.isNotBlank()) PreferenceManager.cachedLastHeroLogoUrl = logo
+    val banner = prefs[PreferencesKeys.LAST_HERO_BANNER_URL].orEmpty().trim()
+    val logo = if (banner.isNotBlank()) prefs[PreferencesKeys.LAST_HERO_LOGO_URL].orEmpty().trim() else ""
+    PreferenceManager.cachedLastHeroBannerUrl = banner
+    PreferenceManager.cachedLastHeroLogoUrl = logo
     return banner to logo
 }
 

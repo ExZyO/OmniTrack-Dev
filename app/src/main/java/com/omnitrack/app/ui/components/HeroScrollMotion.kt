@@ -69,6 +69,14 @@ data class HeroPageLayer(
     val offset: Float
 )
 
+const val HERO_LOOP_ORIGIN_PAGE = 50_000
+
+fun heroItemIndexForPage(page: Int, itemCount: Int, originPage: Int = 0): Int {
+    if (itemCount <= 0) return 0
+    val rel = page - originPage
+    return ((rel % itemCount) + itemCount) % itemCount
+}
+
 fun heroPageOffset(
     pagerState: PagerState,
     page: Int
@@ -76,7 +84,8 @@ fun heroPageOffset(
 
 fun heroVisibleLayers(
     pagerState: PagerState,
-    itemCount: Int
+    itemCount: Int,
+    originPage: Int = 0
 ): List<HeroPageLayer> {
     if (itemCount <= 0) return emptyList()
     if (itemCount == 1) return listOf(HeroPageLayer(0, 1f, 0f))
@@ -94,7 +103,7 @@ fun heroVisibleLayers(
                 null
             } else {
                 HeroPageLayer(
-                    itemIndex = ((index % itemCount) + itemCount) % itemCount,
+                    itemIndex = heroItemIndexForPage(index, itemCount, originPage),
                     visibility = visibility,
                     offset = pageOffset
                 )
@@ -103,9 +112,10 @@ fun heroVisibleLayers(
         .sortedBy(HeroPageLayer::visibility)
 }
 
-fun heroPageForItem(currentPage: Int, itemIndex: Int, itemCount: Int): Int {
+fun heroPageForItem(currentPage: Int, itemIndex: Int, itemCount: Int, originPage: Int = 0): Int {
     if (itemCount <= 1) return 0
-    val base = currentPage.toLong() - ((currentPage % itemCount + itemCount) % itemCount) + itemIndex
+    val currentItem = heroItemIndexForPage(currentPage, itemCount, originPage)
+    val base = currentPage.toLong() - currentItem + itemIndex
     return listOf(base - itemCount, base, base + itemCount)
         .filter { it in 0L until Int.MAX_VALUE.toLong() }
         .minBy { abs(it - currentPage) }

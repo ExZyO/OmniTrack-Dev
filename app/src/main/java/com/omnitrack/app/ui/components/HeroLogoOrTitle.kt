@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,6 +33,7 @@ fun HeroLogoOrTitle(
     logoUrl: String?,
     showLogoArt: Boolean,
     isResolvingLogo: Boolean = false,
+    slideKey: String = "",
     modifier: Modifier = Modifier,
     maxLogoHeight: Dp = 64.dp,
     maxLogoWidthFraction: Float = 0.86f,
@@ -39,10 +41,10 @@ fun HeroLogoOrTitle(
     titleContent: @Composable () -> Unit
 ) {
     val activeLogoUrl = logoUrl?.takeIf { showLogoArt && it.isNotBlank() }
-    var logoFailed by remember(activeLogoUrl) { mutableStateOf(false) }
-    var waitTimedOut by remember(title, activeLogoUrl) { mutableStateOf(false) }
+    var logoFailed by remember(slideKey, activeLogoUrl) { mutableStateOf(false) }
+    var waitTimedOut by remember(slideKey, title, activeLogoUrl) { mutableStateOf(false) }
 
-    LaunchedEffect(activeLogoUrl, isResolvingLogo, showLogoArt) {
+    LaunchedEffect(slideKey, activeLogoUrl, isResolvingLogo, showLogoArt) {
         if (showLogoArt && activeLogoUrl == null && isResolvingLogo) {
             waitTimedOut = false
             delay(550L)
@@ -61,41 +63,43 @@ fun HeroLogoOrTitle(
     ) {
         when {
             showLogo && activeLogoUrl != null -> {
-                val density = androidx.compose.ui.platform.LocalDensity.current
-                val perf = LocalPerformanceSettings.current
-                val logoW = 720
-                val logoH = with(density) { maxLogoHeight.roundToPx() }.coerceIn(120, 360)
-                val cachedLogoKey = if (activeLogoUrl == com.omnitrack.app.data.preferences.PreferenceManager.cachedLastHeroLogoUrl) {
-                    "hero_logo_0:$activeLogoUrl"
-                } else {
-                    "hero_logo:$activeLogoUrl"
+                key(slideKey, activeLogoUrl) {
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+                    val perf = LocalPerformanceSettings.current
+                    val logoW = 720
+                    val logoH = with(density) { maxLogoHeight.roundToPx() }.coerceIn(120, 360)
+                    val cachedLogoKey = if (activeLogoUrl == com.omnitrack.app.data.preferences.PreferenceManager.cachedLastHeroLogoUrl) {
+                        "hero_logo_0:$activeLogoUrl"
+                    } else {
+                        "hero_logo:$activeLogoUrl"
+                    }
+                    val slotPlaceholder = remember(activeLogoUrl) {
+                        CoverArtworkCacheKeys.getSlotKey(activeLogoUrl)
+                    }
+                    val request = rememberBoundedArtworkRequest(
+                        model = activeLogoUrl,
+                        widthPx = logoW,
+                        heightPx = logoH,
+                        scale = coil3.size.Scale.FIT,
+                        allowHardware = perf.hardwareBitmaps,
+                        crossfade = false,
+                        memoryCacheKey = cachedLogoKey,
+                        placeholderMemoryCacheKey = slotPlaceholder
+                    )
+                    AsyncImage(
+                        model = request ?: activeLogoUrl,
+                        contentDescription = title,
+                        contentScale = ContentScale.Fit,
+                        alignment = alignment,
+                        onSuccess = { state ->
+                            CoverArtworkCacheKeys.recordSlotKey(activeLogoUrl, state.result.memoryCacheKey)
+                        },
+                        onError = { logoFailed = true },
+                        modifier = Modifier
+                            .fillMaxWidth(maxLogoWidthFraction)
+                            .heightIn(max = maxLogoHeight)
+                    )
                 }
-                val slotPlaceholder = remember(activeLogoUrl) {
-                    CoverArtworkCacheKeys.getSlotKey(activeLogoUrl)
-                }
-                val request = rememberBoundedArtworkRequest(
-                    model = activeLogoUrl,
-                    widthPx = logoW,
-                    heightPx = logoH,
-                    scale = coil3.size.Scale.FIT,
-                    allowHardware = perf.hardwareBitmaps,
-                    crossfade = false,
-                    memoryCacheKey = cachedLogoKey,
-                    placeholderMemoryCacheKey = slotPlaceholder
-                )
-                AsyncImage(
-                    model = request ?: activeLogoUrl,
-                    contentDescription = title,
-                    contentScale = ContentScale.Fit,
-                    alignment = alignment,
-                    onSuccess = { state ->
-                        CoverArtworkCacheKeys.recordSlotKey(activeLogoUrl, state.result.memoryCacheKey)
-                    },
-                    onError = { logoFailed = true },
-                    modifier = Modifier
-                        .fillMaxWidth(maxLogoWidthFraction)
-                        .heightIn(max = maxLogoHeight)
-                )
             }
             waitingForLogo -> {
                 Spacer(

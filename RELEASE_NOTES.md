@@ -4,6 +4,9 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Fixed Mixed Home Hero Banner, Cover & Logo on Cold Open:**
+  - **Atomic Home Hero Slide Binding:** Fixed the cold-open race where the Home hero could display one title's cover/status alongside a different title's logo or backdrop while the library and trending feeds finished loading. Backdrop, cover, status, ratings, and title logo now resolve once as a single atomic unit, every hero image is strictly keyed to its own entry, logo caching uses full title/ID identity (so old row IDs can never leak a logo from another show), saving the startup hero snapshot clears any previous title's logo when the new first slide has none, and the initial hero slide stays locked on frame zero without jumping as more slides load.
+
 - **Tight Native Bookmarks, Zero-Black Library-to-Details Transition, True 1:1 Episode Card Preview & Scanned/Linked Audiobooks View:**
   - **Tight Native Bookmark Area (Including After Switching From Readium):** Fixed bookmarks saved in Readium mode staying active across a huge scroll span when you switch back to Native mode — scrolling a couple lines past a bookmark now clears the bookmark button immediately so you can mark a new spot right away, and tapping while lit removes that exact bookmark cleanly.
   - **True Smooth Library-to-Details Transition (No Black Screen Pause):** Removed the hidden 220ms–600ms black veil when opening Library entries and seeded all library entries instantly in memory, so tapping any title smoothly lifts, scales, and fades straight from your Library into the real Details page with zero black gap.
@@ -404,6 +407,12 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Atomic Home Hero Slide Binding & Cold-Start Snapshot Safety (`HomeDashboardView`, `HomeHeroCarousel`, `HomeHeroLayers`, `HomeHeroForeground`, `HeroLogoOrTitle`, `HeroScrollMotion`, `HomeViewModelPart1`, `PreferenceManagerPart4`, `PreferenceManagerPart5`, `HomeHeroAtomicBindingTest`):**
+  - Consolidated `HomeHeroCarousel` backdrop and foreground into a single per-frame `resolvedVisibleLayers` pass keyed by `resolved.slideKey` so backdrop, poster, status, ratings, and title logo always originate from the exact same `ResolvedHomeHeroSlide`.
+  - Added content-identity `HomeHeroSlide.logoCacheKey()` (`L2_`/`T2_` incorporating `id`, `mediaType`, `tmdbId`, `anilistId`, `imdbId`, and normalized title hash) to eliminate bare-ID logo collisions across backup restores/library resets, and guarded Room `clearartUrl` write-back in `HomeViewModelPart1.resolveHeroClearLogosImpl` by verifying matching `mediaType` and `title`.
+  - Made `PreferenceManagerPart4.saveLastHeroSnapshotImpl` and `PreferenceManagerPart5.loadLastHeroSnapshotImpl` strictly atomic (clearing `LAST_HERO_LOGO_URL` whenever the saved banner's slide has no logo, and only saving slide 0 once logo resolution settles).
+  - Keyed backdrop, poster, and `HeroLogoOrTitle` `AsyncImage` instances by `(slideKey, model)`, locked initial slide 0 synchronously in `HomeDashboardView`, anchored `HomeHeroCarousel` looping pager modulo math to `HERO_LOOP_ORIGIN_PAGE = 50_000` so growing slide counts during cold open never shift index 0, and added `HomeHeroAtomicBindingTest`.
 
 - **Tight Native Bookmark Matching, Zero-Black Detail Transition, 1:1 Episode Preview & Scanned/Linked Audiobooks Manager (`OmniReaderReadiumBridge`, `OmniReaderScreen`, `DetailViewModel`, `DetailViewModelSplitPart2`, `DetailViewModelSplitInit`, `HomeViewModelPart1`, `OmniTrackNavigation`, `DetailEpisodeVerticalCards`, `EpisodeLayoutSheet`, `AudiobookSettingsScreen`, `AudiobookLinkedLibrarySection`):**
   - Replaced the loose `(!it.locatorJson.isNullOrBlank() && abs(it.blockIndex - activeBlk) <= 1)` native bookmark match in `OmniReaderScreen` with a shared `ReaderBookmarkEntity.matchesNativePosition(currentChapterIndex, activeBlockIndex, scrollOffsetPx)` helper (`abs(scrollOffsetPx) <= 80` on the exact chapter & block) used by both `isCurrentPositionBookmarked` and `toggleNativeBookmarkAtCurrentPosition` (deleting all matching rows at that spot).

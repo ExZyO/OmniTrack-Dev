@@ -660,7 +660,10 @@ internal fun HomeViewModel.resolveHeroClearLogosImpl(entries: List<Pair<String, 
                         if (entity.id > 0L && url != entity.clearartUrl) {
                             runCatching {
                                 repository.getMediaByIdOnce(entity.id)?.let { live ->
-                                    if (live.clearartUrl != url) {
+                                    if (live.mediaType == entity.mediaType &&
+                                        live.title == entity.title &&
+                                        live.clearartUrl != url
+                                    ) {
                                         repository.updateMedia(live.copy(clearartUrl = url))
                                     }
                                 }
