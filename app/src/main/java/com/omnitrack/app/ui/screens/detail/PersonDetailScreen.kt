@@ -53,6 +53,7 @@ import com.omnitrack.app.data.preferences.PresentationSettings
 import com.omnitrack.app.ui.components.ArtworkBackdrop
 import com.omnitrack.app.ui.components.CoverGlowBox
 import com.omnitrack.app.data.model.MediaType
+import com.omnitrack.app.ui.screens.detail.components.ProfilePhotoViewer
 import com.omnitrack.app.ui.screens.detail.components.RecommendationItem
 import com.omnitrack.app.ui.screens.detail.components.powerampPullDownToBack
 import com.omnitrack.app.ui.theme.AccentArctic
@@ -112,6 +113,7 @@ fun PersonDetailScreen(
     var isLoading by remember { mutableStateOf(true) }
     var personData by remember { mutableStateOf<PersonDetailData?>(null) }
     var bioExpanded by remember { mutableStateOf(false) }
+    var photoViewer by remember { mutableStateOf<Pair<String, String>?>(null) }
     val scrollState = rememberScrollState()
 
     LaunchedEffect(personId) {
@@ -283,6 +285,9 @@ fun PersonDetailScreen(
                                 .clip(CircleShape)
                                 .background(Color(0xFF141416))
                                 .border(1.dp, GlassBorder, CircleShape)
+                                .clickable(enabled = !data.profilePhotoUrl.isNullOrBlank()) {
+                                    data.profilePhotoUrl?.let { photoViewer = it to data.name }
+                                }
                         ) {
                             if (!data.profilePhotoUrl.isNullOrBlank()) {
                                 AsyncImage(
@@ -393,6 +398,8 @@ fun PersonDetailScreen(
                 }
             }
         }
+    }
+        photoViewer?.let { (url, name) -> ProfilePhotoViewer(imageUrl = url, title = name, onDismiss = { photoViewer = null }) }
     }
 }
 

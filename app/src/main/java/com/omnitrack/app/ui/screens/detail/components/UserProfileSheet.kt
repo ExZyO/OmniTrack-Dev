@@ -131,6 +131,7 @@ fun UserProfileSheet(
     var messageText by remember { mutableStateOf("") }
     var isSendingMessage by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var photoViewer by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     // Fallback inline state if onOpenMediaList is not provided
     var browsingMediaListType by rememberSaveable { mutableStateOf<Boolean?>(null) }
@@ -167,12 +168,13 @@ fun UserProfileSheet(
         isLoading = false
     }
 
+    photoViewer?.let { (url, name) -> ProfilePhotoViewer(imageUrl = url, title = name, onDismiss = { photoViewer = null }) }
     InWindowBottomSheet(
         onDismiss = {
-            if (browsingMediaListType != null) {
-                browsingMediaListType = null
-            } else {
-                onDismiss()
+            when {
+                photoViewer != null -> photoViewer = null
+                browsingMediaListType != null -> browsingMediaListType = null
+                else -> onDismiss()
             }
         },
         isAtTop = {
@@ -279,8 +281,8 @@ fun UserProfileSheet(
                                 .data(p.bannerUrl)
                                 .crossfade(true)
                                 .build(),
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxWidth(),
+                            contentDescription = "${p.username} banner",
+                            modifier = Modifier.fillMaxWidth().clickable { p.bannerUrl?.let { photoViewer = it to p.username } },
                             contentScale = ContentScale.Crop
                         )
                     } else {
@@ -325,6 +327,7 @@ fun UserProfileSheet(
                             .clip(CircleShape)
                             .background(SurfaceCard)
                             .border(2.dp, AccentGold, CircleShape)
+                            .clickable(enabled = !p.avatarUrl.isNullOrBlank()) { p.avatarUrl?.let { photoViewer = it to p.username } }
                     ) {
                         if (!p.avatarUrl.isNullOrBlank()) {
                             AsyncImage(
