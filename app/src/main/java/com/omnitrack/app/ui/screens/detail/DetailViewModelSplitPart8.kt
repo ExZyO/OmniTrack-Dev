@@ -349,7 +349,14 @@ fun DetailViewModel.unlinkOnlineMetadataFromLocalEpub(onDone: () -> Unit = {}) {
 fun DetailViewModel.unlinkLocalEpub(uri: String) {
     viewModelScope.launch(Dispatchers.IO) {
         val currentId = uiState.value.item?.id?.takeIf { it > 0L } ?: return@launch
-        repository.deleteLocalEpubByUri(uri)
+        val existingRow = repository.getLocalEpubByUri(uri)
+        if (existingRow == null || existingRow.mediaId == currentId || existingRow.mediaId == null) {
+            repository.deleteLocalEpubByUri(uri)
+        }
+        _sharedFallbackLocalEpub.update { current ->
+            if (current[currentId]?.uri == uri) current - currentId else current
+        }
+        attemptedLocalEpubHealKeys.remove("$currentId|$uri")
         val remaining = repository.getLocalEpubsForMediaOnce(currentId)
         val live = repository.getMediaByIdOnce(currentId) ?: return@launch
         val nextUri = remaining.firstOrNull()?.uri

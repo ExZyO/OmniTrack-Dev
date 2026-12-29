@@ -2,6 +2,7 @@ package com.omnitrack.app.data.backup
 
 import android.content.Context
 import com.omnitrack.app.data.db.OmniTrackDatabase
+import com.omnitrack.app.data.localbooks.LocalEpubLinkHealer
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -12,17 +13,19 @@ data class LibraryRepairReport(
     val orphanedSubEntriesCount: Int = 0,
     val brokenLocalArtworkPathsCount: Int = 0,
     val staleCrossMediumGroupsCount: Int = 0,
+    val unindexedLocalEpubLinksCount: Int = 0,
     val sqliteIntegrityOk: Boolean = true,
     val sqliteIntegrityDetail: String = "ok"
 ) {
     val totalFixableIssues: Int
-        get() = orphanedSubEntriesCount + brokenLocalArtworkPathsCount + staleCrossMediumGroupsCount
+        get() = orphanedSubEntriesCount + brokenLocalArtworkPathsCount + staleCrossMediumGroupsCount + unindexedLocalEpubLinksCount
 }
 
 data class LibraryRepairOutcome(
     val removedOrphans: Int,
     val clearedBrokenArtworkPaths: Int,
     val cleanedSingletonGroups: Int,
+    val healedLocalEpubLinks: Int = 0,
     val postScan: LibraryRepairReport
 )
 
@@ -38,7 +41,7 @@ object LibraryRepairEngine {
     }
 
     suspend fun scan(
-        @Suppress("UNUSED_PARAMETER") context: Context,
+        context: Context,
         database: OmniTrackDatabase
     ): LibraryRepairReport = withContext(Dispatchers.IO) {
         val allMedia = database.mediaDao().getAllMediaOnce()
@@ -77,12 +80,17 @@ object LibraryRepairEngine {
             }
         }
 
+        val unindexedLocalEpubs = runCatching {
+            LocalEpubLinkHealer.countHealableMissingLinks(context, database)
+        }.getOrDefault(0)
+
         LibraryRepairReport(
             totalMediaCount = allMedia.size,
             protectedCustomEntries = protectedCustom,
             orphanedSubEntriesCount = orphans,
             brokenLocalArtworkPathsCount = brokenArtwork,
             staleCrossMediumGroupsCount = staleGroups,
+            unindexedLocalEpubLinksCount = unindexedLocalEpubs,
             sqliteIntegrityOk = integrityOk,
             sqliteIntegrityDetail = integrityDetail
         )
@@ -129,6 +137,10 @@ object LibraryRepairEngine {
             }
         }
 
+        val healedLocalEpubLinks = runCatching {
+            LocalEpubLinkHealer.healAllMissingLinks(context, database)
+        }.getOrDefault(0)
+
         runCatching {
             database.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
         }
@@ -138,6 +150,7 @@ object LibraryRepairEngine {
             removedOrphans = removedOrphans,
             clearedBrokenArtworkPaths = clearedArtCount,
             cleanedSingletonGroups = cleanedGroupCount,
+            healedLocalEpubLinks = healedLocalEpubLinks,
             postScan = post
         )
     }

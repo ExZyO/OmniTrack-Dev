@@ -223,11 +223,18 @@ object BackupTaskManager {
         scope.launch {
             try {
                 val outcome = LibraryRepairEngine.runSafeRepair(appCtx, app.database)
-                val fixedTotal = outcome.removedOrphans + outcome.clearedBrokenArtworkPaths + outcome.cleanedSingletonGroups
+                val fixedTotal = outcome.removedOrphans + outcome.clearedBrokenArtworkPaths +
+                    outcome.cleanedSingletonGroups + outcome.healedLocalEpubLinks
                 val summary = if (fixedTotal == 0) {
                     "Library checked — already clean (${outcome.postScan.protectedCustomEntries} custom entries preserved)"
                 } else {
-                    "Cleaned ${outcome.removedOrphans} orphans, ${outcome.clearedBrokenArtworkPaths} broken paths, ${outcome.cleanedSingletonGroups} stale links"
+                    val parts = buildList {
+                        if (outcome.removedOrphans > 0) add("${outcome.removedOrphans} orphans")
+                        if (outcome.clearedBrokenArtworkPaths > 0) add("${outcome.clearedBrokenArtworkPaths} broken paths")
+                        if (outcome.cleanedSingletonGroups > 0) add("${outcome.cleanedSingletonGroups} stale links")
+                        if (outcome.healedLocalEpubLinks > 0) add("${outcome.healedLocalEpubLinks} local EPUB attachments")
+                    }
+                    "Fixed ${parts.joinToString(", ")}"
                 }
                 GlobalSyncStatusManager.finish(SYNC_TASK_ID)
                 _state.value = BackupTaskState(

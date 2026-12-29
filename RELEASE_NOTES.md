@@ -4,6 +4,11 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Missing Attached Local EPUBs Auto-Show & Auto-Heal:**
+  - **Books That Open Now Always Show Their Attached EPUB:** Opening any library book that already has a readable EPUB linked (even when the local books index row was missing or orphaned after a backup restore or folder change) now automatically restores and displays the attached file in the Details page's Local EPUB section.
+  - **Preserves Reading Progress & Handles Shared Files Safely:** Reattaching an unlinked EPUB row preserves all existing reading progress, bookmarks, and chapter position; shared files owned by another live book display without stealing ownership; and intentionally unlinked books are never re-added.
+  - **Automatic Post-Restore & One-Tap Safe Repair Healing:** Restoring a backup now automatically heals missing local EPUB attachments across your library, and the Repair tab in Backup & Restore now reports missing Local EPUB attachments and repairs them all in one tap with Safe Repair.
+
 - **Tracker Session Stability, Sync Banner, Library Grid & Backup Fixes:**
   - **Bangumi, Comick & Trakt Sessions Stay Signed In:** Fixed duplicate back-to-back account verification checks and concurrent refresh races that were burning rotated OAuth refresh tokens and repeatedly kicking you out.
   - **No More White Top Flash on Quick Background Checks:** Short background tasks (like automatic cover checks of a few unreachable covers) no longer flash the white top sync bar across the screen, and automatic passes skip already-dead URLs for the session.
@@ -357,6 +362,11 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Local EPUB Auto-Show & Auto-Heal (`LocalEpubLinkHealer`, `LocalEpubLinkHealerTest`, `DetailViewModel`, `DetailViewModelSplitPart2`, `DetailViewModelSplitPart8`, `OmniBackupManagerPart2`, `LibraryRepairEngine`, `BackupTaskManager`, `BackupRestoreSheet`):**
+  - Added `LocalEpubLinkHealer` with a pure-Kotlin `planLocalEpubLinkHeal` decision engine covering orphaned/unlinked row reassignment (preserving reading progress, locators, and volume metadata), readable-URI row creation (`folderId = item.localEpubFolderId ?: "manual"`), live-owner read-only display fallback without stealing ownership, and zero resurrection of intentionally unlinked entries.
+  - Updated `DetailViewModel.buildLocalEpubFilesFlow` to trigger a one-shot IO heal per `(mediaId, localEpubUri)` when `observeLocalEpubsForMedia` is empty and fall back to read-only shared display when another live entry owns the row; hardened `unlinkLocalEpub` not to delete a `local_epub_files` row owned by a different live `mediaId`.
+  - Wired `LocalEpubLinkHealer.healAllMissingLinks` after backup restore in `OmniBackupManagerPart2`, added `unindexedLocalEpubLinksCount` / `healedLocalEpubLinks` diagnostics and bulk repair to `LibraryRepairEngine`, `BackupTaskManager`, and `BackupRestoreSheet`, and added JVM unit test coverage in `LocalEpubLinkHealerTest`.
 
 - **Tracker Refresh Coalescing, Debounced Sync Banner, Library Sizing, Instant Backup Password Check, Reader & Audiobook Fixes (`TrackerAccountVerifier`, `TrackerAccountsSheet`, `GlobalSyncBanner`, `LibraryCoverPreCacheManager`, `ManageCategoriesScreen`, `ManageCategoriesScreenPart2`, `PreferenceManagerPart1`, `HomeLibraryTabScaffold`, `LibraryGroupHeaderAndBody`, `ChimanewLibrarySheet`, `GroupOptionsSheet`, `BackupRestoreSheet`, `OmniBackupManagerPart2/3`, `AudiobookPlayerCompactBars`, `OmniReaderReadiumBridge`, `OmniReaderScreen`, `OmniReaderLoadedContent`, `ReaderCanvasHost`, `ReaderJumpNavigatorBar`, `ReaderCanvasBlocks`, `ReaderStyledBoxBlock`, `ReaderCanvasDrawHelpers`, `OmniReaderOverlaysHost`, `ReadiumHostHelpers`, `OmniReaderLoadedHelpers`, `ReadiumCanvasHost`, `ReadiumGestureFrameLayout`, `OmniReaderChromeHost`, `ReaderBookInfoScreen`, `CoverCache`, `ArtworkBackdrop`, `MediaRepositoryPart2`, `EasyFixesBatchOneTest`):**
   - Added per-service `verifyWithAutoRefresh` mutex serialization, `failedAccessToken` check inside `refreshMutex` to avoid burning rotated refresh tokens, 15s negative refresh cooldown, truncated refresh error body logging, and `VerificationState.Checking` deduplication in `TrackerAccountsSheet`.

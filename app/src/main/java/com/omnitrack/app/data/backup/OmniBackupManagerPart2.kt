@@ -789,6 +789,12 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
                 pendingRelinks = pendingRelinks,
                 restoreMode = restoreMode
             )
+            runCatching {
+                com.omnitrack.app.data.localbooks.LocalEpubLinkHealer.healAllMissingLinks(
+                    context = context,
+                    database = database
+                )
+            }
         }
 
         val (restoredSettings, restoredCredentials) = restorePrefsAndCredentialsImpl(

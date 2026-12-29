@@ -556,6 +556,8 @@ class DetailViewModel(
     }
 
     internal val siblingEpubCache = java.util.concurrent.ConcurrentHashMap<Long, List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>>()
+    internal val attemptedLocalEpubHealKeys = Collections.synchronizedSet(mutableSetOf<String>())
+    internal val _sharedFallbackLocalEpub = MutableStateFlow<Map<Long, com.omnitrack.app.data.db.entity.LocalEpubFileEntity>>(emptyMap())
     internal val loadedAuxKeys = Collections.synchronizedSet(mutableSetOf<String>())
 
     // Stored StateFlows (Neon review round 2): builders live in split files, fields stay

@@ -461,9 +461,49 @@ internal fun DetailViewModel.buildLocalEpubFilesFlow(): StateFlow<List<com.omnit
         prev?.id?.takeIf { it > 0L } ?: id
     }.distinctUntilChanged().flatMapLatest { activeId ->
         if (activeId > 0L) {
-            repository.observeLocalEpubsForMedia(activeId)
-                .onEach { list -> siblingEpubCache[activeId] = list }
-                .onStart { emit(siblingEpubCache[activeId] ?: emptyList()) }
+            combine(
+                repository.observeLocalEpubsForMedia(activeId)
+                    .onStart { emit(siblingEpubCache[activeId] ?: emptyList()) },
+                uiState.map { state -> state.item?.takeIf { it.id == activeId } }
+                    .distinctUntilChanged { a, b -> a?.id == b?.id && a?.localEpubUri == b?.localEpubUri },
+                _sharedFallbackLocalEpub.map { it[activeId] }.distinctUntilChanged()
+            ) { epubs, activeItem, sharedFallback ->
+                val itemUri = activeItem?.localEpubUri?.trim()?.takeIf { it.isNotBlank() }
+                if (epubs.isNotEmpty()) {
+                    siblingEpubCache[activeId] = epubs
+                    epubs
+                } else if (activeItem != null && itemUri != null) {
+                    val healKey = "${activeItem.id}|$itemUri"
+                    if (attemptedLocalEpubHealKeys.add(healKey)) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val appCtx = runCatching {
+                                com.omnitrack.app.OmniTrackApplication.instance.applicationContext
+                            }.getOrNull() ?: return@launch
+                            val resolved = com.omnitrack.app.data.localbooks.LocalEpubLinkHealer.healForItem(
+                                context = appCtx,
+                                repository = repository,
+                                item = activeItem
+                            )
+                            if (resolved != null && resolved.mediaId != activeItem.id) {
+                                _sharedFallbackLocalEpub.update { current ->
+                                    current + (activeItem.id to resolved)
+                                }
+                            }
+                        }
+                    }
+                    if (sharedFallback != null && sharedFallback.uri == itemUri) {
+                        val fallbackList = listOf(sharedFallback)
+                        siblingEpubCache[activeId] = fallbackList
+                        fallbackList
+                    } else {
+                        siblingEpubCache[activeId] = emptyList()
+                        emptyList()
+                    }
+                } else {
+                    siblingEpubCache[activeId] = emptyList()
+                    emptyList()
+                }
+            }
         } else {
             flowOf(emptyList())
         }

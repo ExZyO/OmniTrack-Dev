@@ -968,6 +968,11 @@ fun BackupRestoreSheet(
                             ok = report.staleCrossMediumGroupsCount == 0
                         )
                         RepairDiagnosticRow(
+                            label = "Local EPUB Attachments",
+                            value = if (report.unindexedLocalEpubLinksCount == 0) "Linked (0 missing)" else "${report.unindexedLocalEpubLinksCount} missing attachment(s)",
+                            ok = report.unindexedLocalEpubLinksCount == 0
+                        )
+                        RepairDiagnosticRow(
                             label = "SQLite Database Integrity",
                             value = if (report.sqliteIntegrityOk) "Healthy (${report.sqliteIntegrityDetail})" else report.sqliteIntegrityDetail,
                             ok = report.sqliteIntegrityOk
