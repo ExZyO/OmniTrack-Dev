@@ -2,7 +2,8 @@ package com.omnitrack.app.ui.screens.detail.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +30,9 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,6 +48,7 @@ import com.omnitrack.app.ui.theme.TextMuted
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DetailAnimeCastSection(
     characters: List<AnimeCharacterItem>,
@@ -56,6 +60,7 @@ fun DetailAnimeCastSection(
 ) {
     if (characters.isEmpty()) return
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var revealedCharIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     Column(
@@ -96,9 +101,26 @@ fun DetailAnimeCastSection(
                         .width(104.dp)
                         .then(
                             if (isSpoilerMasked) {
-                                Modifier.clickable { revealedCharIds = revealedCharIds + item.characterId }
+                                // Spoiler cards: tap or hold only reveals; never open the
+                                // character sheet while masked (would spoil via the sheet).
+                                Modifier.combinedClickable(
+                                    onClick = { revealedCharIds = revealedCharIds + item.characterId },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        revealedCharIds = revealedCharIds + item.characterId
+                                    }
+                                )
                             } else if (onCharacterClick != null) {
-                                Modifier.clickable { onCharacterClick(item) }
+                                // Tap and long-press both open the character sheet.
+                                // combinedClickable cancels on scroll drag, so the
+                                // horizontal cast row still scrolls normally.
+                                Modifier.combinedClickable(
+                                    onClick = { onCharacterClick(item) },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onCharacterClick(item)
+                                    }
+                                )
                             } else {
                                 Modifier
                             }
@@ -161,7 +183,15 @@ fun DetailAnimeCastSection(
                                     .border(2.dp, Color(0xFF000000), CircleShape)
                                     .then(
                                         if (!isSpoilerMasked && onVoiceActorClick != null && item.voiceActorId != null) {
-                                            Modifier.clickable { onVoiceActorClick(item) }
+                                            // VA circle: tap (or hold) opens the voice
+                                            // actor, never the character behind it.
+                                            Modifier.combinedClickable(
+                                                onClick = { onVoiceActorClick(item) },
+                                                onLongClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    onVoiceActorClick(item)
+                                                }
+                                            )
                                         } else {
                                             Modifier
                                         }
