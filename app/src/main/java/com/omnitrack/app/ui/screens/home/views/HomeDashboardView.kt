@@ -183,14 +183,6 @@ fun HomeDashboardView(
     }
     var lastVisibleHeroKey by remember { mutableStateOf<String?>(null) }
     var avoidFirstHeroKeyOnRefresh by remember { mutableStateOf<String?>(null) }
-    val lockedInitialHeroKeyRef = remember(
-        heroSettings.heroSource,
-        heroSettings.heroCategoryMode,
-        heroSettings.slideOrder,
-        heroSettings.heroCategories,
-        heroSettings.heroCustomCategoryIds,
-        selectedCategory
-    ) { mutableStateOf<String?>(null) }
     var lastHandledRefreshNonce by remember { mutableIntStateOf(0) }
     var localRefreshing by remember { mutableStateOf(false) }
 
@@ -208,6 +200,14 @@ fun HomeDashboardView(
     LaunchedEffect(heroSettings.defaultCategory) {
         selectedCategory = heroSettings.defaultCategory
     }
+    val lockedInitialHeroKeyRef = remember(
+        heroSettings.heroSource,
+        heroSettings.heroCategoryMode,
+        heroSettings.slideOrder,
+        heroSettings.heroCategories,
+        heroSettings.heroCustomCategoryIds,
+        selectedCategory
+    ) { mutableStateOf<String?>(null) }
     val visibleHomeAddonRails = remember(homeAddonRails, selectedCategory, catalogAddonsSettings.disabledHomeAddonRailIds) {
         homeAddonRails.filter { rail ->
             rail.showOnHome &&
