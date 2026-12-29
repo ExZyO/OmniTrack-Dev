@@ -400,13 +400,17 @@ internal fun MultiTrackerExtrasAndDangerSection(
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("HARDCOVER EXTRAS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary, letterSpacing = 0.8.sp)
-                val hcPrivate = curOverride.isPrivate == true
+                val hcOverrides = remember(localItem.trackerOverridesJson) {
+                    TrackerMetadataCodec.decodeOverrides(localItem.trackerOverridesJson)
+                }
+                val hcOverride = hcOverrides["HARDCOVER"] ?: TrackerOverrideConfig()
+                val hcPrivate = hcOverride.isPrivate == true
                 TrackerToggleRow(
                     label = "Private Shelf Entry",
                     checked = hcPrivate,
                     onToggle = { v ->
-                        val nextOv = curOverride.copy(isPrivate = v)
-                        val nextMap = overridesMap.toMutableMap().apply { put("HARDCOVER", nextOv) }
+                        val nextOv = hcOverride.copy(isPrivate = v)
+                        val nextMap = hcOverrides.toMutableMap().apply { put("HARDCOVER", nextOv) }
                         commitLocalUpdate(
                             localItem.copy(trackerOverridesJson = TrackerMetadataCodec.encodeOverrides(nextMap))
                         )

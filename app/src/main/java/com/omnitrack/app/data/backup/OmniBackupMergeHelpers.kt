@@ -26,7 +26,7 @@ internal data class BackupDumpPresence(
     val hasAudiobookBookmarks: Boolean = false
 )
 
-internal fun prescanBackupDumpImpl(
+internal suspend fun prescanBackupDumpImpl(
     dbFileToRestore: File,
     json: Json
 ): BackupDumpPresence {
