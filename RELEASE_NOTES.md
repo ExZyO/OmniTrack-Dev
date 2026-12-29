@@ -4,6 +4,8 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Internal Code Organization Pass (No User-Facing Changes):** Renamed 66 internal source files to descriptive names with zero behaviour or visual changes.
+
 - **Continuous Chapter Scroll Disabled in Readium Mode (Native Only):**
   - **Native-Only Continuous Scroll:** Removed and disabled **Continuous Chapter Scroll** while using the **Readium** reader engine (where chapters load individually) and added a clear **Native only** tag next to the Continuous Scroll toggle in **Reader Settings**, the in-reader **Typography & Reading** menu, the bottom bar, and the 3-dot overflow menu. Tapping it in Readium shows a quick notice that it is Native reader only, while switching back to Native mode restores your saved setting automatically.
 
@@ -425,6 +427,8 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Pure Semantic Rename Pass (66 legacy `PartN`/`Types1-2` files):** Executed pure `git mv` renames (100% byte-identical contents, zero symbol or behaviour changes) across `artwork`, `backup`, `enrichment`, `fanfic`, `localbooks`, `preferences`, `repository`, `search`, `sync`, `detail`, `home`, and `settings` so zero legacy numbered `PartN` / `Types1-2` split filenames remain.
 
 - **Disable Continuous Chapter Scroll in Readium Mode + Native-Only Badge (`ReadiumCanvasHost`, `ReadiumGestureFrameLayout`, `OmniReaderChromeHost`, `ReaderOverlayControls`, `OmniReaderLoadedContent`, `OmniReaderOverlaysHost`, `ReaderTypographySheet`, `ReaderSettingsScreen`, `SettingsDeepSearchCatalog`):**
   - Removed `continuousScrollEnabled` and continuous-edge auto-cross tracking from `ReadiumCanvasHost` and `ReadiumGestureFrameLayout` so Readium strictly follows `chapterPullToSwitch` and `chapterSwipeToSwitch`.
