@@ -396,6 +396,7 @@ fun OmniReaderScreen(
         matchText: String,
         scrollOffsetPx: Int = 0,
         locatorJson: String? = null,
+        isBookmarkJump: Boolean = false,
         onRepair: suspend (resolvedCh: Int, resolvedBlk: Int, startOff: Int, endOff: Int, title: String) -> Unit
     ) {
         val s = session ?: return
@@ -412,6 +413,7 @@ fun OmniReaderScreen(
         }
         ui.activeSelection = null
         ui.activeJumpJob?.cancel()
+        if (isBookmarkJump) ui.flashJumpBlock = null
         ui.activeJumpJob = performNativeAnnotationJumpAndRepair(
             scope = scope,
             session = s,
@@ -426,16 +428,16 @@ fun OmniReaderScreen(
             continuousLeadingOffset = continuousLeadingOffset,
             locatorJson = locatorJson,
             compiledReplaceRules = compiledReplaceRules,
+            isBookmarkJump = isBookmarkJump,
             onFlashJumpBlock = { ui.flashJumpBlock = it },
-            onApplyLoadedChapter = { chIdx, loaded, destBlk ->
+            onApplyLoadedChapter = { chIdx, loaded, destBlk, destOffsetPx ->
                 continuousResetNonce++
                 continuousLeadingOffset = 0
-                val centerOff = centeredScrollOffsetForList(listState)
                 currentChapterIndex = chIdx
                 currentChapter = loaded
                 pendingScrollToBottom = false
                 pendingBlockScrollIndex = destBlk
-                pendingBlockScrollOffset = centerOff
+                pendingBlockScrollOffset = destOffsetPx
                 scrollTriggerNonce++
             },
             onFallbackNavigate = { base, blk, offPx ->
@@ -873,8 +875,8 @@ fun OmniReaderScreen(
                         navigateToChapter(targetIdx, blkIdx, offPx, toBottom)
                     },
                     onNavigateToTocNode = { node -> navigateToTocNode(node) },
-                    onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, offPx, locJson, onRepair ->
-                        jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, offPx, locJson, onRepair)
+                    onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, offPx, locJson, isBm, onRepair ->
+                        jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, offPx, locJson, isBm, onRepair)
                     },
                     onRecordCurrentPositionInHistory = { recordCurrentPositionInHistory() },
                     onLinkClick = { href, label, anchor ->

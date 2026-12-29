@@ -414,7 +414,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
     onScrubTargetChapterLoaded: (targetCh: Int, targetBlk: Int, loaded: ParsedChapterContent) -> Unit,
     onNavigateToChapter: (targetIdx: Int, blockIdx: Int, scrollOffsetPx: Int, scrollToBottom: Boolean) -> Unit,
     onNavigateToTocNode: (EpubTocNode) -> Unit,
-    onJumpToAnnotationAndRepair: (Int, Int, String, Int, String?, suspend (Int, Int, Int, Int, String) -> Unit) -> Unit,
+    onJumpToAnnotationAndRepair: (Int, Int, String, Int, String?, Boolean, suspend (Int, Int, Int, Int, String) -> Unit) -> Unit,
     onRecordCurrentPositionInHistory: () -> Unit,
     onLinkClick: (String, String, Offset) -> Unit,
     onLinkClickInChapter: ((chapterIndex: Int, href: String, label: String, anchorOffset: Offset) -> Unit)? = null,
@@ -1039,7 +1039,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
             }
         },
         onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, onRepair ->
-            onJumpToAnnotationAndRepair(chIdx, blkIdx, matchText, 0, null, onRepair)
+            onJumpToAnnotationAndRepair(chIdx, blkIdx, matchText, 0, null, false, onRepair)
         },
         onJumpToSearchHitTable = { hitIdx, table, cleanQ, caseSens, whole, totalCh, titles ->
             if (readiumEnabled) {
@@ -1205,18 +1205,19 @@ internal fun BoxScope.OmniReaderLoadedContent(
                     originScrollOffsetPx = origOff
                 )
             )
-            onJumpToAnnotationAndRepair(bm.chapterIndex, bm.blockIndex, bm.snippet, bm.scrollOffsetPx, bm.locatorJson) { chIdx, blkIdx, _, _, title ->
+            onJumpToAnnotationAndRepair(bm.chapterIndex, bm.blockIndex, bm.snippet, bm.scrollOffsetPx, bm.locatorJson, true) { chIdx, blkIdx, _, _, title ->
+                val keptOffset = if (chIdx == bm.chapterIndex && blkIdx == bm.blockIndex) bm.scrollOffsetPx else 0
                 val cur = activeJumpSessionProvider()
                 if (cur != null && cur.mode == ReaderJumpMode.BOOKMARKS && idx in cur.targets.indices) {
                     val updated = cur.targets.toMutableList()
-                    updated[idx] = updated[idx].copy(chapterIndex = chIdx, blockIndex = blkIdx, scrollOffsetPx = 0)
+                    updated[idx] = updated[idx].copy(chapterIndex = chIdx, blockIndex = blkIdx, scrollOffsetPx = keptOffset)
                     onActiveJumpSessionChange(cur.copy(targets = updated))
                 }
                 repository.insertReaderBookmark(
                     bm.copy(
                         chapterIndex = chIdx,
                         blockIndex = blkIdx,
-                        scrollOffsetPx = 0,
+                        scrollOffsetPx = keptOffset,
                         chapterTitle = title
                     )
                 )
@@ -1294,7 +1295,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                     originScrollOffsetPx = origOff
                 )
             )
-            onJumpToAnnotationAndRepair(hl.chapterIndex, hl.blockIndex, hl.selectedText, 0, hl.locatorJson) { chIdx, blkIdx, sOff, eOff, title ->
+            onJumpToAnnotationAndRepair(hl.chapterIndex, hl.blockIndex, hl.selectedText, 0, hl.locatorJson, false) { chIdx, blkIdx, sOff, eOff, title ->
                 val cur = activeJumpSessionProvider()
                 if (cur != null && cur.mode == mode && idx in cur.targets.indices) {
                     val updated = cur.targets.toMutableList()

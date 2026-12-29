@@ -101,6 +101,7 @@ fun ManageCategoriesScreen(
 
     var activeTab by remember { mutableIntStateOf(0) } // 0 = Media Types, 1 = Categories, 2 = Folders (Groups)
     var sortGroupsAZ by remember { mutableStateOf(true) }
+    var categoriesSortScrollNonce by remember { mutableIntStateOf(0) }
     var showNewGroupInput by remember { mutableStateOf(false) }
     var newGroupName by remember { mutableStateOf("") }
     val currentMediaTabs = remember { mutableStateListOf<MediaTabKey>() }
@@ -165,6 +166,12 @@ fun ManageCategoriesScreen(
 
     val lazyListState = rememberLazyListState()
     val groupsListState = rememberLazyListState()
+    LaunchedEffect(categoriesSortScrollNonce) {
+        if (categoriesSortScrollNonce > 0) {
+            kotlinx.coroutines.yield()
+            lazyListState.scrollToItem(0)
+        }
+    }
     val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
         val fromIdx = currentCategories.indexOfFirst { it.id == from.key }
         val toIdx = currentCategories.indexOfFirst { it.id == to.key }
@@ -274,10 +281,10 @@ fun ManageCategoriesScreen(
                                     val sorted = currentCategories.sortedBy { it.name.lowercase() }
                                     currentCategories.clear()
                                     currentCategories.addAll(sorted)
+                                    categoriesSortScrollNonce++
                                     coroutineScope.launch {
                                         val persisted = sorted.mapIndexed { order, c -> c.copy(orderIndex = order) }
                                         repository.insertAllCategories(persisted)
-                                        lazyListState.scrollToItem(0)
                                         Toast.makeText(context, "Sorted categories A–Z", Toast.LENGTH_SHORT).show()
                                     }
                                 }
@@ -330,7 +337,6 @@ fun ManageCategoriesScreen(
                             .clip(RoundedCornerShape(6.dp))
                             .clickable {
                                 sortGroupsAZ = !sortGroupsAZ
-                                coroutineScope.launch { groupsListState.scrollToItem(0) }
                                 Toast.makeText(
                                     context,
                                     if (sortGroupsAZ) "Sorting folders A–Z" else "Sorting folders by recent",

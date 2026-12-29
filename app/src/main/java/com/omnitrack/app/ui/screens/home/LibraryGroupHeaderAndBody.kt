@@ -1,6 +1,7 @@
 package com.omnitrack.app.ui.screens.home
 
 import android.content.res.Configuration
+import kotlin.math.roundToInt
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -188,7 +189,7 @@ internal fun LibraryGroupBodyContent(
                 isLandscape -> effectiveSettings.landscapeColumns.coerceIn(4, 8)
                 effectiveSettings.portraitColumns > 0 -> effectiveSettings.portraitColumns.coerceIn(2, 6)
                 // Auto (0): derive from Card Width like the main library grid.
-                else -> (configuration.screenWidthDp / posterStyle.widthDp).coerceAtLeast(2)
+                else -> ((configuration.screenWidthDp - 28f) / (posterStyle.widthDp + 8f)).roundToInt().coerceIn(2, 6)
             }
             val isDense = cols >= 5
             LazyVerticalGrid(

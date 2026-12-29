@@ -354,7 +354,9 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
     skipSavedHighlightFills: Boolean = false,
     isDarkCanvas: Boolean = true,
     textMeasurer: TextMeasurer? = null,
-    dynamicBgCache: DynamicTextBgLayoutCache? = null
+    dynamicBgCache: DynamicTextBgLayoutCache? = null,
+    searchMatchRanges: List<IntRange> = emptyList(),
+    searchPrimaryRange: IntRange? = null
 ) {
     if (textLength <= 0 || layout.lineCount <= 0) return
     val cornerRadiusPx = 4.dp.toPx()
@@ -378,6 +380,7 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
         val hlColor = Color(resolveRenderHighlightColorArgb(hl.entity.colorArgb, hasNote, isDarkCanvas))
         val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
         when (style) {
+            "NOTE" -> Unit // Pure Note-only annotation: clean warm-gold note underline only, no highlight fill
             "UNDERLINE" -> if (!skipSavedHighlightFills) {
                 if (hasNote) {
                     drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = 0.30f), cornerRadiusPx, padHPx, padVPx)
@@ -422,6 +425,22 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
             else -> if (!skipSavedHighlightFills) {
                 drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = 2.2.dp.toPx())
             }
+        }
+    }
+
+    // 1C. Search match highlights drawn strictly in Canvas behind text (zero AnnotatedString
+    // mutation, guaranteeing 0.0px line-break / justification reflow when searching or pressing Back).
+    if (searchMatchRanges.isNotEmpty()) {
+        for (i in searchMatchRanges.indices) {
+            val r = searchMatchRanges[i]
+            val s = (r.first + offsetShift).coerceIn(0, textLength)
+            val e = (r.last + 1 + offsetShift).coerceIn(s, textLength)
+            if (e <= s) continue
+            val isActive = searchPrimaryRange != null &&
+                r.first <= searchPrimaryRange.last &&
+                r.last >= searchPrimaryRange.first
+            val bgColor = if (isActive) SEARCH_MATCH_ACTIVE_GOLD else SEARCH_MATCH_SECONDARY_GOLD
+            drawPerLineRoundedHighlight(layout, s, e, bgColor, cornerRadiusPx, padHPx, padVPx)
         }
     }
 
@@ -943,6 +962,7 @@ internal fun buildParagraphAnnotatedString(
                         end = e
                     )
                 }
+                "NOTE" -> Unit // Pure Note-only annotation: warm-gold underline only, no background fill
                 "WAVY" -> if (hasNote) {
                     fillLayers.add(HighlightFillLayer(s, e, resolvedArgb, 0.30f))
                 }
@@ -961,35 +981,6 @@ internal fun buildParagraphAnnotatedString(
                 start = seg.start,
                 end = seg.end
             )
-        }
-
-        val sq = searchHighlightQuery?.trim().orEmpty()
-        if (sq.isNotEmpty()) {
-            val bodyStart = offsetShift
-            ReaderAnnotationLocator.findSearchMatchesInText(
-                text = block.text,
-                query = sq,
-                caseSensitive = searchCaseSensitive,
-                wholeWord = searchWholeWord
-            ).forEach { r ->
-                val s = (r.first + bodyStart).coerceIn(0, fullText.length)
-                val e = (r.last + 1 + bodyStart).coerceIn(s, fullText.length)
-                if (e > s) {
-                    val isActive = searchPrimaryRange != null &&
-                        r.first <= searchPrimaryRange.last &&
-                        r.last >= searchPrimaryRange.first
-                    addStyle(
-                        if (isActive) SpanStyle(
-                            background = SEARCH_MATCH_ACTIVE_GOLD,
-                            color = Color.White
-                        ) else SpanStyle(
-                            background = SEARCH_MATCH_SECONDARY_GOLD
-                        ),
-                        start = s,
-                        end = e
-                    )
-                }
-            }
         }
     }
 }

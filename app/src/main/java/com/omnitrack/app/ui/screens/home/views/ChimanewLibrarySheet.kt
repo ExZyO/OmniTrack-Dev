@@ -1,6 +1,7 @@
 package com.omnitrack.app.ui.screens.home.views
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -630,66 +631,78 @@ fun ChimanewLibrarySheet(
                             }
                         }
 
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                        if (settings.displayMode != LibraryDisplayMode.LIST) {
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
 
-                        // Portrait Grid Size Slider (Auto = 0 or 2..6 columns)
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Items per row (Portrait)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    text = if (settings.portraitColumns == 0) "Auto" else "${settings.portraitColumns} per row",
-                                    color = AccentGold,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
+                            // Portrait Grid Size Slider (Auto = 0 or 2..6 columns) — buffered draft prevents drag lag/drop
+                            var draftPortraitPos by remember(settings.portraitColumns) {
+                                mutableFloatStateOf(if (settings.portraitColumns == 0) 0f else (settings.portraitColumns - 1).toFloat())
+                            }
+                            val previewPortraitCols = draftPortraitPos.roundToInt().coerceIn(0, 5).let { if (it == 0) 0 else it + 1 }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Items per row (Portrait)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = if (previewPortraitCols == 0) "Auto" else "$previewPortraitCols per row",
+                                        color = AccentGold,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Slider(
+                                    value = draftPortraitPos,
+                                    onValueChange = { draftPortraitPos = it },
+                                    onValueChangeFinished = {
+                                        val step = draftPortraitPos.roundToInt().coerceIn(0, 5)
+                                        val cols = if (step == 0) 0 else step + 1
+                                        onSetPortraitColumns(cols)
+                                    },
+                                    valueRange = 0f..5f,
+                                    steps = 4,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = AccentGold,
+                                        activeTrackColor = AccentGold,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                                    )
                                 )
                             }
-                            val sliderPos = if (settings.portraitColumns == 0) 0f else (settings.portraitColumns - 1).toFloat()
-                            Slider(
-                                value = sliderPos,
-                                onValueChange = { raw ->
-                                    val step = raw.roundToInt().coerceIn(0, 5)
-                                    val cols = if (step == 0) 0 else step + 1
-                                    onSetPortraitColumns(cols)
-                                },
-                                valueRange = 0f..5f,
-                                steps = 4,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = AccentGold,
-                                    activeTrackColor = AccentGold,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.16f)
-                                )
-                            )
-                        }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Items per row (Landscape / Tablet)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    text = "${settings.landscapeColumns} per row",
-                                    color = AccentGold,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
+                            var draftLandscapeCols by remember(settings.landscapeColumns) {
+                                mutableFloatStateOf(settings.landscapeColumns.toFloat())
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Items per row (Landscape / Tablet)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = "${draftLandscapeCols.roundToInt().coerceIn(4, 8)} per row",
+                                        color = AccentGold,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Slider(
+                                    value = draftLandscapeCols,
+                                    onValueChange = { draftLandscapeCols = it },
+                                    onValueChangeFinished = {
+                                        onSetLandscapeColumns(draftLandscapeCols.roundToInt().coerceIn(4, 8))
+                                    },
+                                    valueRange = 4f..8f,
+                                    steps = 3,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = AccentGold,
+                                        activeTrackColor = AccentGold,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                                    )
                                 )
                             }
-                            Slider(
-                                value = settings.landscapeColumns.toFloat(),
-                                onValueChange = { onSetLandscapeColumns(it.roundToInt().coerceIn(4, 8)) },
-                                valueRange = 4f..8f,
-                                steps = 3,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = AccentGold,
-                                    activeTrackColor = AccentGold,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.16f)
-                                )
-                            )
                         }
 
                         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
@@ -842,16 +855,20 @@ fun ChimanewLibrarySheet(
                         }
 
                         if (defMode != LibraryDisplayMode.LIST) {
+                            var draftGroupPortrait by remember(groupGlobalDefaults.portraitColumns) {
+                                mutableFloatStateOf(groupGlobalDefaults.portraitColumns.toFloat())
+                            }
                             Text(
-                                text = "Portrait Columns: ${groupGlobalDefaults.portraitColumns}",
+                                text = "Portrait Columns: ${draftGroupPortrait.roundToInt().coerceIn(2, 6)}",
                                 color = TextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium
                             )
                             Slider(
-                                value = groupGlobalDefaults.portraitColumns.toFloat(),
-                                onValueChange = { raw ->
-                                    val col = kotlin.math.round(raw).toInt().coerceIn(2, 6)
+                                value = draftGroupPortrait,
+                                onValueChange = { draftGroupPortrait = it },
+                                onValueChangeFinished = {
+                                    val col = draftGroupPortrait.roundToInt().coerceIn(2, 6)
                                     onUpdateGroupGlobalDefaults { it.copy(portraitColumns = col) }
                                 },
                                 valueRange = 2f..6f,
@@ -862,16 +879,20 @@ fun ChimanewLibrarySheet(
                                     inactiveTrackColor = Color.White.copy(alpha = 0.16f)
                                 )
                             )
+                            var draftGroupLandscape by remember(groupGlobalDefaults.landscapeColumns) {
+                                mutableFloatStateOf(groupGlobalDefaults.landscapeColumns.toFloat())
+                            }
                             Text(
-                                text = "Landscape Columns: ${groupGlobalDefaults.landscapeColumns}",
+                                text = "Landscape Columns: ${draftGroupLandscape.roundToInt().coerceIn(4, 8)}",
                                 color = TextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium
                             )
                             Slider(
-                                value = groupGlobalDefaults.landscapeColumns.toFloat(),
-                                onValueChange = { raw ->
-                                    val col = kotlin.math.round(raw).toInt().coerceIn(4, 8)
+                                value = draftGroupLandscape,
+                                onValueChange = { draftGroupLandscape = it },
+                                onValueChangeFinished = {
+                                    val col = draftGroupLandscape.roundToInt().coerceIn(4, 8)
                                     onUpdateGroupGlobalDefaults { it.copy(landscapeColumns = col) }
                                 },
                                 valueRange = 4f..8f,
@@ -981,30 +1002,6 @@ fun ChimanewLibrarySheet(
                             checked = settings.groupAnimeSeasonsInLibrary,
                             onCheckedChange = { onToggleOverlay("GROUP_ANIME_SEASONS", it) }
                         )
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onOpenManageCategories()
-                                }
-                                .padding(vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Manage & Reorder Categories",
-                                color = AccentGold,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                tint = AccentGold,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
                     }
                 }
             }

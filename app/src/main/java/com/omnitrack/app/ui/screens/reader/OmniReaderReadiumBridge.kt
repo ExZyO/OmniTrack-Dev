@@ -1313,8 +1313,9 @@ internal fun performNativeAnnotationJumpAndRepair(
     continuousLeadingOffset: Int = 0,
     locatorJson: String? = null,
     compiledReplaceRules: List<CompiledReplaceRule> = emptyList(),
+    isBookmarkJump: Boolean = false,
     onFlashJumpBlock: (Pair<Int, Int>) -> Unit,
-    onApplyLoadedChapter: (chIdx: Int, loaded: ParsedChapterContent, destBlk: Int) -> Unit,
+    onApplyLoadedChapter: (chIdx: Int, loaded: ParsedChapterContent, destBlk: Int, destOffsetPx: Int) -> Unit,
     onFallbackNavigate: (base: Int, blockIdx: Int, scrollOffsetPx: Int) -> Unit,
     onRepair: suspend (resolvedCh: Int, resolvedBlk: Int, startOff: Int, endOff: Int, title: String) -> Unit
 ): Job {
@@ -1330,10 +1331,18 @@ internal fun performNativeAnnotationJumpAndRepair(
         val normHint = ReaderAnnotationLocator.normalizeForProbeMatch(hintText)
         val normProbeHead = ReaderAnnotationLocator.normalizeForProbeMatch(probe).take(16)
         val needsUnanchoredLocate = blockIdx == 0 && (moonPosHint != null || scrollOffsetPx > 120) && probe.length >= 3
-        if (!needsUnanchoredLocate && (probe.length < 3 || (normProbeHead.isNotEmpty() && normHint.contains(normProbeHead, ignoreCase = true)))) {
-            onFlashJumpBlock(base to safeHint)
-            val centerOff = centeredScrollOffsetForList(listState)
-            return scope.launch { listState.scrollToItem(lead + safeHint, centerOff) }
+        val exactNativeBookmark = isBookmarkJump && !needsUnanchoredLocate && (
+            probe.length < 3 ||
+                normProbeHead.isEmpty() ||
+                normHint.contains(normProbeHead, ignoreCase = true) ||
+                blockIdx > 0
+            )
+        if (exactNativeBookmark || (!needsUnanchoredLocate && (probe.length < 3 || (normProbeHead.isNotEmpty() && normHint.contains(normProbeHead, ignoreCase = true))))) {
+            if (!isBookmarkJump) {
+                onFlashJumpBlock(base to safeHint)
+            }
+            val targetOffset = if (isBookmarkJump) scrollOffsetPx.coerceAtLeast(0) else centeredScrollOffsetForList(listState)
+            return scope.launch { listState.scrollToItem(lead + safeHint, targetOffset) }
         }
         val directLoc = ReaderAnnotationLocator.locateInBlocks(
             blocks = activeCh.blocks,
@@ -1343,10 +1352,16 @@ internal fun performNativeAnnotationJumpAndRepair(
         )
         if (directLoc != null) {
             val safeBlk = directLoc.blockIndex.coerceIn(0, activeCh.blocks.lastIndex)
-            onFlashJumpBlock(base to safeBlk)
-            val centerOff = centeredScrollOffsetForList(listState)
+            if (!isBookmarkJump) {
+                onFlashJumpBlock(base to safeBlk)
+            }
+            val targetOffset = if (isBookmarkJump) {
+                if (safeBlk == blockIdx) scrollOffsetPx.coerceAtLeast(0) else 0
+            } else {
+                centeredScrollOffsetForList(listState)
+            }
             return scope.launch {
-                listState.scrollToItem(lead + safeBlk, centerOff)
+                listState.scrollToItem(lead + safeBlk, targetOffset)
                 launch(Dispatchers.IO) {
                     runCatching { onRepair(base, safeBlk, directLoc.startOffset, directLoc.endOffset, activeCh.title) }
                 }
@@ -1354,6 +1369,18 @@ internal fun performNativeAnnotationJumpAndRepair(
         }
     }
     return scope.launch {
+        if (isBookmarkJump && blockIdx > 0 && moonPosHint == null) {
+            val loaded = withContext(Dispatchers.Default) { session.loadChapter(base) }
+            val safeDest = blockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+            val hintText = ReaderAnnotationLocator.blockPlainText(loaded.blocks[safeDest], compiledReplaceRules).orEmpty()
+            val normHint = ReaderAnnotationLocator.normalizeForProbeMatch(hintText)
+            val normProbeHead = ReaderAnnotationLocator.normalizeForProbeMatch(probe).take(16)
+            if (probe.length < 3 || normProbeHead.isEmpty() || normHint.contains(normProbeHead, ignoreCase = true)) {
+                onApplyLoadedChapter(base, loaded, safeDest, scrollOffsetPx.coerceAtLeast(0))
+                launch(Dispatchers.IO) { session.prefetchAdjacent(base) }
+                return@launch
+            }
+        }
         if (probe.length >= 3) {
             val resolved = withContext(Dispatchers.Default) {
                 val baseLoaded = session.loadChapter(base)
@@ -1434,8 +1461,15 @@ internal fun performNativeAnnotationJumpAndRepair(
                 val (candCh, loaded, loc) = resolved
                 AppLogger.d("ReaderJump", "Jump ch=$chapterIdx blk=$blockIdx probe='${probe.take(28)}' -> resolvedCh=$candCh blk=${loc.blockIndex}")
                 val safeDest = loc.blockIndex.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
-                onApplyLoadedChapter(candCh, loaded, safeDest)
-                onFlashJumpBlock(candCh to safeDest)
+                val destOffsetPx = if (isBookmarkJump) {
+                    if (candCh == base && safeDest == blockIdx) scrollOffsetPx.coerceAtLeast(0) else 0
+                } else {
+                    centeredScrollOffsetForList(listState)
+                }
+                onApplyLoadedChapter(candCh, loaded, safeDest, destOffsetPx)
+                if (!isBookmarkJump) {
+                    onFlashJumpBlock(candCh to safeDest)
+                }
                 launch(Dispatchers.IO) {
                     runCatching { onRepair(candCh, safeDest, loc.startOffset, loc.endOffset, loaded.title) }
                     session.prefetchAdjacent(candCh)
@@ -1444,7 +1478,9 @@ internal fun performNativeAnnotationJumpAndRepair(
             }
         }
         AppLogger.d("ReaderJump", "Jump fallback ch=$base blk=$blockIdx probe='${probe.take(28)}'")
-        onFlashJumpBlock(base to blockIdx)
+        if (!isBookmarkJump) {
+            onFlashJumpBlock(base to blockIdx)
+        }
         onFallbackNavigate(base, blockIdx, if (blockIdx == 0 && scrollOffsetPx > 120) 0 else scrollOffsetPx)
     }
 }

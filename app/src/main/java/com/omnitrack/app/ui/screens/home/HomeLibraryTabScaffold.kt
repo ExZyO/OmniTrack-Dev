@@ -1,6 +1,7 @@
 package com.omnitrack.app.ui.screens.home
 
 import androidx.compose.animation.AnimatedVisibility
+import kotlin.math.roundToInt
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -863,7 +864,7 @@ internal fun LibraryTabScaffoldContent(
                     posterStyle.isLandscape -> if (isLandscapeScreen) 2 else 1
                     isLandscapeScreen -> libSettings.landscapeColumns.coerceIn(4, 8)
                     libSettings.portraitColumns > 0 -> libSettings.portraitColumns.coerceIn(2, 6)
-                    else -> (maxWidth / posterStyle.widthDp.dp).toInt().coerceAtLeast(2)
+                    else -> ((maxWidth - 28.dp) / (posterStyle.widthDp.dp + 8.dp)).roundToInt().coerceIn(2, 6)
                 }
                 val isDense = resolvedCols >= 4 && !posterStyle.isLandscape
                 val groupById = remember(allLibraryGroups) { allLibraryGroups.associateBy { it.id } }

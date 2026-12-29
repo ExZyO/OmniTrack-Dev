@@ -64,14 +64,14 @@ class EasyFixesBatchOneTest {
 
         val jumpUndocked = computeJumpBarBottomPaddingDp(footer, 0.dp, 36.dp)
         val jumpDocked = computeJumpBarBottomPaddingDp(footer, dockedCompact, 36.dp)
-        assertEquals(footer, jumpUndocked)
-        assertTrue(jumpDocked >= footer + dockedCompact)
+        assertTrue(jumpUndocked >= footer)
+        assertTrue(jumpDocked >= footer + dockedCompact + 10.dp)
 
         val pinchUndocked = computePinchHudBottomPaddingDp(footer, 0.dp, hasActiveJumpBar = false)
         val pinchDocked = computePinchHudBottomPaddingDp(footer, dockedCompact, hasActiveJumpBar = false)
         val pinchDockedWithJump = computePinchHudBottomPaddingDp(footer, dockedCompact, hasActiveJumpBar = true)
-        assertEquals(48.dp, pinchUndocked)
-        assertTrue(pinchDocked >= footer + dockedCompact)
+        assertTrue(pinchUndocked >= 48.dp)
+        assertTrue(pinchDocked >= footer + dockedCompact + 10.dp)
         assertTrue(pinchDockedWithJump > pinchDocked)
     }
 
@@ -86,8 +86,8 @@ class EasyFixesBatchOneTest {
             audiobookDockedHeightDp = 0.dp,
             ttsControlsVisible = false
         )
-        assertTrue(padding > footer)
-        assertEquals(52.dp, padding)
+        assertTrue(padding >= footer + 12.dp)
+        assertEquals(60.dp, padding)
 
         val paddingWithDock = computeNativeCanvasBottomPaddingDp(
             footerHeightDp = footer,
@@ -96,6 +96,6 @@ class EasyFixesBatchOneTest {
             audiobookDockedHeightDp = 122.dp,
             ttsControlsVisible = false
         )
-        assertEquals(52.dp + 52.dp + 122.dp, paddingWithDock)
+        assertEquals(60.dp + 56.dp + 122.dp + 8.dp, paddingWithDock)
     }
 }

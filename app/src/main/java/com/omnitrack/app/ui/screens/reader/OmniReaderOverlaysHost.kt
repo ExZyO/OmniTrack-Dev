@@ -133,6 +133,7 @@ fun OmniReaderOverlaysHost(
     onSelectionDismissed: () -> Unit = {},
     onSelectParagraphOverride: (() -> Unit)? = null
 ) {
+    val resolvedCoverModel = resolveReaderCinematicCoverModel(mediaItem, activeSession.coverPath)
     // Floating In-Place 3-Tier Selection Toolbar (hidden while dragging handles for clear visibility!)
     if (activeSelection != null && !hideSelectionToolbar) {
         val curSel = activeSelection
@@ -240,13 +241,20 @@ fun OmniReaderOverlaysHost(
                 }
             },
             onSaveNote = { startOff, endOff, slice, style, colorArgb, noteText, imagePath, applyEverywhere ->
+                // Creating a fresh Note on unhighlighted text uses style = "NOTE" (clean underline only,
+                // no colored highlight fill); adding a note to an existing highlight keeps its highlight style.
+                val effectiveNoteStyle = if (curSel.sourceHighlight == null && curSel.existingHighlight == null) {
+                    "NOTE"
+                } else {
+                    style
+                }
                 val resolved = resolveSelectionHighlightSave(
                     selection = curSel,
                     epubUri = epubUri,
                     chapterIndex = curSel.chapterIndexOverride.takeIf { it >= 0 } ?: currentChapterIndex,
                     chapterTitle = activeChapter.title,
                     overallProgressFraction = overallProgressFraction,
-                    style = style,
+                    style = effectiveNoteStyle,
                     colorArgb = colorArgb,
                     startOffsetOverride = startOff,
                     endOffsetOverride = endOff,
@@ -427,7 +435,8 @@ fun OmniReaderOverlaysHost(
             onOpenDetailsPage = if (mediaId > 0L && onOpenDetails != null) {
                 { onShowBookInfoChange(false); onOpenDetails(mediaId) }
             } else null,
-            onDismiss = { onShowBookInfoChange(false) }
+            onDismiss = { onShowBookInfoChange(false) },
+            coverModelOverride = resolvedCoverModel
         )
     }
 
@@ -435,7 +444,7 @@ fun OmniReaderOverlaysHost(
     if (navOverlayInitialTab != null) {
         ReaderNavigationScreen(
             bookTitle = activeSession.title,
-            coverModel = activeSession.coverPath,
+            coverModel = resolvedCoverModel,
             initialTab = navOverlayInitialTab,
             tocTree = activeSession.tocTree,
             currentChapterIndex = currentChapterIndex,
@@ -500,7 +509,7 @@ fun OmniReaderOverlaysHost(
     if (showSearch) {
         val (effectiveMmapStore, rulesAlreadyApplied) = activeSession.getEffectiveTextMmapStore(compiledReplaceRules)
         ReaderSearchScreen(
-            coverModel = activeSession.coverPath,
+            coverModel = resolvedCoverModel,
             bookIndex = bookIndex,
             indexProgress = indexProgress,
             currentChapter = activeChapter,
@@ -536,7 +545,7 @@ fun OmniReaderOverlaysHost(
         ReaderNameReplacementScreen(
             bookTitle = activeSession.title,
             bookRuleKey = bookRuleKey,
-            coverModel = activeSession.coverPath,
+            coverModel = resolvedCoverModel,
             onDismiss = { onShowNameReplacementChange(false) }
         )
     }
@@ -544,7 +553,7 @@ fun OmniReaderOverlaysHost(
     // Typography Sheet
     if (showTypographySheet) {
         ReaderTypographySheet(
-            coverModel = activeSession.coverPath,
+            coverModel = resolvedCoverModel,
             settings = liveReaderSettings,
             embeddedFontNames = activeSession.embeddedFonts.map { it.familyName },
             onUpdateSettings = onUpdateLiveSettings,
@@ -560,7 +569,7 @@ fun OmniReaderOverlaysHost(
     // Auto-Scroll Sheet
     if (showAutoScrollSheet) {
         ReaderAutoScrollSheet(
-            coverModel = activeSession.coverPath,
+            coverModel = resolvedCoverModel,
             settings = liveReaderSettings,
             isRunning = isAutoScrolling,
             onUpdateSettings = { next ->
@@ -670,7 +679,7 @@ fun OmniReaderOverlaysHost(
     // Read Aloud Options Screen
     if (showTtsOptions) {
         ReaderTtsOptionsScreen(
-            coverModel = activeSession.coverPath,
+            coverModel = resolvedCoverModel,
             settings = liveReaderSettings,
             ttsFilterCount = ttsFilterCount,
             onUpdateSettings = { next ->
@@ -690,7 +699,7 @@ fun OmniReaderOverlaysHost(
     // Read Aloud Voice & Engine Picker Screen
     if (showTtsVoicePicker) {
         ReaderTtsVoicePickerScreen(
-            coverModel = activeSession.coverPath,
+            coverModel = resolvedCoverModel,
             settings = liveReaderSettings,
             previewVoiceShortName = previewVoiceShortName,
             isPreviewLoading = isPreviewLoading,

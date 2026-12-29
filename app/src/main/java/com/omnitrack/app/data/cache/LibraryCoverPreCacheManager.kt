@@ -144,6 +144,7 @@ object LibraryCoverPreCacheManager {
     private var activeJob: Job? = null
     @Volatile
     private var pendingRescanRequested: Boolean = false
+    private val sessionFailedUrls = ConcurrentHashMap.newKeySet<String>()
 
     private val _state = MutableStateFlow(CoverPreCacheState())
     val state: StateFlow<CoverPreCacheState> = _state.asStateFlow()
@@ -206,9 +207,15 @@ object LibraryCoverPreCacheManager {
         }
 
         val targets: List<CoverPreCacheTarget> = if (retryFailedOnly) {
+            sessionFailedUrls.clear()
             val prevFailedUrls = _state.value.failedEntries.map { it.url }.toSet()
             allMissing.filter { it.primaryUrl in prevFailedUrls || it.fallbackUrl in prevFailedUrls }
+        } else if (!showCompletionToast) {
+            // Automatic silent passes skip URLs that already failed this session so dead hosts
+            // do not re-trigger background passes on every startup/import.
+            allMissing.filterNot { it.primaryUrl in sessionFailedUrls }
         } else {
+            sessionFailedUrls.clear()
             allMissing
         }
 
@@ -252,12 +259,15 @@ object LibraryCoverPreCacheManager {
             failedEntries = emptyList(),
             pausedReason = null
         )
-        GlobalSyncStatusManager.start(
-            id = SYNC_TASK_ID,
-            label = if (retryFailedOnly) "Retrying Failed Covers" else "Caching Library Covers",
-            detail = "$baseAlreadyCached / $totalCovers",
-            progress = baseAlreadyCached.toFloat() / totalCovers.coerceAtLeast(1)
-        )
+        val showGlobalBanner = showCompletionToast || retryFailedOnly || targets.size > 10
+        if (showGlobalBanner) {
+            GlobalSyncStatusManager.start(
+                id = SYNC_TASK_ID,
+                label = if (retryFailedOnly) "Retrying Failed Covers" else "Caching Library Covers",
+                detail = "$baseAlreadyCached / $totalCovers",
+                progress = baseAlreadyCached.toFloat() / totalCovers.coerceAtLeast(1)
+            )
+        }
 
         var stoppedEarlyReason: String? = null
 
@@ -277,7 +287,7 @@ object LibraryCoverPreCacheManager {
                         }
                         delay(2_000L)
                     }
-                    if (hidBannerForReader && isActive) {
+                    if (hidBannerForReader && isActive && showGlobalBanner) {
                         val curState = _state.value
                         GlobalSyncStatusManager.start(
                             id = SYNC_TASK_ID,
@@ -290,11 +300,13 @@ object LibraryCoverPreCacheManager {
                     // What-if #2: Pause quietly if offline instead of marking remaining covers as failed
                     while (!hasValidatedInternet(app) && isActive) {
                         _state.update { it.copy(pausedReason = "Paused — waiting for internet") }
-                        GlobalSyncStatusManager.update(
-                            id = SYNC_TASK_ID,
-                            detail = "Paused — offline",
-                            progress = _state.value.progressFraction
-                        )
+                        if (showGlobalBanner) {
+                            GlobalSyncStatusManager.update(
+                                id = SYNC_TASK_ID,
+                                detail = "Paused — offline",
+                                progress = _state.value.progressFraction
+                            )
+                        }
                         delay(3_000L)
                     }
 
@@ -372,11 +384,13 @@ object LibraryCoverPreCacheManager {
                                 failedEntries = failedSnap
                             )
                         }
-                        GlobalSyncStatusManager.update(
-                            id = SYNC_TASK_ID,
-                            detail = detail,
-                            progress = progress
-                        )
+                        if (showGlobalBanner) {
+                            GlobalSyncStatusManager.update(
+                                id = SYNC_TASK_ID,
+                                detail = detail,
+                                progress = progress
+                            )
+                        }
                     }
                 }
             }
@@ -390,6 +404,7 @@ object LibraryCoverPreCacheManager {
 
         val finalCached = newlyCachedAtomic.get()
         val finalFailed = synchronized(failedList) { failedList.toList() }
+        finalFailed.forEach { sessionFailedUrls.add(it.url) }
         _state.value = CoverPreCacheState(
             isRunning = false,
             totalLibraryCovers = totalCovers,

@@ -198,7 +198,8 @@ fun rememberArtworkBackdrop(imageUrl: String?, enabled: Boolean = true): ImageBi
         }
         // Assign even on failure: a broken/offline backdrop must not keep
         // showing the previous entry's blurred cover permanently.
-        image = prefetchArtworkBackdrop(context, imageUrl)
+        val fresh = prefetchArtworkBackdrop(context, imageUrl)
+        image = fresh
     }
 
     // No artwork / disabled: never render previous entry's backdrop for a frame

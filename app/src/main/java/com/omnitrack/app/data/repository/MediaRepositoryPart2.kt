@@ -268,7 +268,6 @@ internal suspend fun MediaRepository.claimPendingReaderDataForBookImpl(
             val media = mediaDao.getMediaByIdOnce(ownerMediaId)
             if (media != null && media.status == TrackingStatus.PLAN_TO_TRACK) {
                 val targetStatus = when {
-                    pct >= 95f -> TrackingStatus.COMPLETED
                     pct >= 1f -> TrackingStatus.IN_PROGRESS
                     else -> media.status
                 }
@@ -558,7 +557,6 @@ internal suspend fun MediaRepository.claimPendingReaderDataBatchImpl(
                 val media = mediaDao.getMediaByIdOnce(ownerMediaId)
                 if (media != null && media.status == TrackingStatus.PLAN_TO_TRACK) {
                     val targetStatus = when {
-                        pct >= 95f -> TrackingStatus.COMPLETED
                         pct >= 1f -> TrackingStatus.IN_PROGRESS
                         else -> media.status
                     }

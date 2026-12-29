@@ -1,6 +1,7 @@
 package com.omnitrack.app.ui.screens.home.views
 
 import com.omnitrack.app.ui.components.safeSheetInsets
+import androidx.compose.runtime.mutableFloatStateOf
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -377,16 +378,20 @@ fun GroupOptionsSheet(
                         if (effectiveMode != LibraryDisplayMode.LIST) {
                             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
                             GroupSheetLabel("ITEMS PER ROW")
+                            var draftPortrait by remember(settings.portraitColumns) {
+                                mutableFloatStateOf(settings.portraitColumns.toFloat())
+                            }
                             Text(
-                                text = "Portrait Columns: ${settings.portraitColumns}",
+                                text = "Portrait Columns: ${draftPortrait.roundToInt().coerceIn(2, 6)}",
                                 color = TextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium
                             )
                             Slider(
-                                value = settings.portraitColumns.toFloat(),
-                                onValueChange = { raw ->
-                                    val col = raw.roundToInt().coerceIn(2, 6)
+                                value = draftPortrait,
+                                onValueChange = { draftPortrait = it },
+                                onValueChangeFinished = {
+                                    val col = draftPortrait.roundToInt().coerceIn(2, 6)
                                     onUpdateSettings { it.copy(portraitColumns = col) }
                                 },
                                 valueRange = 2f..6f,
@@ -397,16 +402,20 @@ fun GroupOptionsSheet(
                                     inactiveTrackColor = Color.White.copy(alpha = 0.16f)
                                 )
                             )
+                            var draftLandscape by remember(settings.landscapeColumns) {
+                                mutableFloatStateOf(settings.landscapeColumns.toFloat())
+                            }
                             Text(
-                                text = "Landscape Columns: ${settings.landscapeColumns}",
+                                text = "Landscape Columns: ${draftLandscape.roundToInt().coerceIn(4, 8)}",
                                 color = TextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium
                             )
                             Slider(
-                                value = settings.landscapeColumns.toFloat(),
-                                onValueChange = { raw ->
-                                    val col = raw.roundToInt().coerceIn(4, 8)
+                                value = draftLandscape,
+                                onValueChange = { draftLandscape = it },
+                                onValueChangeFinished = {
+                                    val col = draftLandscape.roundToInt().coerceIn(4, 8)
                                     onUpdateSettings { it.copy(landscapeColumns = col) }
                                 },
                                 valueRange = 4f..8f,

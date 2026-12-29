@@ -175,9 +175,9 @@ internal fun computeJumpBarBottomPaddingDp(
     audiobookDockedHeightDp: Dp,
     defaultUndockedDp: Dp
 ): Dp = if (audiobookDockedHeightDp > 0.dp) {
-    footerHeightDp.coerceAtLeast(42.dp) + audiobookDockedHeightDp + 6.dp
+    footerHeightDp.coerceAtLeast(46.dp) + audiobookDockedHeightDp + 10.dp
 } else {
-    footerHeightDp.coerceAtLeast(defaultUndockedDp)
+    footerHeightDp.coerceAtLeast(defaultUndockedDp) + 6.dp
 }
 
 internal fun computePinchHudBottomPaddingDp(
@@ -186,13 +186,13 @@ internal fun computePinchHudBottomPaddingDp(
     hasActiveJumpBar: Boolean
 ): Dp {
     if (audiobookDockedHeightDp > 0.dp) {
-        val base = footerHeightDp.coerceAtLeast(42.dp) + audiobookDockedHeightDp
-        return base + if (hasActiveJumpBar) 62.dp else 10.dp
+        val base = footerHeightDp.coerceAtLeast(46.dp) + audiobookDockedHeightDp
+        return base + if (hasActiveJumpBar) 68.dp else 14.dp
     }
     return if (hasActiveJumpBar) {
-        footerHeightDp.coerceAtLeast(40.dp) + 56.dp
+        footerHeightDp.coerceAtLeast(46.dp) + 60.dp
     } else {
-        48.dp
+        54.dp
     }
 }
 
@@ -204,9 +204,10 @@ internal fun computeNativeCanvasBottomPaddingDp(
     ttsControlsVisible: Boolean
 ): Dp {
     if (ttsControlsVisible) return 216.dp
-    val footerReserve = if (footerVisible) footerHeightDp.coerceAtLeast(40.dp) + 6.dp else 0.dp
-    val jumpReserve = if (hasActiveJumpBar) 52.dp else 0.dp
-    return footerReserve + jumpReserve + audiobookDockedHeightDp
+    val footerReserve = if (footerVisible) footerHeightDp.coerceAtLeast(48.dp) + 12.dp else 0.dp
+    val jumpReserve = if (hasActiveJumpBar) 56.dp else 0.dp
+    val audioReserve = if (audiobookDockedHeightDp > 0.dp) audiobookDockedHeightDp + 8.dp else 0.dp
+    return footerReserve + jumpReserve + audioReserve
 }
 
 @Composable

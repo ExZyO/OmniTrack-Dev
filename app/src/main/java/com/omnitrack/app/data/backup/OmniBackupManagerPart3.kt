@@ -51,6 +51,7 @@ internal fun OmniBackupManager.restoreReadArchiveImpl(
     options: BackupModuleOptions,
     restoreMode: BackupRestoreMode,
     coverCache: CoverCache,
+    credentialsPassword: String? = null,
     onProgress: ((label: String, progress: Float?) -> Unit)?
 ): RestoreArchiveContents {
     var tempRestoreDbFile: File? = null
@@ -115,6 +116,13 @@ internal fun OmniBackupManager.restoreReadArchiveImpl(
                 name == "tracker_tokens.json" || (tokensBytes == null && name.endsWith("/tracker_tokens.json")) ->
                     if (options.includeCredentials) {
                         tokensBytes = zipIn.readBytes()
+                        // Fail fast BEFORE unpacking potentially thousands of artwork entries if the
+                        // credentials password is missing or wrong.
+                        prevalidateRestoredCredentialsImpl(
+                            options = options,
+                            tokensBytes = tokensBytes,
+                            credentialsPassword = credentialsPassword
+                        )
                     }
                 name.contains("artwork/custom/") && !entry.isDirectory -> {
                     if (options.includeCustomArtwork) {

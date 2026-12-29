@@ -167,6 +167,7 @@ fun ReaderCanvasHost(
         matchText: String,
         offPx: Int,
         locatorJson: String?,
+        isBookmarkJump: Boolean,
         onRepair: suspend (Int, Int, Int, Int, String) -> Unit
     ) -> Unit,
     onReturnToList: (ReaderJumpSession) -> Unit,

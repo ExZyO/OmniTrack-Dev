@@ -26,6 +26,7 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
     var onPinchEnd: ((Float) -> Unit)? = null
 
     var pullEnabled: () -> Boolean = { false }
+    var continuousScrollEnabled: () -> Boolean = { false }
     var chapterProgressionSnapshot: () -> Double = { 0.0 }
     var onPullPrevious: (() -> Unit)? = null
     var onPullNext: (() -> Unit)? = null
@@ -428,18 +429,30 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
                     }
                     onHorizontalSwipeDrag?.invoke(visualDx)
                 }
-                // Pull arms past 72dp ONLY when touch-down started at a confirmed
-                // chapter edge (diagonal/horizontal rejected); fires on release.
-                if (pullEnabled() && swipeLock != 1 && !pullScrollMoved &&
+                // Pull arms past 72dp (or 34dp in Continuous Scroll mode) when at a chapter edge;
+                // fires cleanly on release so Readium scroll mode glides across chapters seamlessly.
+                val continuousMode = continuousScrollEnabled()
+                val edgeReady = if (continuousMode) {
+                    val wv = pullWebView
+                    val atTopNow = pullAtChapterStart || jsAtTopSnapshot() || (wv != null && !wv.canScrollVertically(-1))
+                    val atBottomNow = pullAtChapterEnd || jsAtBottomSnapshot() || (wv != null && !wv.canScrollVertically(1))
+                    atTopNow || atBottomNow
+                } else {
+                    !pullScrollMoved && (pullAtChapterStart || pullAtChapterEnd)
+                }
+                if (pullEnabled() && swipeLock != 1 && edgeReady &&
                     kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.15f
                 ) {
-                    val thresholdPx = 72f * density
+                    val thresholdPx = (if (continuousMode) 34f else 72f) * density
+                    val wv = pullWebView
+                    val canPrev = pullAtChapterStart || (continuousMode && (jsAtTopSnapshot() || (wv != null && !wv.canScrollVertically(-1))))
+                    val canNext = pullAtChapterEnd || (continuousMode && (jsAtBottomSnapshot() || (wv != null && !wv.canScrollVertically(1))))
                     val armed = when {
-                        pullAtChapterStart && dy > thresholdPx -> -1
-                        pullAtChapterEnd && dy < -thresholdPx -> 1
+                        canPrev && dy > thresholdPx -> -1
+                        canNext && dy < -thresholdPx -> 1
                         else -> 0
                     }
-                    if (armed != 0 && pullArmed == 0) {
+                    if (armed != 0 && pullArmed == 0 && !continuousMode) {
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     }
                     pullArmed = armed

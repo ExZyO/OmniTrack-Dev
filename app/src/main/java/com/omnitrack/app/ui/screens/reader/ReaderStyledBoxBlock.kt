@@ -239,8 +239,7 @@ internal fun ReaderStyledBoxBlock(
                         addStyle(
                             if (isActive) SpanStyle(
                                 background = SEARCH_MATCH_ACTIVE_GOLD,
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold
+                                color = Color.White
                             ) else SpanStyle(background = SEARCH_MATCH_SECONDARY_GOLD),
                             s,
                             e

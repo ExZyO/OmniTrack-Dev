@@ -606,7 +606,11 @@ internal suspend fun PreferenceManager.updatePosterShowQuickProgressImpl(enabled
 }
 
 internal suspend fun PreferenceManager.updatePosterWidthDpImpl(width: Int) {
-    context.dataStore.edit { it[PreferencesKeys.POSTER_WIDTH_DP] = width }
+    context.dataStore.edit {
+        it[PreferencesKeys.POSTER_WIDTH_DP] = width
+        // Switch Library portrait columns to Auto (0) so Poster Card Width visibly resizes the Library grid.
+        it[PreferencesKeys.CHIMANEW_LIB_PORTRAIT_COLS] = 0
+    }
 }
 
 internal suspend fun PreferenceManager.updatePosterCornerRadiusDpImpl(radius: Int) {

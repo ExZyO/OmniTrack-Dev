@@ -238,13 +238,10 @@ private fun BackupCreateTabContent(
                     text = "No password set — tracker tokens and API keys will be stored unencrypted inside this backup file. Set a password if you plan to store or share it in cloud storage.",
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp,
-                    color = AccentGold,
+                    color = Color(0xFFF87171),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(AccentGold.copy(alpha = 0.08f))
-                        .border(0.75.dp, AccentGold.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .padding(horizontal = 2.dp, vertical = 4.dp)
                 )
             }
         }

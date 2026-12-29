@@ -154,6 +154,8 @@ fun TrackerAccountsSheet(
     var verifiedNames by remember { mutableStateOf<Map<TrackerServiceId, VerificationState>>(emptyMap()) }
 
     fun refreshVerification(service: TrackerServiceId, tokenSnapshot: TrackerTokens) {
+        if (verifiedNames[service] is VerificationState.Checking) return
+        verifiedNames = verifiedNames + (service to VerificationState.Checking)
         scope.launch {
             val state = TrackerAccountVerifier.verifyWithAutoRefresh(
                 serviceKey = service.name,
@@ -172,7 +174,7 @@ fun TrackerAccountsSheet(
                     existing is VerificationState.Verified &&
                     existing.username.contains("Read-only", ignoreCase = true) &&
                     !tokens.tmdbSessionId.isNullOrBlank()
-                if (existing !is VerificationState.Verified || needsTmdbReverify) {
+                if ((existing == null || existing is VerificationState.Idle) || needsTmdbReverify) {
                     refreshVerification(svc, tokens)
                 }
             } else {

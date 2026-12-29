@@ -32,6 +32,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -117,6 +118,17 @@ internal fun ManageGroupsTabContent(
     val orderedGroups = remember(groups, sortAZ) {
         if (sortAZ) groups.sortedBy { it.name.lowercase() }
         else groups.sortedByDescending { it.updatedAtMs }
+    }
+    var hasAppliedInitialGroupSort by remember { mutableStateOf(false) }
+    LaunchedEffect(sortAZ) {
+        if (!hasAppliedInitialGroupSort) {
+            hasAppliedInitialGroupSort = true
+        } else {
+            // Wait until LazyColumn recomposes with the newly ordered items before scrolling,
+            // otherwise Compose anchors to the previous first item's key (e.g. "86") and follows it down.
+            androidx.compose.runtime.withFrameNanos {}
+            listState.scrollToItem(0)
+        }
     }
 
     Row(

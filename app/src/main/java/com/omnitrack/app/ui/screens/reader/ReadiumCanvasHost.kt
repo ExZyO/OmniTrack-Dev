@@ -2833,8 +2833,12 @@ fun ReadiumCanvasHost(
                         }
                         wrapper.pullEnabled = {
                             settingsState.value.readiumScrollMode &&
-                                settingsState.value.chapterPullToSwitch &&
+                                (settingsState.value.chapterPullToSwitch || settingsState.value.continuousChapterScroll) &&
                                 controller.isReady
+                        }
+                        wrapper.continuousScrollEnabled = {
+                            settingsState.value.readiumScrollMode &&
+                                settingsState.value.continuousChapterScroll
                         }
                         wrapper.chapterProgressionSnapshot = { refs.chapterProgression }
                         wrapper.jsAtTopSnapshot = { refs.jsAtTop }

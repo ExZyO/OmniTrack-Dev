@@ -65,6 +65,7 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
             options = options,
             restoreMode = restoreMode,
             coverCache = coverCache,
+            credentialsPassword = credentialsPassword,
             onProgress = onProgress
         )
         var manifestBytes = archive.manifestBytes

@@ -27,10 +27,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -57,9 +59,22 @@ fun GlobalSyncBanner(
 ) {
     val activeTask = activeTasks.lastOrNull()
     val density = LocalDensity.current
+    // Debounce short non-error background checks (<750ms) so quick startup/cover passes
+    // never flash a white bar across the top of the screen. Errors appear immediately.
+    var allowBannerVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(activeTask != null, activeTask?.isError) {
+        when {
+            activeTask == null -> allowBannerVisible = false
+            activeTask.isError -> allowBannerVisible = true
+            !allowBannerVisible -> {
+                delay(750L)
+                allowBannerVisible = true
+            }
+        }
+    }
 
     AnimatedVisibility(
-        visible = activeTask != null,
+        visible = activeTask != null && (activeTask.isError || allowBannerVisible),
         enter = expandVertically(),
         exit = shrinkVertically(),
         modifier = modifier

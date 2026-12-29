@@ -215,8 +215,7 @@ fun ReaderChapterBlockItem(
                                 addStyle(
                                     if (isActive) SpanStyle(
                                         background = SEARCH_MATCH_ACTIVE_GOLD,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold
+                                        color = Color.White
                                     ) else SpanStyle(
                                         background = SEARCH_MATCH_SECONDARY_GOLD
                                     ),
@@ -595,10 +594,6 @@ fun ReaderChapterBlockItem(
                 canvasTextColor,
                 fontRegistry,
                 resolvedParaFont,
-                activeSearchHighlightQuery,
-                activeSearchCaseSensitive,
-                activeSearchWholeWord,
-                activeSearchPrimaryRange,
                 resolvedHighlights
             ) {
                 buildParagraphAnnotatedString(
@@ -607,12 +602,23 @@ fun ReaderChapterBlockItem(
                     canvasTextColor = canvasTextColor,
                     fontRegistry = fontRegistry,
                     fallbackFont = resolvedParaFont,
-                    searchHighlightQuery = activeSearchHighlightQuery,
-                    searchCaseSensitive = activeSearchCaseSensitive,
-                    searchWholeWord = activeSearchWholeWord,
-                    searchPrimaryRange = activeSearchPrimaryRange,
                     skipInlineDropCap = useFloatedDropCap,
                     resolvedHighlights = if (useFloatedDropCap) emptyList() else resolvedHighlights
+                )
+            }
+            val searchMatchRanges = remember(
+                effectiveBlock.text,
+                activeSearchHighlightQuery,
+                activeSearchCaseSensitive,
+                activeSearchWholeWord
+            ) {
+                val sq = activeSearchHighlightQuery?.trim().orEmpty()
+                if (sq.isEmpty()) emptyList()
+                else ReaderAnnotationLocator.findSearchMatchesInText(
+                    text = effectiveBlock.text,
+                    query = sq,
+                    caseSensitive = activeSearchCaseSensitive,
+                    wholeWord = activeSearchWholeWord
                 )
             }
 
@@ -868,7 +874,9 @@ fun ReaderChapterBlockItem(
                                 skipSavedHighlightFills = true,
                                 isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor),
                                 textMeasurer = paraTextMeasurer,
-                                dynamicBgCache = paraDynamicBgCache
+                                dynamicBgCache = paraDynamicBgCache,
+                                searchMatchRanges = searchMatchRanges,
+                                searchPrimaryRange = activeSearchPrimaryRange
                             )
                         }
                         .drawWithContent {

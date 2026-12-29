@@ -211,8 +211,7 @@ internal fun BoxScope.OmniReaderChromeHost(
                 val updated = liveReaderSettings.copy(continuousChapterScroll = nextCont)
                 onUpdateLiveSettings(updated)
                 scope.launch { prefManager.setReaderThemeSettings(updated) }
-                val note = if (nextCont && readiumEnabled) " (Normal mode)" else ""
-                showInstantNotice("Continuous Scroll · ${if (nextCont) "ON" else "OFF"}$note")
+                showInstantNotice("Continuous Scroll · ${if (nextCont) "ON" else "OFF"}")
             }
             ReaderMenuAction.RSVP -> {
                 onShowOverlayChange(false)

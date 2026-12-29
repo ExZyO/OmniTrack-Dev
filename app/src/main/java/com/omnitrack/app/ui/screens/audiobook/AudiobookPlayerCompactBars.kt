@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -182,11 +183,11 @@ fun AudiobookCompactDock(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .combinedClickable(
                                 onClick = onSkipBack,
@@ -209,23 +210,30 @@ fun AudiobookCompactDock(
 
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(48.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(AccentGold)
                             .clickable { onTogglePlayPause() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (state.isPlaying) "Pause" else "Play",
-                            tint = OnAccentColor,
-                            modifier = Modifier.size(24.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(AccentGold),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                tint = OnAccentColor,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
 
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .combinedClickable(
                                 onClick = onSkipForward,
@@ -247,12 +255,12 @@ fun AudiobookCompactDock(
                     }
                 }
 
-                IconButton(onClick = onOpenSleep, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onOpenSleep, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Bedtime,
                         contentDescription = "Sleep Timer",
                         tint = if (state.sleepState.isActive) AccentGold else TextSecondary,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -297,15 +305,19 @@ fun AudiobookMinimalStrip(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { onExpand() }
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            IconButton(onClick = onExpand, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Expand player", tint = TextSecondary, modifier = Modifier.size(20.dp))
+            IconButton(onClick = onExpand, modifier = Modifier.size(42.dp)) {
+                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Expand player", tint = TextSecondary, modifier = Modifier.size(22.dp))
             }
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 4.dp)
+            ) {
                 Text(
                     text = state.currentChapter?.title ?: state.title,
                     color = TextPrimary,
@@ -323,35 +335,48 @@ fun AudiobookMinimalStrip(
                 )
             }
 
-            IconButton(onClick = onSkipBack, modifier = Modifier.size(36.dp)) {
-                AudiobookSkipIcon(seconds = settings.skipBackSec, forward = false, size = 20.dp, tint = TextPrimary)
-            }
-            IconButton(onClick = onSkipForward, modifier = Modifier.size(36.dp)) {
-                AudiobookSkipIcon(seconds = settings.skipForwardSec, forward = true, size = 20.dp, tint = TextPrimary)
-            }
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(AccentGold)
-                    .clickable { onTogglePlayPause() },
-                contentAlignment = Alignment.Center
+            // Shared equal-box transport controls (42dp hit boxes + 2dp uniform gap, filled Play centered inside its box)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Icon(
-                    imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (state.isPlaying) "Pause" else "Play",
-                    tint = OnAccentColor,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            if (onStopAndClose != null) {
-                IconButton(onClick = onStopAndClose, modifier = Modifier.size(44.dp)) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Close audiobook player",
-                        tint = TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
+                IconButton(onClick = onSkipBack, modifier = Modifier.size(42.dp)) {
+                    AudiobookSkipIcon(seconds = settings.skipBackSec, forward = false, size = 22.dp, tint = TextPrimary)
+                }
+                IconButton(onClick = onSkipForward, modifier = Modifier.size(42.dp)) {
+                    AudiobookSkipIcon(seconds = settings.skipForwardSec, forward = true, size = 22.dp, tint = TextPrimary)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onTogglePlayPause() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(AccentGold),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (state.isPlaying) "Pause" else "Play",
+                            tint = OnAccentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                if (onStopAndClose != null) {
+                    IconButton(onClick = onStopAndClose, modifier = Modifier.size(42.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close audiobook player",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -432,35 +457,47 @@ fun AudiobookGlobalMiniBar(
                 )
             }
 
-            if (onOpenEbook != null) {
-                IconButton(onClick = onOpenEbook, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        imageVector = Icons.Filled.MenuBook,
-                        contentDescription = "Open linked ebook",
-                        tint = AccentGold,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            IconButton(onClick = onSkipBack, modifier = Modifier.size(36.dp)) {
-                AudiobookSkipIcon(seconds = settings.skipBackSec, forward = false, size = 20.dp, tint = TextPrimary)
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(AccentGold)
-                    .clickable { onTogglePlayPause() },
-                contentAlignment = Alignment.Center
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Icon(
-                    imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (state.isPlaying) "Pause" else "Play",
-                    tint = OnAccentColor,
-                    modifier = Modifier.size(20.dp)
-                )
+                if (onOpenEbook != null) {
+                    IconButton(onClick = onOpenEbook, modifier = Modifier.size(42.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.MenuBook,
+                            contentDescription = "Open linked ebook",
+                            tint = AccentGold,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                IconButton(onClick = onSkipBack, modifier = Modifier.size(42.dp)) {
+                    AudiobookSkipIcon(seconds = settings.skipBackSec, forward = false, size = 22.dp, tint = TextPrimary)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onTogglePlayPause() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(AccentGold),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (state.isPlaying) "Pause" else "Play",
+                            tint = OnAccentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -490,22 +527,31 @@ internal fun AudiobookSkipIcon(
     size: androidx.compose.ui.unit.Dp,
     tint: Color
 ) {
+    // Use mirrored Replay glyph for both back and forward so both skip icons share identical
+    // ring diameter, stroke weight, arrowhead balance, and optical vertical baseline.
     Box(
         modifier = Modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = if (forward) Icons.Filled.Refresh else Icons.Filled.Replay,
+            imageVector = Icons.Filled.Replay,
             contentDescription = if (forward) "Forward ${seconds}s" else "Rewind ${seconds}s",
             tint = tint,
-            modifier = Modifier.matchParentSize()
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer {
+                    scaleX = if (forward) -1f else 1f
+                    // Shift slightly upward so the drop-centered Replay ring optically centers
+                    // against Play/Pause and Close icons in the same transport row.
+                    translationY = -1f * density
+                }
         )
         Text(
             text = seconds.toString(),
             color = tint,
-            fontSize = (size.value * 0.31f).coerceIn(7f, 10f).sp,
+            fontSize = (size.value * 0.30f).coerceIn(7f, 9.5f).sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(top = 1.dp)
+            modifier = Modifier.padding(top = 1.5.dp)
         )
     }
 }

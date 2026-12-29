@@ -258,6 +258,19 @@ object TrackerAccountVerifier {
             ?: ""
 
     private val refreshMutex = Mutex()
+    private val serviceVerifyMutexes = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+    private val failedRefreshCooldownMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private const val REFRESH_FAILURE_COOLDOWN_MS = 15_000L
+
+    private fun currentAccessTokenFor(key: String, tokens: TrackerTokens): String? = when (key) {
+        "MDBLIST" -> tokens.mdblistToken
+        "MAL" -> tokens.malToken
+        "TRAKT" -> tokens.traktToken
+        "SIMKL" -> tokens.simklToken
+        "BANGUMI" -> tokens.bangumiToken
+        "COMICK" -> tokens.comickToken
+        else -> null
+    }?.trim()?.takeIf { it.isNotBlank() }
 
     // Bangumi Client Credentials (injected via BuildConfig / CI Secrets)
     val BANGUMI_CLIENT_ID: String
@@ -945,20 +958,52 @@ object TrackerAccountVerifier {
     /**
      * Exchanges a stored OAuth2 refresh_token for a new access_token (and saves any rotated
      * refresh_token) across MAL, Trakt, SIMKL, Bangumi, and Comick.
+     *
+     * When [failedAccessToken] is supplied and another caller already rotated/updated the stored
+     * access token while waiting for [refreshMutex], the fresh stored token is returned immediately
+     * without burning a single-use refresh token a second time.
      */
     suspend fun refreshAccessToken(
         serviceKey: String,
-        tokenManager: TrackerTokenManager
+        tokenManager: TrackerTokenManager,
+        failedAccessToken: String? = null
     ): String? = withContext(Dispatchers.IO) {
         refreshMutex.withLock {
             val key = serviceKey.uppercase()
             val tokens = tokenManager.tokens.firstOrNull() ?: return@withLock null
+            val currentStoredAccess = currentAccessTokenFor(key, tokens)
+            val failedClean = failedAccessToken?.trim()?.takeIf { it.isNotBlank() }
+            if (failedClean != null && currentStoredAccess != null && currentStoredAccess != failedClean) {
+                AppLogger.i("TrackerVerify", "service=$key op=refresh coalesced=already_refreshed")
+                return@withLock currentStoredAccess
+            }
+
+            fun checkCooldown(rt: String): Boolean {
+                val ck = "$key:${rt.hashCode()}"
+                val until = failedRefreshCooldownMs[ck] ?: return false
+                if (System.currentTimeMillis() < until) {
+                    AppLogger.d("TrackerVerify", "service=$key op=refresh skipped=cooldown")
+                    return true
+                }
+                failedRefreshCooldownMs.remove(ck)
+                return false
+            }
+
+            fun recordCooldown(rt: String) {
+                failedRefreshCooldownMs["$key:${rt.hashCode()}"] =
+                    System.currentTimeMillis() + REFRESH_FAILURE_COOLDOWN_MS
+            }
+
+            fun clearCooldown(rt: String) {
+                failedRefreshCooldownMs.remove("$key:${rt.hashCode()}")
+            }
+
             try {
                 when (key) {
                     "MDBLIST" -> {
                         val rt = tokens.mdblistRefreshToken?.trim().orEmpty()
                         val clientId = MDBLIST_CLIENT_ID
-                        if (rt.isBlank() || clientId.isBlank()) return@withLock null
+                        if (rt.isBlank() || clientId.isBlank() || checkCooldown(rt)) return@withLock null
                         val form = FormBody.Builder()
                             .add("grant_type", "refresh_token")
                             .add("refresh_token", rt)
@@ -971,21 +1016,24 @@ object TrackerAccountVerifier {
                             .post(form)
                             .build()
                         client.newCall(req).execute().use { resp ->
+                            val raw = resp.body?.string().orEmpty()
                             if (!resp.isSuccessful) {
-                                AppLogger.w("TrackerVerify", "service=MDBLIST op=refresh http=${resp.code}")
+                                if (resp.code == 400 || resp.code == 401) recordCooldown(rt)
+                                AppLogger.w("TrackerVerify", "service=MDBLIST op=refresh http=${resp.code} body=${raw.take(180)}")
                                 return@withLock null
                             }
-                            val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                            val obj = json.parseToJsonElement(raw).jsonObject
                             val access = obj["access_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                                 ?: return@withLock null
                             val nextRefresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: rt
+                            clearCooldown(rt)
                             tokenManager.saveMdblistTokens(access, nextRefresh)
                             access
                         }
                     }
                     "MAL" -> {
                         val rt = tokens.malRefreshToken?.trim().orEmpty()
-                        if (rt.isBlank()) return@withLock null
+                        if (rt.isBlank() || checkCooldown(rt)) return@withLock null
                         val form = FormBody.Builder()
                             .add("grant_type", "refresh_token")
                             .add("client_id", MAL_CLIENT_ID)
@@ -997,14 +1045,17 @@ object TrackerAccountVerifier {
                             .post(form)
                             .build()
                         client.newCall(req).execute().use { resp ->
+                            val raw = resp.body?.string().orEmpty()
                             if (!resp.isSuccessful) {
-                                AppLogger.w("TrackerVerify", "service=MAL op=refresh http=${resp.code}")
+                                if (resp.code == 400 || resp.code == 401) recordCooldown(rt)
+                                AppLogger.w("TrackerVerify", "service=MAL op=refresh http=${resp.code} body=${raw.take(180)}")
                                 return@withLock null
                             }
-                            val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                            val obj = json.parseToJsonElement(raw).jsonObject
                             val access = obj["access_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                                 ?: return@withLock null
                             val nextRefresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: rt
+                            clearCooldown(rt)
                             tokenManager.saveMalTokens(access, nextRefresh)
                             access
                         }
@@ -1012,7 +1063,7 @@ object TrackerAccountVerifier {
 
                     "TRAKT" -> {
                         val rt = tokens.traktRefreshToken?.trim().orEmpty()
-                        if (rt.isBlank()) return@withLock null
+                        if (rt.isBlank() || checkCooldown(rt)) return@withLock null
                         val secret = TRAKT_CLIENT_SECRET
                         val payload = if (secret.isNotBlank()) {
                             """{"refresh_token":"$rt","client_id":"$TRAKT_CLIENT_ID","client_secret":"$secret","redirect_uri":"omnitrack://auth/trakt","grant_type":"refresh_token"}"""
@@ -1028,14 +1079,17 @@ object TrackerAccountVerifier {
                             .post(payload.toRequestBody("application/json".toMediaType()))
                             .build()
                         client.newCall(req).execute().use { resp ->
+                            val raw = resp.body?.string().orEmpty()
                             if (!resp.isSuccessful) {
-                                AppLogger.w("TrackerVerify", "service=TRAKT op=refresh http=${resp.code}")
+                                if (resp.code == 400 || resp.code == 401) recordCooldown(rt)
+                                AppLogger.w("TrackerVerify", "service=TRAKT op=refresh http=${resp.code} body=${raw.take(180)}")
                                 return@withLock null
                             }
-                            val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                            val obj = json.parseToJsonElement(raw).jsonObject
                             val access = obj["access_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                                 ?: return@withLock null
                             val nextRefresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: rt
+                            clearCooldown(rt)
                             tokenManager.saveTraktTokens(access, nextRefresh)
                             access
                         }
@@ -1043,7 +1097,7 @@ object TrackerAccountVerifier {
 
                     "SIMKL" -> {
                         val rt = tokens.simklRefreshToken?.trim().orEmpty()
-                        if (rt.isBlank()) return@withLock null
+                        if (rt.isBlank() || checkCooldown(rt)) return@withLock null
                         val endpoints = listOf(
                             "https://api.simkl.com/oauth2/token",
                             "https://api.simkl.com/oauth/token"
@@ -1063,24 +1117,27 @@ object TrackerAccountVerifier {
                                 .post(payload.toRequestBody("application/json".toMediaType()))
                                 .build()
                             client.newCall(req).execute().use { resp ->
+                                val raw = resp.body?.string().orEmpty()
                                 if (resp.isSuccessful) {
-                                    val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                                    val obj = json.parseToJsonElement(raw).jsonObject
                                     val access = obj["access_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                                     if (access != null) {
                                         val nextRefresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: rt
+                                        clearCooldown(rt)
                                         tokenManager.saveSimklTokens(access, nextRefresh)
                                         return@withLock access
                                     }
                                 }
                             }
                         }
+                        recordCooldown(rt)
                         AppLogger.w("TrackerVerify", "service=SIMKL op=refresh failed")
                         null
                     }
 
                     "BANGUMI" -> {
                         val rt = tokens.bangumiRefreshToken?.trim().orEmpty()
-                        if (rt.isBlank()) return@withLock null
+                        if (rt.isBlank() || checkCooldown(rt)) return@withLock null
                         val form = FormBody.Builder()
                             .add("grant_type", "refresh_token")
                             .add("client_id", BANGUMI_CLIENT_ID)
@@ -1090,18 +1147,22 @@ object TrackerAccountVerifier {
                             .build()
                         val req = Request.Builder()
                             .url("https://bgm.tv/oauth/access_token")
+                            .header("Accept", "application/json")
                             .header("User-Agent", "ExZyO/OmniTrack/1.0 (Android)")
                             .post(form)
                             .build()
                         client.newCall(req).execute().use { resp ->
+                            val raw = resp.body?.string().orEmpty()
                             if (!resp.isSuccessful) {
-                                AppLogger.w("TrackerVerify", "service=BANGUMI op=refresh http=${resp.code}")
+                                if (resp.code == 400 || resp.code == 401) recordCooldown(rt)
+                                AppLogger.w("TrackerVerify", "service=BANGUMI op=refresh http=${resp.code} body=${raw.take(180)}")
                                 return@withLock null
                             }
-                            val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                            val obj = json.parseToJsonElement(raw).jsonObject
                             val access = obj["access_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                                 ?: return@withLock null
                             val nextRefresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: rt
+                            clearCooldown(rt)
                             tokenManager.saveBangumiTokens(access, nextRefresh)
                             access
                         }
@@ -1109,7 +1170,7 @@ object TrackerAccountVerifier {
 
                     "COMICK" -> {
                         val rt = tokens.comickRefreshToken?.trim().orEmpty()
-                        if (rt.isBlank()) return@withLock null
+                        if (rt.isBlank() || checkCooldown(rt)) return@withLock null
                         val form = FormBody.Builder()
                             .add("grant_type", "refresh_token")
                             .add("client_id", COMICK_CLIENT_ID)
@@ -1118,18 +1179,22 @@ object TrackerAccountVerifier {
                             .build()
                         val req = Request.Builder()
                             .url("https://comick.dev/api/auth/oauth2/token")
+                            .header("Accept", "application/json")
                             .header("User-Agent", "ExZyO/OmniTrack/1.0 (Android)")
                             .post(form)
                             .build()
                         client.newCall(req).execute().use { resp ->
+                            val raw = resp.body?.string().orEmpty()
                             if (!resp.isSuccessful) {
-                                AppLogger.w("TrackerVerify", "service=COMICK op=refresh http=${resp.code}")
+                                if (resp.code == 400 || resp.code == 401) recordCooldown(rt)
+                                AppLogger.w("TrackerVerify", "service=COMICK op=refresh http=${resp.code} body=${raw.take(180)}")
                                 return@withLock null
                             }
-                            val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                            val obj = json.parseToJsonElement(raw).jsonObject
                             val access = obj["access_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                                 ?: return@withLock null
                             val nextRefresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: rt
+                            clearCooldown(rt)
                             tokenManager.saveComickTokens(access, nextRefresh)
                             access
                         }
@@ -1148,6 +1213,7 @@ object TrackerAccountVerifier {
     /**
      * Verifies a service account and transparently refreshes expired OAuth2 access tokens
      * when a refresh_token is stored, returning clear reconnect guidance if expired.
+     * Serializes per-service verification so concurrent calls never race and burn rotated tokens.
      */
     suspend fun verifyWithAutoRefresh(
         serviceKey: String,
@@ -1155,46 +1221,50 @@ object TrackerAccountVerifier {
         customTraktClientId: String? = null
     ): VerificationState {
         val key = serviceKey.uppercase()
-        val t = tokenManager.tokens.firstOrNull() ?: return VerificationState.Idle
+        val svcMutex = serviceVerifyMutexes.computeIfAbsent(key) { Mutex() }
+        return svcMutex.withLock {
+            val t = tokenManager.tokens.firstOrNull() ?: return@withLock VerificationState.Idle
 
-        suspend fun runVerify(tok: TrackerTokens): VerificationState = when (key) {
-            "ANILIST" -> tok.anilistToken?.takeIf { it.isNotBlank() }?.let { verifyAnilist(it) } ?: VerificationState.Idle
-            "MAL" -> tok.malToken?.takeIf { it.isNotBlank() }?.let { verifyMal(it) } ?: VerificationState.Idle
-            "TRAKT" -> tok.traktToken?.takeIf { it.isNotBlank() }?.let { verifyTrakt(it, customTraktClientId) } ?: VerificationState.Idle
-            "SIMKL" -> tok.simklToken?.takeIf { it.isNotBlank() }?.let { verifySimkl(it) } ?: VerificationState.Idle
-            "BANGUMI" -> tok.bangumiToken?.takeIf { it.isNotBlank() }?.let { verifyBangumi(it) } ?: VerificationState.Idle
-            "COMICK" -> tok.comickToken?.takeIf { it.isNotBlank() }?.let { verifyComick(it) } ?: VerificationState.Idle
-            "VNDB" -> tok.vndbToken?.takeIf { it.isNotBlank() }?.let { verifyVndb(it) } ?: VerificationState.Idle
-            "HARDCOVER" -> tok.hardcoverToken?.takeIf { it.isNotBlank() }?.let { verifyHardcover(it) } ?: VerificationState.Idle
-            "TMDB" -> tok.tmdbToken?.takeIf { it.isNotBlank() }?.let { verifyTmdb(it, tok.tmdbSessionId) } ?: VerificationState.Idle
-            "MDBLIST" -> {
-                val oauthTok = tok.mdblistToken?.trim()?.takeIf { it.isNotBlank() }
-                val apiKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey
-                    .takeIf { it.isNotBlank() && com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled }
-                when {
-                    oauthTok != null -> verifyMdblist(apiKey = "", accessToken = oauthTok)
-                    apiKey != null -> verifyMdblist(apiKey = apiKey, accessToken = null)
-                    else -> VerificationState.Idle
+            suspend fun runVerify(tok: TrackerTokens): VerificationState = when (key) {
+                "ANILIST" -> tok.anilistToken?.takeIf { it.isNotBlank() }?.let { verifyAnilist(it) } ?: VerificationState.Idle
+                "MAL" -> tok.malToken?.takeIf { it.isNotBlank() }?.let { verifyMal(it) } ?: VerificationState.Idle
+                "TRAKT" -> tok.traktToken?.takeIf { it.isNotBlank() }?.let { verifyTrakt(it, customTraktClientId) } ?: VerificationState.Idle
+                "SIMKL" -> tok.simklToken?.takeIf { it.isNotBlank() }?.let { verifySimkl(it) } ?: VerificationState.Idle
+                "BANGUMI" -> tok.bangumiToken?.takeIf { it.isNotBlank() }?.let { verifyBangumi(it) } ?: VerificationState.Idle
+                "COMICK" -> tok.comickToken?.takeIf { it.isNotBlank() }?.let { verifyComick(it) } ?: VerificationState.Idle
+                "VNDB" -> tok.vndbToken?.takeIf { it.isNotBlank() }?.let { verifyVndb(it) } ?: VerificationState.Idle
+                "HARDCOVER" -> tok.hardcoverToken?.takeIf { it.isNotBlank() }?.let { verifyHardcover(it) } ?: VerificationState.Idle
+                "TMDB" -> tok.tmdbToken?.takeIf { it.isNotBlank() }?.let { verifyTmdb(it, tok.tmdbSessionId) } ?: VerificationState.Idle
+                "MDBLIST" -> {
+                    val oauthTok = tok.mdblistToken?.trim()?.takeIf { it.isNotBlank() }
+                    val apiKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey
+                        .takeIf { it.isNotBlank() && com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled }
+                    when {
+                        oauthTok != null -> verifyMdblist(apiKey = "", accessToken = oauthTok)
+                        apiKey != null -> verifyMdblist(apiKey = apiKey, accessToken = null)
+                        else -> VerificationState.Idle
+                    }
+                }
+                "STEAM" -> if (!tok.steamApiKey.isNullOrBlank() && !tok.steamId64.isNullOrBlank()) {
+                    verifySteam(tok.steamApiKey, tok.steamId64)
+                } else VerificationState.Idle
+                else -> VerificationState.Idle
+            }
+
+            val initial = runVerify(t)
+            if (initial is VerificationState.Failed && (initial.message.contains("401") || initial.message.contains("403"))) {
+                val failedAccess = currentAccessTokenFor(key, t)
+                val refreshed = refreshAccessToken(key, tokenManager, failedAccessToken = failedAccess)
+                if (!refreshed.isNullOrBlank()) {
+                    val nextTokens = tokenManager.tokens.firstOrNull() ?: return@withLock initial
+                    return@withLock runVerify(nextTokens)
+                }
+                if (key in setOf("ANILIST", "MAL", "TRAKT", "SIMKL", "BANGUMI", "COMICK", "MDBLIST")) {
+                    return@withLock VerificationState.Failed("Session expired — tap Reconnect")
                 }
             }
-            "STEAM" -> if (!tok.steamApiKey.isNullOrBlank() && !tok.steamId64.isNullOrBlank()) {
-                verifySteam(tok.steamApiKey, tok.steamId64)
-            } else VerificationState.Idle
-            else -> VerificationState.Idle
+            initial
         }
-
-        val initial = runVerify(t)
-        if (initial is VerificationState.Failed && (initial.message.contains("401") || initial.message.contains("403"))) {
-            val refreshed = refreshAccessToken(key, tokenManager)
-            if (!refreshed.isNullOrBlank()) {
-                val nextTokens = tokenManager.tokens.firstOrNull() ?: return initial
-                return runVerify(nextTokens)
-            }
-            if (key in setOf("ANILIST", "MAL", "TRAKT", "SIMKL", "BANGUMI", "COMICK", "MDBLIST")) {
-                return VerificationState.Failed("Session expired — tap Reconnect")
-            }
-        }
-        return initial
     }
 
     suspend fun verifyMdblist(apiKey: String = "", accessToken: String? = null): VerificationState = withContext(Dispatchers.IO) {

@@ -70,7 +70,8 @@ fun ReaderBookInfoScreen(
     onToggleFavorite: () -> Unit,
     onOpenDetailsPage: (() -> Unit)?,
     onDismiss: () -> Unit,
-    totalWordsReadAllBooks: Long = 0L
+    totalWordsReadAllBooks: Long = 0L,
+    coverModelOverride: String? = null
 ) {
     val numFmt = NumberFormat.getIntegerInstance(Locale.US)
     val totalWords = bookIndex?.totalWords ?: 0
@@ -99,7 +100,7 @@ fun ReaderBookInfoScreen(
     val filledStars = ((userRatingOutOf10 ?: 0f) / 2f).roundToInt().coerceIn(0, 5)
     val dateFmt = SimpleDateFormat("MMM d, yyyy", Locale.US)
 
-    ReaderCinematicBackdrop(coverModel = session.coverPath) {
+    ReaderCinematicBackdrop(coverModel = coverModelOverride ?: session.coverPath) {
         Column(
             modifier = Modifier
                 .fillMaxSize()

@@ -231,25 +231,40 @@ class CoverCache(private val context: Context) {
     }
 
     /**
-     * Imports a user-selected local banner Uri into covers/custom/ as a widescreen WebP.
+     * Imports a user-selected local banner Uri into covers/custom/ as a widescreen WebP
+     * (falling back to a direct timestamped byte copy if bitmap decoding rejects an exotic format).
      */
     suspend fun saveCustomBannerUri(mediaId: Long, uri: android.net.Uri): String? = withContext(Dispatchers.IO) {
         try {
-            val bitmap = decodeBoundedSoftwareBitmap(uri) ?: return@withContext null
             val nonce = UUID.randomUUID().toString().take(8)
-            val timestampedFile = File(customCoverDir, "${mediaId}_banner_${System.currentTimeMillis()}_$nonce.webp")
-            timestampedFile.parentFile?.mkdirs()
-            try {
-                java.io.FileOutputStream(timestampedFile).use { out ->
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                        bitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP_LOSSY, 95, out)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        bitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP, 95, out)
+            val bitmap = runCatching { decodeBoundedSoftwareBitmap(uri) }.getOrNull()
+            val timestampedFile = if (bitmap != null) {
+                File(customCoverDir, "${mediaId}_banner_${System.currentTimeMillis()}_$nonce.webp").also { dest ->
+                    dest.parentFile?.mkdirs()
+                    try {
+                        java.io.FileOutputStream(dest).use { out ->
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                bitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP_LOSSY, 95, out)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                bitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP, 95, out)
+                            }
+                        }
+                    } finally {
+                        bitmap.recycle()
                     }
                 }
-            } finally {
-                bitmap.recycle()
+            } else {
+                val rawDest = File(customCoverDir, "${mediaId}_banner_${System.currentTimeMillis()}_$nonce.img")
+                rawDest.parentFile?.mkdirs()
+                val copied = context.contentResolver.openInputStream(uri)?.use { input ->
+                    java.io.FileOutputStream(rawDest).use { out -> input.copyTo(out) }
+                } ?: 0L
+                if (copied <= 0L) {
+                    rawDest.delete()
+                    return@withContext null
+                }
+                rawDest
             }
             if (!timestampedFile.isFile || timestampedFile.length() <= 0L) {
                 timestampedFile.delete()
@@ -282,10 +297,11 @@ class CoverCache(private val context: Context) {
      */
     fun setCustomCover(mediaId: Long, inputStream: InputStream): File {
         // Clean up previous custom cover versions for this item (strictly preserve any custom banner)
+        val deletedPaths = mutableListOf<String>()
         customCoverDir.listFiles()?.forEach { file ->
             if (file.isFile && (file.name.startsWith("${mediaId}_") || file.name == "$mediaId.jpg") && !file.name.startsWith("${mediaId}_banner_")) {
                 file.delete()
-                ArtworkModelResolver.invalidateLocalPathCache(file.absolutePath)
+                deletedPaths.add(file.absolutePath)
             }
         }
 
@@ -295,7 +311,7 @@ class CoverCache(private val context: Context) {
         timestampedFile.outputStream().use { out ->
             inputStream.copyTo(out)
         }
-        ArtworkModelResolver.invalidateLocalPathCache(timestampedFile.absolutePath)
+        ArtworkCacheInvalidator.invalidate(context, timestampedFile.absolutePath, *deletedPaths.toTypedArray())
         return timestampedFile
     }
 

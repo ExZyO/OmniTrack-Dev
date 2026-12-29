@@ -471,7 +471,7 @@ internal fun buildOmniTrackDecorationTemplates(isDarkCanvas: Boolean = true): Ht
         val customAlpha = (decoration.extras["otAlpha"] as? Number)?.toDouble() ?: 0.44
         val customBorderBottom = (decoration.extras["otBorderBottom"] as? String).orEmpty()
         val hlId = decoration.id.removePrefix("hl-note-").removePrefix("hl-").substringBefore("-")
-        val hasPillFill = otStyle == "HIGHLIGHT" || otStyle == "SOLID" || hasNote
+        val hasPillFill = otStyle != "NOTE" && (otStyle == "HIGHLIGHT" || otStyle == "SOLID" || hasNote)
         val cls = if (hasPillFill) {
             "ot-hl-box ot-hl-pill"
         } else {
@@ -489,6 +489,9 @@ internal fun buildOmniTrackDecorationTemplates(isDarkCanvas: Boolean = true): Ht
         val css = buildString {
             append("z-index:").append(zIndex).append(";")
             when (otStyle) {
+                "NOTE" -> {
+                    append("border-bottom:2px solid #F3E68F !important;")
+                }
                 "HIGHLIGHT", "SOLID" -> {
                     append("background-color:")
                         .append(pillBgFor(customAlpha))
