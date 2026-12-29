@@ -69,6 +69,8 @@ fun ComicCreatorCharacterSheet(
     onDismiss: () -> Unit
 ) {
     val scrollState = rememberScrollState()
+    var photoViewer by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Pair<String, String>?>(null) }
+    photoViewer?.let { (url, title) -> ProfilePhotoViewer(imageUrl = url, title = title, onDismiss = { photoViewer = null }) }
     var relatedComics by remember(name) { mutableStateOf<List<SearchResultItem>>(emptyList()) }
     var isLoading by remember(name) { mutableStateOf(true) }
 
@@ -123,7 +125,10 @@ fun ComicCreatorCharacterSheet(
                         modifier = Modifier
                             .size(82.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.10f)),
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .clickable(enabled = !avatarUrl.isNullOrBlank()) {
+                                avatarUrl?.let { photoViewer = it to name }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         if (!avatarUrl.isNullOrBlank()) {

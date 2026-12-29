@@ -4,6 +4,8 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Character & Staff Profiles/Photos:** Tap a character or voice-actor photo for fullscreen zoom view; character/staff/anime/manga links inside bios now open in-app instead of the browser, with back returning to the sheet exactly as you left it (no reload flash).
+
 - **Internal Refactor (no behaviour change):** Large source files split under the 800-line cap in stages (search first), pure code moves only.
 
 - **Custom Splash Colour:** Startup splash colour now has a Custom option with circular colour wheel, brightness slider and hex input; duplicate Cyan preset removed (existing Cyan picks keep their colour as Custom).

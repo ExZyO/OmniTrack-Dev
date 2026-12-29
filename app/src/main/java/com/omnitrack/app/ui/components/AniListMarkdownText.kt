@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -39,11 +40,30 @@ import com.omnitrack.app.ui.theme.TextSecondary
  * Normalizes AniList raw description (Markdown + HTML hybrid) and renders it as an
  * unboxed Compose AnnotatedString with clickable links, bold/italics, and tap-to-reveal spoilers.
  */
+enum class AniListLinkType { CHARACTER, STAFF, ANIME, MANGA }
+data class AniListLink(val type: AniListLinkType, val id: Long, val label: String, val url: String)
+
+/** Parse an AniList character/staff/anime/manga URL; null for anything else. */
+fun parseAniListLink(url: String, label: String = ""): AniListLink? {
+    val match = Regex("""^(?:https?://anilist\.co)?/(character|staff|anime|manga)/(\d+)(?:[/\?#].*)?$""", RegexOption.IGNORE_CASE)
+        .find(url.trim()) ?: return null
+    val type = when (match.groupValues[1].lowercase()) {
+        "character" -> AniListLinkType.CHARACTER
+        "staff" -> AniListLinkType.STAFF
+        "anime" -> AniListLinkType.ANIME
+        else -> AniListLinkType.MANGA
+    }
+    val id = match.groupValues[2].toLongOrNull()?.takeIf { it > 0 } ?: return null
+    return AniListLink(type, id, label, url)
+}
+
 fun parseAniListMarkdownToAnnotatedString(
     rawText: String,
     primaryColor: Color = TextSecondary,
     linkColor: Color = AccentArctic,
-    revealSpoilers: Boolean = false
+    revealSpoilers: Boolean = false,
+    onAniListLinkClick: ((AniListLink) -> Boolean)? = null,
+    onExternalLinkClick: ((String) -> Unit)? = null
 ): AnnotatedString {
     // 1. Decode HTML entities
     val decoded = rawText
@@ -147,19 +167,20 @@ fun parseAniListMarkdownToAnnotatedString(
                         else -> "https://$rawUrl"
                     }
 
-                    withLink(
-                        LinkAnnotation.Url(
-                            url = resolvedUrl,
-                            styles = TextLinkStyles(
-                                style = SpanStyle(
-                                    color = linkColor,
-                                    textDecoration = TextDecoration.Underline,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            )
+                    val aniLink = parseAniListLink(resolvedUrl, label)
+                    val linkStyles = TextLinkStyles(
+                        style = SpanStyle(
+                            color = linkColor,
+                            textDecoration = TextDecoration.Underline,
+                            fontWeight = FontWeight.Medium
                         )
-                    ) {
-                        append(label)
+                    )
+                    if (aniLink != null && onAniListLinkClick != null) {
+                        withLink(LinkAnnotation.Clickable(tag = resolvedUrl, styles = linkStyles) {
+                            if (!onAniListLinkClick(aniLink)) onExternalLinkClick?.invoke(resolvedUrl)
+                        }) { append(label) }
+                    } else {
+                        withLink(LinkAnnotation.Url(url = resolvedUrl, styles = linkStyles)) { append(label) }
                     }
                 }
 
@@ -217,18 +238,30 @@ fun AniListMarkdownText(
     collapsedMaxLines: Int = 4,
     fontSize: TextUnit = 13.sp,
     lineHeight: TextUnit = 19.sp,
-    primaryColor: Color = TextSecondary
+    primaryColor: Color = TextSecondary,
+    onAniListLinkClick: ((AniListLink) -> Boolean)? = null,
+    expandedState: Boolean? = null,
+    onExpandedChange: ((Boolean) -> Unit)? = null,
+    revealSpoilersState: Boolean? = null,
+    onRevealSpoilersChange: ((Boolean) -> Unit)? = null
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    var revealSpoilers by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
+    var expandedInternal by remember { mutableStateOf(false) }
+    var revealSpoilersInternal by remember { mutableStateOf(false) }
+    val expanded = expandedState ?: expandedInternal
+    val revealSpoilers = revealSpoilersState ?: revealSpoilersInternal
+    fun setExpanded(v: Boolean) { expandedInternal = v; onExpandedChange?.invoke(v) }
+    fun setRevealSpoilers(v: Boolean) { revealSpoilersInternal = v; onRevealSpoilersChange?.invoke(v) }
     val hasSpoilers = remember(text) { text.contains("~!") || text.contains("markdown_spoiler") }
 
-    val annotatedString = remember(text, revealSpoilers) {
+    val annotatedString = remember(text, revealSpoilers, onAniListLinkClick) {
         parseAniListMarkdownToAnnotatedString(
             rawText = text,
             primaryColor = primaryColor,
             linkColor = AccentArctic,
-            revealSpoilers = revealSpoilers
+            revealSpoilers = revealSpoilers,
+            onAniListLinkClick = onAniListLinkClick,
+            onExternalLinkClick = { runCatching { uriHandler.openUri(it) } }
         )
     }
 
@@ -256,8 +289,8 @@ fun AniListMarkdownText(
                     fontWeight = FontWeight.SemiBold,
                     color = AccentArctic,
                     modifier = Modifier.clickable {
-                        expanded = !expanded
-                        if (expanded) revealSpoilers = true
+                        setExpanded(!expanded)
+                        if (!expanded) setRevealSpoilers(true)
                     }
                 )
             }
@@ -269,7 +302,7 @@ fun AniListMarkdownText(
                     fontWeight = FontWeight.SemiBold,
                     color = TextMuted,
                     modifier = Modifier.clickable {
-                        revealSpoilers = !revealSpoilers
+                        setRevealSpoilers(!revealSpoilers)
                     }
                 )
             }

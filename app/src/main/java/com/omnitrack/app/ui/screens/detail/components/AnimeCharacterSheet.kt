@@ -71,7 +71,11 @@ import com.omnitrack.app.data.model.AnimeVoiceActorDetail
 import com.omnitrack.app.data.model.VnCharacterProfile
 import com.omnitrack.app.data.model.VnSpoilerLevel
 import com.omnitrack.app.data.model.parseVndbBbCodeSegments
+import com.omnitrack.app.data.model.MediaType
+import com.omnitrack.app.ui.components.AniListLink
+import com.omnitrack.app.ui.components.AniListLinkType
 import com.omnitrack.app.ui.components.AniListMarkdownText
+import java.util.concurrent.ConcurrentHashMap
 import com.omnitrack.app.ui.theme.AccentArctic
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
@@ -80,6 +84,10 @@ import com.omnitrack.app.ui.theme.SurfaceCard
 import com.omnitrack.app.ui.theme.TextMuted
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
+
+// Process-wide caches: back/reopen restores instantly, no spinner flash on restore.
+private val characterDetailCache = ConcurrentHashMap<Long, AnimeCharacterDetail>()
+private val staffDetailCache = ConcurrentHashMap<Long, AnimeVoiceActorDetail>()
 
 private fun formatCompactNumber(num: Int?): String? {
     if (num == null || num <= 0) return null
@@ -103,6 +111,13 @@ fun AnimeCharacterSheet(
     if (character == null) return
     val context = LocalContext.current
     val enrichmentRepo = remember { EnrichmentRepository() }
+    // Related-character navigation stack (inline bio links); back unwinds one level.
+    var characterStack by remember(character.characterId) { mutableStateOf(listOf(character)) }
+    val currentCharacter = characterStack.last()
+    var photoViewer by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val savedScroll = remember { mutableMapOf<Long, Int>() }
+    val savedExpanded = remember { mutableMapOf<Long, Boolean>() }
+    val savedSpoilers = remember { mutableMapOf<Long, Boolean>() }
 
     var showingVoiceActor by remember { mutableStateOf(false) }
     var selectedStaffId by remember { mutableStateOf<Long?>(null) }
@@ -111,31 +126,85 @@ fun AnimeCharacterSheet(
     val charScrollState = rememberScrollState()
     val staffScrollState = rememberScrollState()
 
-    var isLoading by remember { mutableStateOf(vnProfile == null) }
-    var detail by remember { mutableStateOf<AnimeCharacterDetail?>(null) }
-    var revealedBioSpoilers by remember(vnProfile?.vndbCharId, character.characterId) { mutableStateOf<Set<Int>>(emptySet()) }
-    var revealedTraitIds by remember(vnProfile?.vndbCharId, character.characterId) { mutableStateOf<Set<String>>(emptySet()) }
-    var revealAllTraits by remember(vnProfile?.vndbCharId, character.characterId) { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(vnProfile == null && characterDetailCache[character.characterId] == null) }
+    var detail by remember { mutableStateOf(characterDetailCache[character.characterId]) }
+    var revealedBioSpoilers by remember(vnProfile?.vndbCharId, currentCharacter.characterId) { mutableStateOf<Set<Int>>(emptySet()) }
+    var revealedTraitIds by remember(vnProfile?.vndbCharId, currentCharacter.characterId) { mutableStateOf<Set<String>>(emptySet()) }
+    var revealAllTraits by remember(vnProfile?.vndbCharId, currentCharacter.characterId) { mutableStateOf(false) }
 
-    LaunchedEffect(character.characterId, vnProfile?.vndbCharId) {
+    LaunchedEffect(currentCharacter.characterId, vnProfile?.vndbCharId) {
+        showingVoiceActor = false
         if (vnProfile != null) {
             isLoading = false
-            showingVoiceActor = false
             detail = null
         } else {
-            isLoading = true
-            showingVoiceActor = false
-            detail = enrichmentRepo.fetchAnimeCharacterDetail(character.characterId)
-            isLoading = false
+            val cached = characterDetailCache[currentCharacter.characterId]
+            if (cached != null) {
+                detail = cached
+                isLoading = false
+            } else {
+                isLoading = true
+                detail = null
+                val fetched = enrichmentRepo.fetchAnimeCharacterDetail(currentCharacter.characterId)
+                if (fetched != null) characterDetailCache[currentCharacter.characterId] = fetched
+                detail = fetched
+                isLoading = false
+            }
+        }
+        charScrollState.scrollTo(savedScroll[currentCharacter.characterId] ?: 0)
+    }
+    LaunchedEffect(charScrollState, currentCharacter.characterId) {
+        androidx.compose.runtime.snapshotFlow { charScrollState.value }
+            .collect { savedScroll[currentCharacter.characterId] = it }
+    }
+    fun openAniListLink(link: AniListLink): Boolean = when (link.type) {
+        AniListLinkType.CHARACTER -> {
+            if (link.id != currentCharacter.characterId) {
+                characterStack = characterStack + AnimeCharacterItem(
+                    characterId = link.id,
+                    characterName = link.label.ifBlank { "Character" },
+                    characterRole = "SUPPORT",
+                    characterImageUrl = null
+                )
+            }
+            true
+        }
+        AniListLinkType.STAFF -> {
+            if (onOpenStaff != null) {
+                onOpenStaff(AnimeStaffItem(staffId = link.id, name = link.label.ifBlank { "Staff" }, role = "Staff"))
+            } else {
+                selectedStaffId = link.id
+                selectedStaffFallbackName = link.label.ifBlank { "Staff" }
+                selectedStaffFallbackImage = null
+                showingVoiceActor = true
+            }
+            true
+        }
+        AniListLinkType.ANIME, AniListLinkType.MANGA -> {
+            if (onOpenMediaPreview == null) false else {
+                onOpenMediaPreview(
+                    RecommendationItem(
+                        title = link.label.ifBlank { "Title" },
+                        coverUrl = "",
+                        mediaType = if (link.type == AniListLinkType.ANIME) MediaType.ANIME else MediaType.MANGA,
+                        anilistId = link.id
+                    )
+                )
+                true
+            }
         }
     }
 
+    photoViewer?.let { (url, name) ->
+        ProfilePhotoViewer(imageUrl = url, title = name, onDismiss = { photoViewer = null })
+    }
     InWindowBottomSheet(
         onDismiss = {
-            if (showingVoiceActor) {
-                showingVoiceActor = false
-            } else {
-                onDismissRequest()
+            when {
+                photoViewer != null -> photoViewer = null
+                showingVoiceActor -> showingVoiceActor = false
+                characterStack.size > 1 -> characterStack = characterStack.dropLast(1)
+                else -> onDismissRequest()
             }
         },
         isAtTop = { if (showingVoiceActor) staffScrollState.value == 0 else charScrollState.value == 0 },
@@ -170,16 +239,16 @@ fun AnimeCharacterSheet(
             }
 
             Box(modifier = Modifier.fillMaxWidth().wrapContentHeight()) {
-                if (showingVoiceActor && (selectedStaffId != null || character.voiceActorId != null)) {
+                if (showingVoiceActor && (selectedStaffId != null || currentCharacter.voiceActorId != null)) {
                     StaffDetailContent(
-                        staffId = selectedStaffId ?: character.voiceActorId ?: 0L,
-                        fallbackName = selectedStaffFallbackName ?: character.voiceActorName ?: "Voice Actor",
-                        fallbackImageUrl = selectedStaffFallbackImage ?: character.voiceActorImageUrl,
+                        staffId = selectedStaffId ?: currentCharacter.voiceActorId ?: 0L,
+                        fallbackName = selectedStaffFallbackName ?: currentCharacter.voiceActorName ?: "Voice Actor",
+                        fallbackImageUrl = selectedStaffFallbackImage ?: currentCharacter.voiceActorImageUrl,
                         scrollState = staffScrollState,
                         onBack = { showingVoiceActor = false },
-                        onOpenMedia = { item ->
-                            onOpenMediaPreview?.invoke(item)
-                        }
+                        onOpenMedia = { item -> onOpenMediaPreview?.invoke(item) },
+                        onOpenPhoto = { url, name -> photoViewer = url to name },
+                        onAniListLinkClick = { link -> openAniListLink(link) }
                     )
                 } else {
                     Column(
@@ -190,8 +259,8 @@ fun AnimeCharacterSheet(
                         verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
                 // Character Header (100% Unboxed)
-                val headerImageUrl = vnProfile?.imageUrl ?: detail?.imageUrl ?: character.characterImageUrl
-                val headerName = vnProfile?.name ?: detail?.name ?: character.characterName
+                val headerImageUrl = vnProfile?.imageUrl ?: detail?.imageUrl ?: currentCharacter.characterImageUrl
+                val headerName = vnProfile?.name ?: detail?.name ?: currentCharacter.characterName
                 val headerNativeName = vnProfile?.nativeName ?: detail?.nativeName
                 val headerRoleLabel = if (vnProfile != null) {
                     when (vnProfile.role.lowercase()) {
@@ -201,12 +270,12 @@ fun AnimeCharacterSheet(
                         else -> "SUPPORTING CHARACTER"
                     }
                 } else {
-                    if (character.characterRole == "MAIN") "MAIN CHARACTER" else "SUPPORTING CHARACTER"
+                    if (currentCharacter.characterRole == "MAIN") "MAIN CHARACTER" else "SUPPORTING CHARACTER"
                 }
                 val isLeadRole = if (vnProfile != null) {
                     vnProfile.role.lowercase() in listOf("main", "primary")
                 } else {
-                    character.characterRole == "MAIN"
+                    currentCharacter.characterRole == "MAIN"
                 }
 
                 Row(
@@ -226,7 +295,10 @@ fun AnimeCharacterSheet(
                             .width(84.dp)
                             .height(112.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .border(1.dp, GlassBorder, RoundedCornerShape(14.dp)),
+                            .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                            .clickable(enabled = !headerImageUrl.isNullOrBlank()) {
+                                headerImageUrl?.let { photoViewer = it to headerName }
+                            },
                         contentScale = ContentScale.Crop
                     )
 
@@ -315,7 +387,7 @@ fun AnimeCharacterSheet(
 
                 // Voice Actors Section (Supports multiple languages or fallback VA)
                 val voiceActors = detail?.voiceActors.orEmpty()
-                val hasVa = voiceActors.isNotEmpty() || !character.voiceActorName.isNullOrBlank()
+                val hasVa = voiceActors.isNotEmpty() || !currentCharacter.voiceActorName.isNullOrBlank()
 
                 if (voiceActors.size > 1) {
                     Column(
@@ -368,7 +440,10 @@ fun AnimeCharacterSheet(
                                         modifier = Modifier
                                             .size(44.dp)
                                             .clip(CircleShape)
-                                            .border(1.dp, GlassBorder, CircleShape),
+                                            .border(1.dp, GlassBorder, CircleShape)
+                                            .clickable(enabled = !va.imageUrl.isNullOrBlank()) {
+                                                va.imageUrl?.let { photoViewer = it to va.name }
+                                            },
                                         contentScale = ContentScale.Crop
                                     )
 
@@ -394,10 +469,10 @@ fun AnimeCharacterSheet(
                     }
                 } else if (hasVa) {
                     val singleVa = voiceActors.firstOrNull()
-                    val vaName = singleVa?.name ?: character.voiceActorName!!
-                    val vaImage = singleVa?.imageUrl ?: character.voiceActorImageUrl
-                    val vaLang = singleVa?.language ?: character.voiceActorLanguage
-                    val vaId = singleVa?.staffId ?: character.voiceActorId
+                    val vaName = singleVa?.name ?: currentCharacter.voiceActorName!!
+                    val vaImage = singleVa?.imageUrl ?: currentCharacter.voiceActorImageUrl
+                    val vaLang = singleVa?.language ?: currentCharacter.voiceActorLanguage
+                    val vaId = singleVa?.staffId ?: currentCharacter.voiceActorId
 
                     Row(
                         modifier = Modifier
@@ -432,7 +507,10 @@ fun AnimeCharacterSheet(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .border(1.dp, GlassBorder, CircleShape),
+                                .border(1.dp, GlassBorder, CircleShape)
+                                .clickable(enabled = !vaImage.isNullOrBlank()) {
+                                    vaImage?.let { photoViewer = it to vaName }
+                                },
                             contentScale = ContentScale.Crop
                         )
 
@@ -531,7 +609,12 @@ fun AnimeCharacterSheet(
                         } else {
                             AniListMarkdownText(
                                 text = biography,
-                                collapsedMaxLines = 4
+                                collapsedMaxLines = 4,
+                                onAniListLinkClick = { link -> openAniListLink(link) },
+                                expandedState = savedExpanded[currentCharacter.characterId] ?: false,
+                                onExpandedChange = { savedExpanded[currentCharacter.characterId] = it },
+                                revealSpoilersState = savedSpoilers[currentCharacter.characterId] ?: false,
+                                onRevealSpoilersChange = { savedSpoilers[currentCharacter.characterId] = it }
                             )
                         }
                     }
@@ -711,6 +794,10 @@ fun AnimeStaffSheet(
 ) {
     if (staff == null) return
     val staffScrollState = rememberScrollState()
+    var staffPhotoViewer by remember { mutableStateOf<Pair<String, String>?>(null) }
+    staffPhotoViewer?.let { (url, name) ->
+        ProfilePhotoViewer(imageUrl = url, title = name, onDismiss = { staffPhotoViewer = null })
+    }
 
     InWindowBottomSheet(
         onDismiss = onDismissRequest,
@@ -752,8 +839,25 @@ fun AnimeStaffSheet(
                     fallbackImageUrl = staff.imageUrl,
                     scrollState = staffScrollState,
                     onBack = null,
-                    onOpenMedia = { item ->
-                        onOpenMediaPreview?.invoke(item)
+                    onOpenMedia = { item -> onOpenMediaPreview?.invoke(item) },
+                    onOpenPhoto = { url, name -> staffPhotoViewer = url to name },
+                    onAniListLinkClick = { link ->
+                        when (link.type) {
+                            AniListLinkType.ANIME, AniListLinkType.MANGA -> {
+                                if (onOpenMediaPreview == null) false else {
+                                    onOpenMediaPreview(
+                                        RecommendationItem(
+                                            title = link.label.ifBlank { "Title" },
+                                            coverUrl = "",
+                                            mediaType = if (link.type == AniListLinkType.ANIME) MediaType.ANIME else MediaType.MANGA,
+                                            anilistId = link.id
+                                        )
+                                    )
+                                    true
+                                }
+                            }
+                            else -> false
+                        }
                     }
                 )
             }
@@ -771,17 +875,27 @@ private fun StaffDetailContent(
     fallbackImageUrl: String?,
     scrollState: androidx.compose.foundation.ScrollState = rememberScrollState(),
     onBack: (() -> Unit)? = null,
-    onOpenMedia: (RecommendationItem) -> Unit
+    onOpenMedia: (RecommendationItem) -> Unit,
+    onOpenPhoto: ((String, String) -> Unit)? = null,
+    onAniListLinkClick: ((AniListLink) -> Boolean)? = null
 ) {
     val context = LocalContext.current
     val enrichmentRepo = remember { EnrichmentRepository() }
-    var isLoading by remember { mutableStateOf(true) }
-    var detail by remember { mutableStateOf<AnimeVoiceActorDetail?>(null) }
+    var isLoading by remember(staffId) { mutableStateOf(staffDetailCache[staffId] == null) }
+    var detail by remember(staffId) { mutableStateOf(staffDetailCache[staffId]) }
 
     LaunchedEffect(staffId) {
-        isLoading = true
-        detail = enrichmentRepo.fetchVoiceActorDetails(staffId)
-        isLoading = false
+        val cached = staffDetailCache[staffId]
+        if (cached != null) {
+            detail = cached
+            isLoading = false
+        } else {
+            isLoading = true
+            val fetched = enrichmentRepo.fetchVoiceActorDetails(staffId)
+            if (fetched != null) staffDetailCache[staffId] = fetched
+            detail = fetched
+            isLoading = false
+        }
     }
 
     Column(
@@ -833,7 +947,12 @@ private fun StaffDetailContent(
                 modifier = Modifier
                     .size(76.dp)
                     .clip(CircleShape)
-                    .border(1.5.dp, GlassBorder, CircleShape),
+                    .border(1.5.dp, GlassBorder, CircleShape)
+                    .clickable(enabled = !(detail?.imageUrl ?: fallbackImageUrl).isNullOrBlank()) {
+                        (detail?.imageUrl ?: fallbackImageUrl)?.let {
+                            onOpenPhoto?.invoke(it, detail?.name ?: fallbackName)
+                        }
+                    },
                 contentScale = ContentScale.Crop
             )
 
@@ -943,7 +1062,8 @@ private fun StaffDetailContent(
 
                 AniListMarkdownText(
                     text = bioText,
-                    collapsedMaxLines = 4
+                    collapsedMaxLines = 4,
+                    onAniListLinkClick = onAniListLinkClick
                 )
             }
         }
@@ -1123,7 +1243,12 @@ private fun StaffDetailContent(
                                             .align(Alignment.BottomEnd)
                                             .padding(2.dp)
                                             .clip(CircleShape)
-                                            .border(1.5.dp, Color(0xFF000000), CircleShape),
+                                            .border(1.5.dp, Color(0xFF000000), CircleShape)
+                                            .clickable {
+                                                roleItem.characterImageUrl?.let {
+                                                    onOpenPhoto?.invoke(it, roleItem.characterName)
+                                                }
+                                            },
                                         contentScale = ContentScale.Crop
                                     )
                                 }
