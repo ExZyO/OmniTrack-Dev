@@ -84,6 +84,7 @@ internal fun HomeViewModel.buildHomeUiStateFlow(): StateFlow<HomeUiState> = comb
     _isLoading,
     repository.getAllMediaSummaries()
 ) { type, status, loading, allSummaries ->
+    com.omnitrack.app.ui.screens.detail.DetailViewModel.cacheLiveSummaries(allSummaries)
     val filtered = allSummaries.filter { item ->
         (type == MediaType.ALL || item.mediaType == type) &&
         (status == TrackingStatus.ALL || item.status == status)

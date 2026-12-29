@@ -444,6 +444,8 @@ class DetailViewModel(
             repository.getMediaById(currentId)
                 .onStart {
                     val cached = latestRoomItemCache[currentId]
+                        ?: DetailViewModel.recentRoomItems.get(currentId)
+                        ?: DetailViewModel.liveSummariesById[currentId]?.toSeedMediaItemEntity()
                     if (cached != null) emit(cached)
                 }
                 .distinctUntilChanged()
@@ -627,6 +629,13 @@ class DetailViewModel(
 
     companion object {
         internal val recentRoomItems = android.util.LruCache<Long, MediaItemEntity>(48)
+        internal val liveSummariesById = java.util.concurrent.ConcurrentHashMap<Long, MediaCardSummary>()
+
+        internal fun cacheLiveSummaries(summaries: List<MediaCardSummary>) {
+            for (summary in summaries) {
+                liveSummariesById[summary.id] = summary
+            }
+        }
 
 
         fun factory(

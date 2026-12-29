@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omnitrack.app.data.model.MediaEpisode
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.preferences.EpisodeLayoutMode
 import com.omnitrack.app.data.preferences.PreferenceManager
@@ -166,7 +167,7 @@ fun EpisodeLayoutSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(
                                     if (isSelected) AccentGold.copy(alpha = 0.2f)
                                     else Color.White.copy(alpha = 0.06f)
@@ -178,7 +179,7 @@ fun EpisodeLayoutSheet(
                                         hasCustom -> AccentGold.copy(alpha = 0.55f)
                                         else -> Color.White.copy(alpha = 0.14f)
                                     },
-                                    shape = RoundedCornerShape(999.dp)
+                                    shape = RoundedCornerShape(6.dp)
                                 )
                                 .clickable { selectedCategoryKey = key }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -297,67 +298,136 @@ fun EpisodeLayoutSheet(
                 )
             }
 
-            // Real-time scaled episode card preview
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.White.copy(alpha = 0.03f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
-                    .padding(12.dp),
-                contentAlignment = Alignment.CenterStart
+            // True 1:1 live preview using the exact same episode card composables as the Details page
+            val isNovelPreview = selectedCategoryKey == MediaType.NOVEL.name
+            val isMangaPreview = selectedCategoryKey == MediaType.MANGA.name
+            var previewWatched by remember { mutableStateOf(false) }
+            val sampleEpisodes = remember(isNovelPreview, isMangaPreview) {
+                if (isNovelPreview) {
+                    listOf(
+                        MediaEpisode(1L, 1, 1, "Volume 1: Awakening", "The journey begins beyond the northern wall.", null, "2024-04-12", null, 8.7f),
+                        MediaEpisode(2L, 2, 1, "Volume 2: Ashen Crown", "Old alliances fracture as winter closes in.", null, "2024-09-18", null, 8.9f),
+                        MediaEpisode(3L, 3, 1, "Volume 3: Starfall", "A reckoning under the eclipse.", null, "2025-02-05", null, 9.1f)
+                    )
+                } else if (isMangaPreview) {
+                    listOf(
+                        MediaEpisode(1L, 1, 1, "Chapter 1: First Blade", "A quiet town wakes to an unexpected visitor.", null, "2024-03-10", null, 8.6f),
+                        MediaEpisode(2L, 2, 1, "Chapter 2: Crossing", "A vow is sealed at the eastern gate.", null, "2024-03-17", null, 8.8f),
+                        MediaEpisode(3L, 3, 1, "Chapter 3: Echoes", "Shadows gather in the valley below.", null, "2024-03-24", null, 8.9f)
+                    )
+                } else {
+                    listOf(
+                        MediaEpisode(1L, 1, 1, "Pilot", "An unexpected discovery sets the entire series in motion.", null, "2024-10-04", 46, 8.8f),
+                        MediaEpisode(2L, 2, 1, "Second Signal", "The team follows the trail into uncharted territory.", null, "2024-10-11", 44, 8.6f),
+                        MediaEpisode(3L, 3, 1, "Point of No Return", "Tensions boil over as a hidden truth surfaces.", null, "2024-10-18", 48, 9.0f)
+                    )
+                }
+            }
+            val primarySample = sampleEpisodes.first()
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val previewThumbW = (116f * draftScale).dp
-                val previewThumbH = (65f * draftScale).dp
+                Text(
+                    text = "LIVE 1:1 PREVIEW",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
+                    color = TextSecondary
+                )
                 when (currentMode) {
-                    EpisodeLayoutMode.LIST -> {
+                    EpisodeLayoutMode.HORIZONTAL -> {
+                        val cardWidth = if (isNovelPreview) {
+                            (146.dp * draftScale).coerceAtLeast(124.dp)
+                        } else {
+                            (296.dp * draftScale).coerceAtLeast(220.dp)
+                        }
+                        val cardHeight = if (isNovelPreview) {
+                            (214.dp * draftScale).coerceAtLeast(180.dp)
+                        } else {
+                            (184.dp * draftScale).coerceAtLeast(136.dp)
+                        }
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width((84f * draftScale).dp)
-                                    .height((48f * draftScale).dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(AccentGold.copy(alpha = 0.22f))
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Ep 1 · Sample Episode", color = TextPrimary, fontSize = (12.5f * draftScale).coerceIn(11f, 16f).sp, fontWeight = FontWeight.SemiBold)
-                                Text("24m · Preview size ${(draftScale * 100).roundToInt()}%", color = TextSecondary, fontSize = (10.5f * draftScale).coerceIn(9.5f, 13.5f).sp)
+                            sampleEpisodes.take(2).forEachIndexed { idx, ep ->
+                                EpisodeHorizontalCard(
+                                    episode = ep,
+                                    isWatched = if (idx == 0) previewWatched else false,
+                                    fallbackImageUrl = null,
+                                    cardWidth = cardWidth,
+                                    cardHeight = cardHeight,
+                                    onToggleWatched = { if (idx == 0) previewWatched = !previewWatched },
+                                    onOpenDetail = {},
+                                    onLongPress = {},
+                                    isMangaMode = isMangaPreview,
+                                    isLightNovelVolumeMode = isNovelPreview
+                                )
                             }
                         }
                     }
-                    EpisodeLayoutMode.TEXT_ONLY -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth().padding(vertical = (4f * draftScale).dp)) {
-                            Text("Chapter 1 · Sample Title", color = TextPrimary, fontSize = (13f * draftScale).coerceIn(11f, 17f).sp, fontWeight = FontWeight.SemiBold)
-                            Text("Preview row height · ${(draftScale * 100).roundToInt()}%", color = TextSecondary, fontSize = (10.5f * draftScale).coerceIn(9.5f, 13.5f).sp)
+                    EpisodeLayoutMode.LIST -> {
+                        val listCardHeight = if (isNovelPreview) {
+                            (116.dp * draftScale).coerceAtLeast(98.dp)
+                        } else {
+                            (120.dp * draftScale).coerceAtLeast(96.dp)
                         }
+                        val listImageWidth = if (isNovelPreview) {
+                            (78.dp * draftScale).coerceAtLeast(66.dp)
+                        } else {
+                            (120.dp * draftScale).coerceAtLeast(96.dp)
+                        }
+                        EpisodeListCardItem(
+                            episode = primarySample,
+                            isWatched = previewWatched,
+                            fallbackImageUrl = null,
+                            cardHeight = listCardHeight,
+                            imageWidth = listImageWidth,
+                            onToggleWatched = { previewWatched = !previewWatched },
+                            onOpenDetail = {},
+                            onLongPress = {},
+                            isMangaMode = isMangaPreview,
+                            isLightNovelVolumeMode = isNovelPreview
+                        )
+                    }
+                    EpisodeLayoutMode.VERTICAL_CARD -> {
+                        EpisodeVerticalCardItem(
+                            episode = primarySample,
+                            isWatched = previewWatched,
+                            fallbackImageUrl = null,
+                            scale = draftScale,
+                            onToggleWatched = { previewWatched = !previewWatched },
+                            onOpenDetail = {},
+                            onLongPress = {},
+                            isMangaMode = isMangaPreview,
+                            isLightNovelVolumeMode = isNovelPreview
+                        )
                     }
                     EpisodeLayoutMode.POSTER_GRID -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .width((72f * draftScale).dp)
-                                    .height((104f * draftScale).dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(AccentGold.copy(alpha = 0.22f))
-                            )
-                            Text("Vol. 1", color = TextPrimary, fontSize = (11f * draftScale).coerceIn(10f, 14f).sp, fontWeight = FontWeight.SemiBold)
-                        }
+                        LightNovelVolumePosterRow(
+                            rowItems = sampleEpisodes,
+                            isEpWatched = { it.id == 1L && previewWatched },
+                            fallbackCoverUrl = null,
+                            episodeMetaMap = emptyMap(),
+                            onToggleWatched = { if (it.id == 1L) previewWatched = !previewWatched },
+                            onOpenDetail = {},
+                            onLongPress = {}
+                        )
                     }
-                    else -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .width(previewThumbW)
-                                    .height(previewThumbH)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(AccentGold.copy(alpha = 0.22f))
-                            )
-                            Text("Ep 1 · Live Preview", color = TextPrimary, fontSize = (11.5f * draftScale).coerceIn(10f, 15f).sp, fontWeight = FontWeight.SemiBold)
-                        }
+                    EpisodeLayoutMode.TEXT_ONLY -> {
+                        EpisodeTextOnlyChecklistRow(
+                            episode = primarySample,
+                            isWatched = previewWatched,
+                            onToggleWatched = { previewWatched = !previewWatched },
+                            onOpenDetail = {},
+                            onLongPress = {},
+                            isMangaMode = isMangaPreview,
+                            isLightNovelVolumeMode = isNovelPreview
+                        )
                     }
                 }
             }
@@ -429,7 +499,7 @@ fun EpisodeLayoutSheet(
                     color = AccentGold
                 )
                 Text(
-                    text = "Display season poster artwork rail or compact text pills",
+                    text = "Display season poster artwork rail or compact text chips",
                     color = TextSecondary,
                     fontSize = 12.sp
                 )

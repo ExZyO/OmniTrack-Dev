@@ -1183,6 +1183,16 @@ internal fun recordNativePositionInHistory(
     }).take(10)
 }
 
+internal fun ReaderBookmarkEntity.matchesNativePosition(
+    currentChapterIndex: Int,
+    activeBlockIndex: Int,
+    scrollOffsetPx: Int
+): Boolean {
+    if (chapterIndex != currentChapterIndex) return false
+    if (blockIndex != activeBlockIndex) return false
+    return abs(this.scrollOffsetPx - scrollOffsetPx) <= 80
+}
+
 internal fun toggleNativeBookmarkAtCurrentPosition(
     context: Context,
     scope: CoroutineScope,
@@ -1199,14 +1209,16 @@ internal fun toggleNativeBookmarkAtCurrentPosition(
     val ch = currentChapter ?: return
     val curBlockIdx = (listState.firstVisibleItemIndex - continuousLeadingOffset).coerceIn(0, (ch.blocks.size - 1).coerceAtLeast(0))
     val curOffset = listState.firstVisibleItemScrollOffset
-    val existing = bookmarks.firstOrNull {
-        it.chapterIndex == currentChapterIndex &&
-            it.blockIndex == curBlockIdx &&
-            abs(it.scrollOffsetPx - curOffset) <= 60
+    val matching = bookmarks.filter {
+        it.matchesNativePosition(
+            currentChapterIndex = currentChapterIndex,
+            activeBlockIndex = curBlockIdx,
+            scrollOffsetPx = curOffset
+        )
     }
     scope.launch {
-        if (existing != null) {
-            repository.deleteReaderBookmarkById(existing.id)
+        if (matching.isNotEmpty()) {
+            matching.forEach { repository.deleteReaderBookmarkById(it.id) }
             Toast.makeText(context, "Bookmark removed", Toast.LENGTH_SHORT).show()
         } else {
             val snippetText = buildString {

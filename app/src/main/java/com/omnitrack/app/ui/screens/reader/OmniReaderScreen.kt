@@ -571,12 +571,13 @@ fun OmniReaderScreen(
                 )
             } else {
                 val activeBlk = (listState.firstVisibleItemIndex - continuousLeadingOffset).coerceAtLeast(0)
+                val activeScrollOffset = listState.firstVisibleItemScrollOffset
                 bookmarks.any {
-                    it.chapterIndex == currentChapterIndex && (
-                        (it.blockIndex == activeBlk &&
-                            abs(it.scrollOffsetPx - listState.firstVisibleItemScrollOffset) <= 60) ||
-                            (!it.locatorJson.isNullOrBlank() && abs(it.blockIndex - activeBlk) <= 1)
-                        )
+                    it.matchesNativePosition(
+                        currentChapterIndex = currentChapterIndex,
+                        activeBlockIndex = activeBlk,
+                        scrollOffsetPx = activeScrollOffset
+                    )
                 }
             }
         }

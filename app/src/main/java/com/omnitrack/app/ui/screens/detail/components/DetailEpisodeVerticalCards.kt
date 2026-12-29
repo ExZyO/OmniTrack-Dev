@@ -282,11 +282,12 @@ internal fun EpisodeVerticalCardItem(
     onLinkLocalEpubToVolume: ((Int) -> Unit)? = null
 ) {
     val cardShape = RoundedCornerShape(16.dp)
+    val scaledHeight = (210.dp * scale).coerceIn(168.dp, 290.dp)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(16f / 9f)
+            .height(scaledHeight)
             .clip(cardShape)
             .background(DarkSurfaceElevated)
             .combinedClickable(

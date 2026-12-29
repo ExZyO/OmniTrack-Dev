@@ -428,6 +428,7 @@ internal fun DetailViewModel.buildUiStateFlow(): StateFlow<DetailUiState> = comb
         } else {
             latestRoomItemCache[mediaId]
                 ?: DetailViewModel.recentRoomItems.get(mediaId)
+                ?: DetailViewModel.liveSummariesById[mediaId]?.toSeedMediaItemEntity()
                 ?: PreferenceManager.cachedStartupSummaries.firstOrNull { it.id == mediaId }?.toSeedMediaItemEntity()
         }
         if (pre != null) {

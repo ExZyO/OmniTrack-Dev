@@ -9,6 +9,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -118,10 +120,16 @@ fun OmniTrackNavigation(
             route = Routes.HOME,
             enterTransition = { fadeIn(tween(180, easing = FastOutSlowInEasing)) },
             exitTransition = {
-                fadeOut(tween(220, easing = FastOutSlowInEasing), targetAlpha = 0.72f)
+                scaleOut(
+                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                    targetScale = 0.96f
+                ) + fadeOut(tween(220, easing = FastOutSlowInEasing), targetAlpha = 0.45f)
             },
             popEnterTransition = {
-                fadeIn(tween(200, easing = FastOutSlowInEasing), initialAlpha = 0.72f)
+                scaleIn(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    initialScale = 0.96f
+                ) + fadeIn(tween(200, easing = FastOutSlowInEasing), initialAlpha = 0.45f)
             }
         ) {
             val context = androidx.compose.ui.platform.LocalContext.current
@@ -187,17 +195,25 @@ fun OmniTrackNavigation(
                 navArgument("mediaId") { type = NavType.LongType }
             ),
             enterTransition = {
-                fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                fadeIn(tween(220, easing = FastOutSlowInEasing)) +
                 scaleIn(
-                    animationSpec = tween(220, easing = FastOutSlowInEasing),
-                    initialScale = 0.96f
+                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                    initialScale = 0.94f
+                ) +
+                slideInVertically(
+                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                    initialOffsetY = { it / 24 }
                 )
             },
             popExitTransition = {
-                fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                fadeOut(tween(190, easing = FastOutSlowInEasing)) +
                 scaleOut(
-                    animationSpec = tween(190, easing = FastOutSlowInEasing),
-                    targetScale = 0.96f
+                    animationSpec = tween(210, easing = FastOutSlowInEasing),
+                    targetScale = 0.94f
+                ) +
+                slideOutVertically(
+                    animationSpec = tween(210, easing = FastOutSlowInEasing),
+                    targetOffsetY = { it / 24 }
                 )
             }
         ) { backStackEntry ->
@@ -242,17 +258,25 @@ fun OmniTrackNavigation(
                 navArgument("groupId") { type = NavType.LongType }
             ),
             enterTransition = {
-                fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                fadeIn(tween(220, easing = FastOutSlowInEasing)) +
                 scaleIn(
-                    animationSpec = tween(220, easing = FastOutSlowInEasing),
-                    initialScale = 0.96f
+                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                    initialScale = 0.94f
+                ) +
+                slideInVertically(
+                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                    initialOffsetY = { it / 24 }
                 )
             },
             popExitTransition = {
-                fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                fadeOut(tween(190, easing = FastOutSlowInEasing)) +
                 scaleOut(
-                    animationSpec = tween(190, easing = FastOutSlowInEasing),
-                    targetScale = 0.96f
+                    animationSpec = tween(210, easing = FastOutSlowInEasing),
+                    targetScale = 0.94f
+                ) +
+                slideOutVertically(
+                    animationSpec = tween(210, easing = FastOutSlowInEasing),
+                    targetOffsetY = { it / 24 }
                 )
             }
         ) { backStackEntry ->
@@ -531,7 +555,10 @@ fun OmniTrackNavigation(
             }
         ) {
             com.omnitrack.app.ui.screens.audiobook.AudiobookSettingsScreen(
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onOpenMediaDetail = { targetMediaId ->
+                    navigateDebounced(Routes.detail(targetMediaId))
+                }
             )
         }
 

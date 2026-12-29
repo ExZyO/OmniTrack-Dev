@@ -60,6 +60,7 @@ import com.omnitrack.app.data.audiobook.AudiobookPlayerStyle
 import com.omnitrack.app.data.audiobook.AudiobookSettings
 import com.omnitrack.app.data.audiobook.AudiobookSyncMode
 import com.omnitrack.app.data.audiobook.LocalAudiobookScanner
+import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.DarkSurfaceElevated
@@ -77,6 +78,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun AudiobookSettingsScreen(
     onBack: () -> Unit,
+    onOpenMediaDetail: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -86,9 +88,13 @@ fun AudiobookSettingsScreen(
     val scope = rememberCoroutineScope()
 
     val settings by prefManager.audiobookSettings.collectAsState(initial = AudiobookSettings())
+    val allAudiobooks by repository.observeAllAudiobooks().collectAsState(initial = emptyList())
+    val allSummaries by repository.getAllMediaSummaries().collectAsState(initial = emptyList())
+    val summaryById = remember(allSummaries) { allSummaries.associateBy { it.id } }
     var isScanning by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var pendingRemoveFolder by remember { mutableStateOf<AudiobookFolderConfig?>(null) }
+    var linkingTargetBook by remember { mutableStateOf<LocalAudiobookEntity?>(null) }
 
     fun update(transform: (AudiobookSettings) -> AudiobookSettings) {
         scope.launch { prefManager.updateAudiobookSettings(transform) }
@@ -286,6 +292,24 @@ fun AudiobookSettingsScreen(
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
+            AudiobookScannedLinksSection(
+                allAudiobooks = allAudiobooks,
+                summaryById = summaryById,
+                onPlay = { book -> app.audiobookController.openAndPlay(book, autoPlay = true) },
+                onOpenMediaDetail = onOpenMediaDetail,
+                onRequestLink = { book -> linkingTargetBook = book },
+                onUnlink = { book ->
+                    scope.launch {
+                        repository.updateAudiobookLinks(book.uri, null, null)
+                        prefManager.updateAudiobookSettings { cur ->
+                            cur.copy(dismissedAutoLinkUris = cur.dismissedAutoLinkUris + book.uri)
+                        }
+                        statusText = "Unlinked ${book.displayTitle}"
+                    }
+                }
+            )
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+
             // Section: Player Style & Appearance
             SettingsSectionEyebrow("PLAYER STYLE & APPEARANCE")
             AudiobookPlayerStyle.entries.forEach { style ->
@@ -294,14 +318,17 @@ fun AudiobookSettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { update { it.copy(playerStyle = style) } }
-                        .padding(horizontal = 20.dp, vertical = 11.dp),
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(style.label, color = if (selected) AccentGold else TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text(style.subtitle, color = TextMuted, fontSize = 11.5.sp)
-                    }
+                    Text(
+                        text = style.label,
+                        color = if (selected) AccentGold else TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f).padding(end = 12.dp)
+                    )
                     if (selected) {
                         Icon(Icons.Filled.Check, contentDescription = "Selected", tint = AccentGold, modifier = Modifier.size(18.dp))
                     }
@@ -405,6 +432,26 @@ fun AudiobookSettingsScreen(
             dismissButton = {
                 TextButton(onClick = { pendingRemoveFolder = null }) {
                     Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    linkingTargetBook?.let { targetBook ->
+        LinkAudiobookToLibrarySheet(
+            audiobook = targetBook,
+            allSummaries = allSummaries,
+            onDismiss = { linkingTargetBook = null },
+            onSelectLibraryBook = { chosen ->
+                linkingTargetBook = null
+                scope.launch {
+                    val linkedEpubUri = repository.getLocalEpubsForMediaOnce(chosen.id)
+                        .firstOrNull()?.uri ?: targetBook.epubUri
+                    repository.updateAudiobookLinks(targetBook.uri, chosen.id, linkedEpubUri)
+                    prefManager.updateAudiobookSettings { cur ->
+                        cur.copy(dismissedAutoLinkUris = cur.dismissedAutoLinkUris - targetBook.uri)
+                    }
+                    statusText = "Linked \"${targetBook.displayTitle}\" to \"${chosen.title}\""
                 }
             }
         )

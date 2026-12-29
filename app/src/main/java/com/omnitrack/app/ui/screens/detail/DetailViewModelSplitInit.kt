@@ -334,17 +334,10 @@ internal fun DetailViewModel.initDetailViewModel() {
             maybeEnrich(ephemeral)
         }
     } else if (mediaId > 0L) {
-        // Library entries already live locally in Room with their cover, banner, clearart,
-        // title, and progress — never block them behind a full-screen black loading spinner!
-        // Still mask the nav crossfade: arm the reveal fade up front and hold content
-        // invisible until the enter transition ends, so the library screen does not
-        // ghost through (duplicated cover / white backdrop wash) while content pops in.
-        _revealHoldMs.value = 220L
-        _revealGeneration.update { if (it == 0) 1 else it }
-        viewModelScope.launch {
-            delay(600L)
-            _revealHoldMs.value = 0L
-        }
+        // Library entries are seeded synchronously on frame 0 from in-memory caches and Room
+        // (cover, banner, clearart, title, progress). Never hold them invisible behind a black
+        // veil during the navigation enter transition — let the real Detail UI animate in smoothly.
+        _revealHoldMs.value = 0L
         viewModelScope.launch(Dispatchers.IO) {
             val item = repository.getMediaById(mediaId).firstOrNull()
             withContext(Dispatchers.Main.immediate) {
