@@ -403,12 +403,7 @@ internal fun LocalEpubScanner.normalizeMatchKeyImpl(raw: String): String =
 internal fun LocalEpubScanner.extractXmlTagImpl(xml: String, tagName: String): String? {
     val regex = Regex("""<$tagName\b[^>]*>(.*?)</$tagName>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     val raw = regex.find(xml)?.groupValues?.getOrNull(1) ?: return null
-    return raw.replace(Regex("""<[^>]+>"""), " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
+    return com.omnitrack.app.util.HtmlEntityDecoder.decode(raw.replace(Regex("""<[^>]+>"""), " "))
         .replace(Regex("""\s+"""), " ")
         .trim()
         .takeIf { it.isNotBlank() }

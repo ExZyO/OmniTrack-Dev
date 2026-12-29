@@ -30,8 +30,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewCarousel
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -196,7 +196,7 @@ internal fun DiscoverSearchHeaderAndFilters(
                 modifier = Modifier.size(40.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Tune,
+                    imageVector = Icons.Outlined.FilterList,
                     contentDescription = "Customize Discover",
                     tint = AccentGold,
                     modifier = Modifier.size(21.dp)

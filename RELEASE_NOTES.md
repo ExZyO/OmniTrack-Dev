@@ -4,6 +4,11 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Chimanew Filter Icon & Yellow Active Highlight, Clean Decoded Synopses (No Raw HTML Codes), and Smoother Chimanew Sync:**
+  - **Chimanew Filter Icon & Bright Yellow Active Indicator Everywhere:** Replaced filter icons across Library, Library Folders, Release Calendar, Local Book Picker, and Discover with Chimanew's 3-line filter icon and removed the gray square box behind the Library filter button — active filters now light the filter icon itself up in Chimanew's bright yellow so it stands out cleanly even on the black-and-white theme.
+  - **Decoded HTML Entities Across All Synopses & Metadata:** Fixed raw codes like `&#xa0;` appearing in book synopses (such as *Red Rising*), metadata, comments, and local book tags — both newly fetched descriptions and already-saved synopses now display clean text immediately.
+  - **Smoother Chimanew Live Bridge & Better Manhwa/Manhua Detection:** Moved Chimanew unlinked list loading off the main screen thread to stop opening lag, expanded Manhwa/Manhua source detection for live sync, and triggered automatic cover caching after Chimanew sync/backup imports.
+
 - **Internal Code Organization Pass (No User-Facing Changes):** Renamed 66 internal source files to descriptive names with zero behaviour or visual changes.
 
 - **Continuous Chapter Scroll Disabled in Readium Mode (Native Only):**
@@ -427,6 +432,11 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Chimanew Filter Icon + Active Yellow Tint, Universal HTML Entity Decoding & Chimanew Bridge Polish (`Color`, `HomeLibraryTabScaffold`, `LibraryGroupHeaderAndBody`, `ReleaseCalendarSheet`, `LocalBookPickerScreen`, `DiscoverSearchHeader`, `DiscoverEnhancements`, `HtmlEntityDecoder`, `HtmlEntityDecoderTest`, `OmniSearchRepository`, `RichTextFormatter`, `AniListMarkdownText`, `CommentRichContent`, `LocalEpubScannerEpubParsingAndFilenameHeuristics`, `ReaderBackupImporter`, `ChimanewBridgeSettingsScreen`, `ChimanewBridgeManager`, `GlobalSyncStatusManager`):**
+  - Added `FilterActiveYellow = Color(0xFFFFEB3B)` matching Chimanew's `ColorScheme.active` dark-theme yellow (`Color(255, 235, 59)`), switched filter icons to `Icons.Outlined.FilterList`, removed the translucent square background on `HomeLibraryTabScaffold`'s filter button, and tinted active filter buttons in `FilterActiveYellow`.
+  - Added `HtmlEntityDecoder.decode` (Jsoup `Parser.unescapeEntities` with double-encoding pass and `\u00A0` normalization) wired into `OmniSearchRepository.cleanSynopsis`, `RichTextFormatter`, `AniListMarkdownText`, `CommentRichContent`, `LocalEpubScannerEpubParsingAndFilenameHeuristics`, and `ReaderBackupImporter`, plus JVM unit tests in `HtmlEntityDecoderTest`.
+  - Moved `ChimanewBridgeManager.loadUntrackedEntries` initial read in `ChimanewBridgeSettingsScreen` off the main thread to eliminate the 48ms StrictMode DiskReadViolation, added `AppLogger.i("ChimanewBridge", ...)` sync summary telemetry, expanded Manhwa/Manhua source host heuristics in `inferChimanewOriginCountry`, and triggered `onImportCompletedCallback` cover pre-caching after `chimanew_sync` / `chimanew_tachibk`.
 
 - **Pure Semantic Rename Pass (66 legacy `PartN`/`Types1-2` files):** Executed pure `git mv` renames (100% byte-identical contents, zero symbol or behaviour changes) across `artwork`, `backup`, `enrichment`, `fanfic`, `localbooks`, `preferences`, `repository`, `search`, `sync`, `detail`, `home`, and `settings` so zero legacy numbered `PartN` / `Types1-2` split filenames remain.
 

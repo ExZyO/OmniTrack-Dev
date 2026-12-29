@@ -44,8 +44,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -519,10 +519,10 @@ fun LocalBookPickerScreen(
                     selected = showSortFilterDrawer,
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Default.Tune,
+                            imageVector = Icons.Outlined.FilterList,
                             contentDescription = null,
                             tint = if (showSortFilterDrawer) OnAccentColor else TextSecondary,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     },
                     onClick = { showSortFilterDrawer = !showSortFilterDrawer }

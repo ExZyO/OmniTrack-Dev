@@ -29,8 +29,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -619,11 +619,16 @@ internal fun LibraryTabScaffoldContent(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (hasActiveChimanewFilters) AccentGold.copy(alpha = 0.16f) else Color.Transparent)
+                            .background(Color.Transparent)
                             .clickable { modalState.showLibraryFilterSheet = true },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(imageVector = Icons.Default.Tune, contentDescription = "Library Settings", tint = AccentGold, modifier = Modifier.size(20.dp))
+                        Icon(
+                            imageVector = Icons.Outlined.FilterList,
+                            contentDescription = "Library Settings",
+                            tint = if (hasActiveChimanewFilters) com.omnitrack.app.ui.theme.FilterActiveYellow else AccentGold,
+                            modifier = Modifier.size(21.dp)
+                        )
                     }
 
                     Box(

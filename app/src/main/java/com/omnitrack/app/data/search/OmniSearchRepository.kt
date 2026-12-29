@@ -65,9 +65,13 @@ class OmniSearchRepository(
 
         fun cleanSynopsis(raw: String?): String? {
             if (raw.isNullOrBlank()) return null
-            return raw
+            val stripped = raw
                 .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+                .replace(Regex("""</p\s*>""", RegexOption.IGNORE_CASE), "\n\n")
                 .replace(Regex("""<[^>]*>"""), "")
+            return com.omnitrack.app.util.HtmlEntityDecoder.decode(stripped)
+                .replace(Regex("""[ \t]+\n"""), "\n")
+                .replace(Regex("""\n[ \t]+"""), "\n")
                 .replace(Regex("""\n{3,}"""), "\n\n")
                 .replace(Regex("""\s*[\(\[]\s*$"""), "")
                 .trim()

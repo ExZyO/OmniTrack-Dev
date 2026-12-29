@@ -66,21 +66,7 @@ fun parseAniListMarkdownToAnnotatedString(
     onExternalLinkClick: ((String) -> Unit)? = null
 ): AnnotatedString {
     // 1. Decode HTML entities
-    val decoded = rawText
-        .replace("&quot;", "\"")
-        .replace("&#039;", "'")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&ndash;", "–")
-        .replace("&mdash;", "—")
-        .replace("&nbsp;", " ")
-        .replace("&eacute;", "é")
-        .replace("&rsquo;", "'")
-        .replace("&lsquo;", "'")
-        .replace("&ldquo;", "\"")
-        .replace("&rdquo;", "\"")
+    val decoded = com.omnitrack.app.util.HtmlEntityDecoder.decode(rawText)
 
     // 2. Clean out media tags (images/webm/youtube) that clutter descriptions
     var text = decoded

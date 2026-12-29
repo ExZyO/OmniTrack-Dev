@@ -15,6 +15,7 @@ val GlassBorder: Color get() = OmniThemeState.glassBorder
 val AccentGold: Color get() = OmniThemeState.accent
 val AccentGoldVariant: Color get() = OmniThemeState.accentVariant
 val OnAccentColor: Color get() = OmniThemeState.onAccent
+val FilterActiveYellow = Color(0xFFFFEB3B)
 
 val AccentJade = Color(0xFF22D37C)
 val AccentJadeVariant = Color(0xFF0BBF9A)

@@ -35,8 +35,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -473,10 +473,10 @@ internal fun LibraryGroupTopBar(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Tune,
+                        imageVector = Icons.Outlined.FilterList,
                         contentDescription = "Group Filter, Sort & Display",
-                        tint = if (hasActiveFilters) AccentGold else TextPrimary,
-                        modifier = Modifier.size(20.dp)
+                        tint = if (hasActiveFilters) com.omnitrack.app.ui.theme.FilterActiveYellow else TextPrimary,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 

@@ -732,6 +732,7 @@ object ChimanewBridgeManager {
         preferenceManager.updateChimanewBridgeSettings {
             it.copy(lastSyncedMs = System.currentTimeMillis(), lastSyncSummary = summary)
         }
+        com.omnitrack.app.util.AppLogger.i("ChimanewBridge", "Sync ($sourceLabel): $summary")
 
         return ChimanewSyncReport(
             syncedManga = matchedGroups.size,
@@ -1089,9 +1090,18 @@ object ChimanewBridgeManager {
         if (title.any { it in '\uAC00'..'\uD7A3' }) return "KR"
         if (title.any { it in '\u3040'..'\u30FF' }) return "JP"
         // Source & cover host hints
-        val krSources = listOf("asura", "reaper", "flame", "webtoon", "naver", "kakao", "lezhin", "toomics", "tappytoon", "tapas", "manta", "pstatic", "newtoki", "void-scans", "hivetoon", "vortexscans")
+        val krSources = listOf(
+            "asura", "reaper", "flame", "webtoon", "naver", "kakao", "lezhin", "toomics",
+            "tappytoon", "tapas", "manta", "pstatic", "newtoki", "void-scans", "hivetoon",
+            "vortexscans", "rizz", "rolia", "luminous", "surya", "nightscans", "manhwaclan",
+            "manhwatop", "toonily", "zinmanga", "harimanga", "kaliscan", "1stkiss", "astrascans"
+        )
         if (krSources.any { it in src || it in cov }) return "KR"
-        val cnSources = listOf("manhuaplus", "manhuaus", "manhuafast", "kuaikan", "kkmh", "bilibili", "ac.qq", "colamanga", "baozimh", "dmzj", "manhuagui")
+        val cnSources = listOf(
+            "manhuaplus", "manhuaus", "manhuafast", "kuaikan", "kkmh", "bilibili", "ac.qq",
+            "colamanga", "baozimh", "dmzj", "manhuagui", "drake", "topmanhua", "manhuazong",
+            "snowmtl", "mangamtl"
+        )
         if (cnSources.any { it in src || it in cov }) return "CN"
         if (tokens.any { "long strip" in it || "full color" in it }) return "KR"
         return null

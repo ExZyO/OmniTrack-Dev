@@ -89,6 +89,8 @@ object GlobalSyncStatusManager {
                 if (!result.isError &&
                     (id.startsWith("tracker_import_") ||
                         id == "tracker_sync_all" ||
+                        id == "chimanew_sync" ||
+                        id == "chimanew_tachibk" ||
                         id.startsWith("local_import_") ||
                         id.startsWith("fanfic_"))
                 ) {

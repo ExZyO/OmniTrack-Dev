@@ -172,10 +172,7 @@ object ReaderBackupLineParsers {
         val rawSrc = match?.let { m ->
             m.groupValues[1].ifBlank { m.groupValues[2] }
         }?.trim()
-            ?.replace("&amp;", "&")
-            ?.replace("&#39;", "'")
-            ?.replace("&apos;", "'")
-            ?.replace("&quot;", "\"")
+            ?.let { com.omnitrack.app.util.HtmlEntityDecoder.decode(it) }
             ?.takeIf { it.isNotBlank() }
         val stripped = ANY_IMG_TAG_REGEX.replace(rawNote, "")
             .replace("\r\n", "\n")

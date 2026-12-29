@@ -39,8 +39,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewCarousel
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -984,9 +984,9 @@ fun SwipeDiscoveryQueueSheet(
                     if (onTogglePromptCategoriesInQueue != null || onTogglePromptGroupInQueue != null) {
                         IconButton(onClick = { showQueueOptions = !showQueueOptions }) {
                             Icon(
-                                imageVector = Icons.Default.Tune,
+                                imageVector = Icons.Outlined.FilterList,
                                 contentDescription = "Queue Options",
-                                tint = if (showQueueOptions) AccentGold else TextMuted
+                                tint = if (showQueueOptions) com.omnitrack.app.ui.theme.FilterActiveYellow else TextMuted
                             )
                         }
                     }

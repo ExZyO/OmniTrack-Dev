@@ -204,11 +204,7 @@ private fun CommentQuoteBlock(quoteText: String) {
 fun preprocessAniListHtml(raw: String): String {
     var s = raw
     // Replace HTML entities
-    s = s.replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&#039;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
+    s = com.omnitrack.app.util.HtmlEntityDecoder.decode(s)
 
     // Replace <br>, <br/>, <br /> with newlines
     s = s.replace(Regex("""(?i)<br\s*/?>"""), "\n")

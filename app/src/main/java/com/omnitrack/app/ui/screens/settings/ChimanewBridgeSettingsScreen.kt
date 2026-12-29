@@ -92,7 +92,7 @@ fun ChimanewBridgeSettingsScreen(
         ?: globalResults["chimanew_sync"]?.message
         ?: globalResults["chimanew_tachibk"]?.message
     var statusMessage by remember(liveStatusMessage) { mutableStateOf(liveStatusMessage) }
-    var untrackedEntries by remember { mutableStateOf(ChimanewBridgeManager.loadUntrackedEntries(context)) }
+    var untrackedEntries by remember { mutableStateOf<List<UntrackedChimanewEntry>>(emptyList()) }
     LaunchedEffect(isSyncing, globalResults["chimanew_sync"]?.finishedAtMs, globalResults["chimanew_tachibk"]?.finishedAtMs) {
         if (!isSyncing) {
             untrackedEntries = withContext(Dispatchers.IO) { ChimanewBridgeManager.loadUntrackedEntries(context) }

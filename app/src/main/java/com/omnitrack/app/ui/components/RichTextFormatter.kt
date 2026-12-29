@@ -123,16 +123,14 @@ fun parseCleanRichText(raw: String, linkColor: Color = AccentGold): AnnotatedStr
     // Strip any bare http(s) URLs that aren't wrapped inside markdown link parens `](https://...)`
     text = text.replace(Regex("""(?<!\]\()https?://\S+"""), "")
     // Convert HTML emphasis/strong tags into simple markers before generic HTML tag removal
-    text = text
-        .replace(Regex("""<\s*(em|i)\s*>""", RegexOption.IGNORE_CASE), "*")
-        .replace(Regex("""</\s*(em|i)\s*>""", RegexOption.IGNORE_CASE), "*")
-        .replace(Regex("""<\s*(b|strong)\s*>""", RegexOption.IGNORE_CASE), "**")
-        .replace(Regex("""</\s*(b|strong)\s*>""", RegexOption.IGNORE_CASE), "**")
-        .replace(Regex("""<[^>]+>"""), "")
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
+    text = com.omnitrack.app.util.HtmlEntityDecoder.decode(
+        text
+            .replace(Regex("""<\s*(em|i)\s*>""", RegexOption.IGNORE_CASE), "*")
+            .replace(Regex("""</\s*(em|i)\s*>""", RegexOption.IGNORE_CASE), "*")
+            .replace(Regex("""<\s*(b|strong)\s*>""", RegexOption.IGNORE_CASE), "**")
+            .replace(Regex("""</\s*(b|strong)\s*>""", RegexOption.IGNORE_CASE), "**")
+            .replace(Regex("""<[^>]+>"""), "")
+    )
         .replace(Regex("""[ \t]+\n"""), "\n")
         .replace(Regex("""\n{3,}"""), "\n\n")
         .trim()

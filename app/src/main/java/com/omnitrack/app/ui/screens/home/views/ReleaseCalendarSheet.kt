@@ -70,8 +70,9 @@ import coil3.compose.AsyncImage
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
 import com.omnitrack.app.data.enrichment.CalendarReleaseItem
 import com.omnitrack.app.data.model.MediaType
+import androidx.compose.material.icons.outlined.FilterList
 import com.omnitrack.app.ui.theme.AccentGold
-import androidx.compose.material.icons.filled.Tune
+import com.omnitrack.app.ui.theme.FilterActiveYellow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
@@ -201,22 +202,12 @@ fun ReleaseCalendarScreen(
             )
             val hasActiveFilters = hideDroppedAndOnHold || blurSpoilers
             IconButton(onClick = { showFilterSheet = true }) {
-                Box(contentAlignment = Alignment.TopEnd) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = "Calendar Filters",
-                        tint = if (hasActiveFilters) AccentGold else TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    if (hasActiveFilters) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(AccentGold)
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = Icons.Outlined.FilterList,
+                    contentDescription = "Calendar Filters",
+                    tint = if (hasActiveFilters) FilterActiveYellow else TextSecondary,
+                    modifier = Modifier.size(21.dp)
+                )
             }
             IconButton(onClick = onRefresh) {
                 if (isLoading) {
