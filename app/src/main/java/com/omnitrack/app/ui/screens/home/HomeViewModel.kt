@@ -210,6 +210,9 @@ class HomeViewModel(
     var isLibrarySearchVisible by mutableStateOf(false)
     var librarySearchQuery by mutableStateOf("")
     var libraryDebouncedSearchQuery by mutableStateOf("")
+    var showLibraryFilterSheet by mutableStateOf(false)
+    var librarySheetActiveTab by mutableIntStateOf(0)
+    val librarySheetTabScrollStates = List(4) { androidx.compose.foundation.ScrollState(initial = 0) }
     val homeListState = androidx.compose.foundation.lazy.LazyListState()
     val discoverBrowseListState = androidx.compose.foundation.lazy.LazyListState()
     val discoverGridState = androidx.compose.foundation.lazy.grid.LazyGridState()

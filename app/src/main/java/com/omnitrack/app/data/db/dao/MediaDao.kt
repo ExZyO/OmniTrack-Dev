@@ -54,11 +54,11 @@ interface MediaDao {
     @Query("SELECT * FROM media_items WHERE crossMediumGroupId = :groupId ORDER BY id ASC")
     suspend fun getByCrossMediumGroupOnce(groupId: String): List<MediaItemEntity>
 
-    @Query("UPDATE media_items SET crossMediumGroupId = :groupId, lastUpdated = :updated WHERE id = :id")
-    suspend fun updateCrossMediumGroupId(id: Long, groupId: String?, updated: Long = System.currentTimeMillis())
+    @Query("UPDATE media_items SET crossMediumGroupId = :groupId WHERE id = :id")
+    suspend fun updateCrossMediumGroupId(id: Long, groupId: String?)
 
-    @Query("UPDATE media_items SET linkedParentMediaId = :parentId, linkedSeasonNumber = :seasonNumber, lastUpdated = :updated WHERE id = :id")
-    suspend fun updateLinkedParent(id: Long, parentId: Long?, seasonNumber: Int?, updated: Long = System.currentTimeMillis())
+    @Query("UPDATE media_items SET linkedParentMediaId = :parentId, linkedSeasonNumber = :seasonNumber WHERE id = :id")
+    suspend fun updateLinkedParent(id: Long, parentId: Long?, seasonNumber: Int?)
 
     @Query("SELECT * FROM media_items ORDER BY lastUpdated DESC")
     suspend fun getAllMediaOnce(): List<MediaItemEntity>
@@ -108,11 +108,11 @@ interface MediaDao {
     @Query("UPDATE media_items SET currentProgress = :progress, lastUpdated = :updated WHERE id = :id")
     suspend fun updateProgress(id: Long, progress: Double, updated: Long = System.currentTimeMillis())
 
-    @Query("UPDATE media_items SET coverUrl = :coverUrl, lastUpdated = :updated WHERE id = :id")
-    suspend fun updateCover(id: Long, coverUrl: String, updated: Long = System.currentTimeMillis())
+    @Query("UPDATE media_items SET coverUrl = :coverUrl WHERE id = :id")
+    suspend fun updateCover(id: Long, coverUrl: String)
 
-    @Query("UPDATE media_items SET bannerUrl = :bannerUrl, lastUpdated = :updated WHERE id = :id")
-    suspend fun updateBanner(id: Long, bannerUrl: String?, updated: Long = System.currentTimeMillis())
+    @Query("UPDATE media_items SET bannerUrl = :bannerUrl WHERE id = :id")
+    suspend fun updateBanner(id: Long, bannerUrl: String?)
 
     @Query("UPDATE media_items SET customCoverPath = :path, lastUpdated = :updated WHERE id = :id")
     suspend fun updateCustomCoverPath(id: Long, path: String?, updated: Long = System.currentTimeMillis())

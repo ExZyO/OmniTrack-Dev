@@ -1,8 +1,13 @@
 package com.omnitrack.app.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
@@ -55,14 +60,17 @@ private val ErrorSyncBannerFg = Color(0xFFFCA5A5)
 @Composable
 fun GlobalSyncBanner(
     activeTasks: List<GlobalSyncTask>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    visibleOverride: Boolean? = null
 ) {
     val activeTask = activeTasks.lastOrNull()
     val density = LocalDensity.current
-    // Debounce short non-error background checks (<750ms) so quick startup/cover passes
-    // never flash a white bar across the top of the screen. Errors appear immediately.
     var allowBannerVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(activeTask != null, activeTask?.isError) {
+    LaunchedEffect(activeTask != null, activeTask?.isError, visibleOverride) {
+        if (visibleOverride != null) {
+            allowBannerVisible = visibleOverride
+            return@LaunchedEffect
+        }
         when {
             activeTask == null -> allowBannerVisible = false
             activeTask.isError -> allowBannerVisible = true
@@ -73,15 +81,30 @@ fun GlobalSyncBanner(
         }
     }
 
+    val isVisible = visibleOverride ?: (activeTask != null && (activeTask.isError || allowBannerVisible))
+    // Keep last non-null task while sliding/fading out so the exit transition never blanks out mid-animation.
+    var lastRenderedTask by remember { mutableStateOf(activeTask) }
+    var lastTaskCount by remember { mutableStateOf(activeTasks.size) }
+    if (activeTask != null) {
+        lastRenderedTask = activeTask
+        lastTaskCount = activeTasks.size
+    }
+
     AnimatedVisibility(
-        visible = activeTask != null && (activeTask.isError || allowBannerVisible),
-        enter = expandVertically(),
-        exit = shrinkVertically(),
+        visible = isVisible && lastRenderedTask != null,
+        enter = slideInVertically(
+            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            initialOffsetY = { -it }
+        ) + fadeIn(animationSpec = tween(durationMillis = 220)),
+        exit = slideOutVertically(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            targetOffsetY = { -it }
+        ) + fadeOut(animationSpec = tween(durationMillis = 180)),
         modifier = modifier
     ) {
-        val task = activeTask ?: return@AnimatedVisibility
+        val task = activeTask ?: lastRenderedTask ?: return@AnimatedVisibility
         val pctSuffix = task.progress?.let { " (${(it.coerceIn(0f, 1f) * 100f).roundToInt()}%)" }.orEmpty()
-        val extraCount = if (activeTasks.size > 1) " +${activeTasks.size - 1}" else ""
+        val extraCount = if (lastTaskCount > 1) " +${lastTaskCount - 1}" else ""
         val displayLine = buildString {
             append(task.label)
             if (pctSuffix.isNotEmpty() && !task.label.contains("%")) append(pctSuffix)
@@ -98,6 +121,7 @@ fun GlobalSyncBanner(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .shadow(elevation = 4.dp)
                 .background(bgColor)
                 .then(
                     if (task.isError) {

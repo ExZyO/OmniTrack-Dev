@@ -23,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
@@ -128,8 +129,20 @@ class MainActivity : FragmentActivity() {
             } else {
                 activeSyncTasks
             }
-            val hasSyncBanner = visibleSyncTasks.isNotEmpty()
-            val hasLightSyncBanner = visibleSyncTasks.lastOrNull()?.let { !it.isError } == true
+            val latestSyncTask = visibleSyncTasks.lastOrNull()
+            var allowSyncBannerVisible by remember { mutableStateOf(false) }
+            LaunchedEffect(latestSyncTask != null, latestSyncTask?.isError) {
+                when {
+                    latestSyncTask == null -> allowSyncBannerVisible = false
+                    latestSyncTask.isError -> allowSyncBannerVisible = true
+                    !allowSyncBannerVisible -> {
+                        kotlinx.coroutines.delay(750L)
+                        allowSyncBannerVisible = true
+                    }
+                }
+            }
+            val showSyncBanner = latestSyncTask != null && (latestSyncTask.isError || allowSyncBannerVisible)
+            val hasLightSyncBanner = showSyncBanner && latestSyncTask?.isError == false
             val resolvedStart by startDestinationState
             LaunchedEffect(themeSettings) {
                 OmniThemeState.apply(themeSettings)
@@ -178,39 +191,34 @@ class MainActivity : FragmentActivity() {
                             )
                         } else {
                             val navController = rememberNavController()
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                com.omnitrack.app.ui.components.GlobalSyncBanner(activeTasks = visibleSyncTasks)
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .then(
-                                            if (hasSyncBanner) Modifier.consumeWindowInsets(WindowInsets.statusBars)
-                                            else Modifier
-                                        )
-                                ) {
-                                    OmniTrackNavigation(
-                                        navController = navController,
-                                        repository = app.repository,
-                                        startDestination = startDest
-                                    )
-                                    com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalFullPlayerOverlay(
-                                        visible = showGlobalAudiobookPlayer,
-                                        onDismiss = { app.audiobookController.dismissGlobalFullPlayer() },
-                                        onOpenEbook = { epubUri, targetMediaId ->
-                                            val curRoute = navController.currentDestination?.route.orEmpty()
-                                            if (!curRoute.startsWith("reader")) {
-                                                navController.navigate(
-                                                    com.omnitrack.app.ui.navigation.Routes.reader(epubUri, targetMediaId)
-                                                ) { launchSingleTop = true }
-                                            }
-                                        },
-                                        onOpenMediaDetails = { targetMediaId ->
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                OmniTrackNavigation(
+                                    navController = navController,
+                                    repository = app.repository,
+                                    startDestination = startDest
+                                )
+                                com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalFullPlayerOverlay(
+                                    visible = showGlobalAudiobookPlayer,
+                                    onDismiss = { app.audiobookController.dismissGlobalFullPlayer() },
+                                    onOpenEbook = { epubUri, targetMediaId ->
+                                        val curRoute = navController.currentDestination?.route.orEmpty()
+                                        if (!curRoute.startsWith("reader")) {
                                             navController.navigate(
-                                                com.omnitrack.app.ui.navigation.Routes.detail(targetMediaId)
+                                                com.omnitrack.app.ui.navigation.Routes.reader(epubUri, targetMediaId)
                                             ) { launchSingleTop = true }
                                         }
-                                    )
-                                }
+                                    },
+                                    onOpenMediaDetails = { targetMediaId ->
+                                        navController.navigate(
+                                            com.omnitrack.app.ui.navigation.Routes.detail(targetMediaId)
+                                        ) { launchSingleTop = true }
+                                    }
+                                )
+                                com.omnitrack.app.ui.components.GlobalSyncBanner(
+                                    activeTasks = visibleSyncTasks,
+                                    visibleOverride = showSyncBanner,
+                                    modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter)
+                                )
                             }
                         }
                         com.omnitrack.app.ui.components.OmniStartupSplashOverlay(

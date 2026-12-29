@@ -426,11 +426,11 @@ fun OmniReaderOverlaysHost(
             totalWordsReadAllBooks = totalWordsReadAllBooks,
             onSetRatingOutOf10 = { rating ->
                 val cur = mediaItem ?: return@ReaderBookInfoScreen
-                scope.launch { repository.updateMedia(cur.copy(userRating = rating)) }
+                scope.launch { repository.updateMedia(cur.copy(userRating = rating, lastUpdated = System.currentTimeMillis())) }
             },
             onToggleFavorite = {
                 val cur = mediaItem ?: return@ReaderBookInfoScreen
-                scope.launch { repository.updateMedia(cur.copy(isFavorite = !cur.isFavorite)) }
+                scope.launch { repository.updateMedia(cur.copy(isFavorite = !cur.isFavorite, lastUpdated = System.currentTimeMillis())) }
             },
             onOpenDetailsPage = if (mediaId > 0L && onOpenDetails != null) {
                 { onShowBookInfoChange(false); onOpenDetails(mediaId) }

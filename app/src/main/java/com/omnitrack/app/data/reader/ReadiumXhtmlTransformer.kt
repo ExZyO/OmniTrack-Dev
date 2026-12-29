@@ -722,12 +722,14 @@ object ReadiumXhtmlTransformer {
             "},true);" +
             "var scrollThrottle=0;" +
             "window.addEventListener('scroll',function(){" +
-            "var now=Date.now();if(now-scrollThrottle<40)return;scrollThrottle=now;" +
             "var br=window.OmniTrackSelectionBridge;" +
             "if(!br||!br.onScrollProgress)return;" +
             "var el=document.scrollingElement||document.documentElement;" +
             "if(!el)return;" +
-            "br.onScrollProgress(el.scrollTop||0,el.scrollHeight||0,window.innerHeight||0);" +
+            "var st=el.scrollTop||window.scrollY||0,sh=el.scrollHeight||0,ih=window.innerHeight||0;" +
+            "var atEdge=(st<=2)||(st+ih>=sh-6);" +
+            "var now=Date.now();if(!atEdge&&now-scrollThrottle<40)return;scrollThrottle=now;" +
+            "br.onScrollProgress(st,sh,ih);" +
             "},{passive:true});})();\n//]]></script>"
         val bodyClose = xhtml.indexOf("</body>", ignoreCase = true)
         if (bodyClose >= 0) {

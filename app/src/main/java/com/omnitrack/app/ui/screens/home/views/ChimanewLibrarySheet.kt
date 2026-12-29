@@ -380,6 +380,8 @@ fun ChimanewLibrarySheet(
     promptGroupInQueue: Boolean = true,
     onTogglePromptGroupInQueue: (Boolean) -> Unit = {},
     onOpenManageCategories: () -> Unit,
+    onOpenPosterCardStyle: (() -> Unit)? = null,
+    tabScrollStates: List<ScrollState>? = null,
     onResetFilters: () -> Unit,
     activeTab: Int = 0,
     onTabChange: (Int) -> Unit = {},
@@ -394,7 +396,7 @@ fun ChimanewLibrarySheet(
     onUpdateGroupGlobalDefaults: ((GroupViewSettings) -> GroupViewSettings) -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    val tabScrollStates = remember { List(4) { ScrollState(0) } }
+    val resolvedScrollStates = tabScrollStates?.takeIf { it.size >= 4 } ?: remember { List(4) { ScrollState(0) } }
     val safeTab = activeTab.coerceIn(0, 3)
 
     BackHandler(enabled = true) { onDismiss() }
@@ -510,7 +512,7 @@ fun ChimanewLibrarySheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .verticalScroll(tabScrollStates[safeTab])
+                    .verticalScroll(resolvedScrollStates[safeTab])
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -701,6 +703,41 @@ fun ChimanewLibrarySheet(
                                         activeTrackColor = AccentGold,
                                         inactiveTrackColor = Color.White.copy(alpha = 0.16f)
                                     )
+                                )
+                            }
+                        }
+
+                        if (onOpenPosterCardStyle != null) {
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenPosterCardStyle() }
+                                    .padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Poster Card Style",
+                                        color = AccentGold,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Card width, corner radius, depth & custom poster source",
+                                        color = TextSecondary,
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = null,
+                                    tint = AccentGold,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }

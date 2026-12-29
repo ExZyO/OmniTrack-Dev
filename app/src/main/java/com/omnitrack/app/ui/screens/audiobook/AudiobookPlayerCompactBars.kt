@@ -307,16 +307,23 @@ fun AudiobookMinimalStrip(
                 .clickable { onExpand() }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            IconButton(onClick = onExpand, modifier = Modifier.size(42.dp)) {
-                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Expand player", tint = TextSecondary, modifier = Modifier.size(22.dp))
+            if (onStopAndClose != null) {
+                IconButton(onClick = onStopAndClose, modifier = Modifier.size(42.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Close audiobook player",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 4.dp)
+                    .padding(horizontal = 4.dp)
             ) {
                 Text(
                     text = state.currentChapter?.title ?: state.title,
@@ -335,28 +342,29 @@ fun AudiobookMinimalStrip(
                 )
             }
 
-            // Shared equal-box transport controls (42dp hit boxes + 2dp uniform gap, filled Play centered inside its box)
+            // Tight 15s skip pair beside a larger, thumb-friendly Play/Pause on the far right
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                IconButton(onClick = onSkipBack, modifier = Modifier.size(42.dp)) {
+                IconButton(onClick = onSkipBack, modifier = Modifier.size(38.dp)) {
                     AudiobookSkipIcon(seconds = settings.skipBackSec, forward = false, size = 22.dp, tint = TextPrimary)
                 }
-                IconButton(onClick = onSkipForward, modifier = Modifier.size(42.dp)) {
+                IconButton(onClick = onSkipForward, modifier = Modifier.size(38.dp)) {
                     AudiobookSkipIcon(seconds = settings.skipForwardSec, forward = true, size = 22.dp, tint = TextPrimary)
                 }
+                Spacer(Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(9.dp))
                         .clickable { onTogglePlayPause() },
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(7.dp))
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .background(AccentGold),
                         contentAlignment = Alignment.Center
                     ) {
@@ -364,17 +372,7 @@ fun AudiobookMinimalStrip(
                             imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             contentDescription = if (state.isPlaying) "Pause" else "Play",
                             tint = OnAccentColor,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-                if (onStopAndClose != null) {
-                    IconButton(onClick = onStopAndClose, modifier = Modifier.size(42.dp)) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Close audiobook player",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }

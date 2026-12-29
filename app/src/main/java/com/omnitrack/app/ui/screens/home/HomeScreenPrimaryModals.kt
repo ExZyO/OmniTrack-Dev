@@ -218,6 +218,8 @@ internal fun HomeScreenPrimaryModalsHost(
             promptGroupInQueue = promptGroupInQueue,
             onTogglePromptGroupInQueue = { enabled -> coroutineScope.launch { prefManager.setPromptGroupInQueue(enabled) } },
             onOpenManageCategories = onNavigateToManageCategories,
+            onOpenPosterCardStyle = { modalState.showLibraryPosterStyleSheet = true },
+            tabScrollStates = viewModel.librarySheetTabScrollStates,
             activeTab = modalState.librarySheetActiveTab,
             onTabChange = { modalState.librarySheetActiveTab = it },
             activeTabTitle = activeSheetTab?.label,
@@ -237,6 +239,13 @@ internal fun HomeScreenPrimaryModalsHost(
                 }
             },
             onDismiss = { modalState.showLibraryFilterSheet = false }
+        )
+    }
+
+    if (modalState.showLibraryPosterStyleSheet) {
+        com.omnitrack.app.ui.components.PosterCustomizationSheet(
+            preferenceManager = prefManager,
+            onDismiss = { modalState.showLibraryPosterStyleSheet = false }
         )
     }
 }

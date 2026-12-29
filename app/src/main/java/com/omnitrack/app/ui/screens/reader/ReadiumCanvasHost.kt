@@ -390,7 +390,7 @@ class ReadiumReaderController {
                 val obj = base.toJSON()
                 obj.put("locations", JSONObject().put(
                     "progression", progression.coerceIn(0.0, 1.0)))
-                if (highlight.isNotBlank()) {
+                if (highlight.isNotBlank() && !isBookmarkJump) {
                     obj.put("text", JSONObject()
                         .put("before", before)
                         .put("highlight", highlight)
@@ -475,9 +475,8 @@ class ReadiumReaderController {
                     "if(!r||r.height<=0)return 'miss';" +
                     "var vh=window.innerHeight||700;" +
                     "if(isBm){" +
-                    "if(r.top>=24&&r.bottom<=vh-150)return 'ok';" +
-                    "var bmDelta=r.top-48;" +
-                    "if(Math.abs(bmDelta)>8){window.scrollBy(0,bmDelta);}" +
+                    "var bmDelta=r.top-24;" +
+                    "if(Math.abs(bmDelta)>6){window.scrollBy(0,bmDelta);}" +
                     "return 'ok';}" +
                     "var targetY=Math.round(vh*0.36);" +
                     "var delta=r.top-targetY;" +
@@ -500,10 +499,14 @@ class ReadiumReaderController {
     suspend fun visibleTopParagraphSnippet(): String? {
         val raw = evaluateJs(
             "(function(){var els=document.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,blockquote');" +
+            "var fallback='';" +
             "for(var i=0;i<els.length;i++){var r=els[i].getBoundingClientRect();" +
-            "if(r.bottom>8&&r.top<window.innerHeight){" +
+            "if(r.bottom<=8||r.top>=window.innerHeight)continue;" +
             "var t=(els[i].innerText||els[i].textContent||'').replace(/\\s+/g,' ').trim();" +
-            "if(t.length>=6)return t.slice(0,160);}}return '';})()"
+            "if(t.length<6)continue;" +
+            "if(r.top>=-12)return t.slice(0,160);" +
+            "if(!fallback)fallback=t.slice(0,160);}" +
+            "return fallback;})()"
         )
         if (raw.isNullOrBlank() || raw == "null") return null
         return runCatching { (JSONTokener(raw).nextValue() as? String)?.trim() }
@@ -1420,9 +1423,57 @@ class ReadiumReaderController {
         dispatch { nav, _ ->
             val targetHrefNorm = normalizeHrefPath(locator.href.toString())
             val sameChapter = targetHrefNorm.isNotBlank() && targetHrefNorm == currentHref()
+            val savedProg = locator.locations.progression?.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0)
+            val hlText = locator.text.highlight.orEmpty().trim()
+            if (isBookmarkJump && savedProg != null) {
+                // For Readium bookmarks, jump to the exact saved scroll progression without
+                // letting Readium's text-search matcher highlight or recenter the passage.
+                if (sameChapter) {
+                    chapterProgression = savedProg
+                    nav.lifecycleScope.launch {
+                        runCatching {
+                            lastProgrammaticScrollMs = System.currentTimeMillis()
+                            nav.evaluateJavascript(
+                                "(function(){var el=document.scrollingElement||document.documentElement;" +
+                                "if(!el)return;var maxS=Math.max(0,el.scrollHeight-window.innerHeight);" +
+                                "window.scrollTo(0,Math.round($savedProg*maxS));})()"
+                            )
+                        }
+                    }
+                    return@dispatch
+                }
+                val strippedLocator = runCatching {
+                    val obj = locator.toJSON()
+                    obj.remove("text")
+                    Locator.fromJSON(obj)
+                }.getOrNull() ?: locator
+                prepareChapterSwitch(locator.href.toString(), bottom = null)
+                nav.go(strippedLocator, animated = false)
+                nav.lifecycleScope.launch {
+                    val deadline = System.currentTimeMillis() + 2600L
+                    while (currentHref() != targetHrefNorm && System.currentTimeMillis() < deadline) {
+                        delay(35L)
+                    }
+                    for (waitMs in longArrayOf(24L, 95L, 210L)) {
+                        delay(waitMs)
+                        lastProgrammaticScrollMs = System.currentTimeMillis()
+                        val res = evaluateJs(
+                            "(function(){if(document.readyState==='loading'||!document.body)return 'wait';" +
+                            "var el=document.scrollingElement||document.documentElement;" +
+                            "if(!el||el.scrollHeight<=0)return 'wait';" +
+                            "var maxS=Math.max(0,el.scrollHeight-window.innerHeight);" +
+                            "window.scrollTo(0,Math.round($savedProg*maxS));return 'ok';})()"
+                        ).orEmpty()
+                        if (res.contains("ok")) {
+                            chapterProgression = savedProg
+                            break
+                        }
+                    }
+                }
+                return@dispatch
+            }
             prepareChapterSwitch(locator.href.toString(), bottom = null)
             nav.go(locator, animated = false)
-            val hlText = locator.text.highlight.orEmpty().trim()
             if (hlText.isNotBlank()) {
                 scrollVisibleTextToCenterAsync(
                     nav = nav,
@@ -1621,7 +1672,9 @@ fun ReadiumCanvasHost(
     var gestureFrameRef by remember { mutableStateOf<ReadiumGestureFrameLayout?>(null) }
     val bridgeOnChangingRef = remember { java.util.concurrent.atomic.AtomicReference<() -> Unit>({}) }
     val bridgeOnChangedRef = remember { java.util.concurrent.atomic.AtomicReference<(String) -> Unit>({}) }
-    val bridgeOnScrollProgRef = remember { java.util.concurrent.atomic.AtomicReference<(Double) -> Unit>({}) }
+    val bridgeOnScrollProgRef = remember {
+        java.util.concurrent.atomic.AtomicReference<(Double, Boolean, Boolean) -> Unit>({ _, _, _ -> })
+    }
     val bridgeOnDragEdgeRef = remember {
         java.util.concurrent.atomic.AtomicReference<(Int, Float, Float, Float, String, String) -> Unit>({ _, _, _, _, _, _ -> })
     }
@@ -1629,7 +1682,7 @@ fun ReadiumCanvasHost(
         OmniTrackSelectionBridge(
             onChanging = { bridgeOnChangingRef.get().invoke() },
             onChanged = { payload -> bridgeOnChangedRef.get().invoke(payload) },
-            onScrollProg = { prog -> bridgeOnScrollProgRef.get().invoke(prog) },
+            onScrollProg = { prog, atTop, atBottom -> bridgeOnScrollProgRef.get().invoke(prog, atTop, atBottom) },
             onDragEdge = { dir, prox, xf, yf, movedEnd, diag ->
                 bridgeOnDragEdgeRef.get().invoke(dir, prox, xf, yf, movedEnd, diag)
             }
@@ -2569,7 +2622,9 @@ fun ReadiumCanvasHost(
                 handleDecodedSelection(payload)
             }
         }
-        val handleScrollProg: (Double) -> Unit = { liveProg ->
+        val handleScrollProg: (Double, Boolean, Boolean) -> Unit = { liveProg, atTop, atBottom ->
+            refs.jsAtTop = atTop
+            refs.jsAtBottom = atBottom
             if (controller.landingRequest == null) {
                 refs.chapterProgression = liveProg
                 controller.chapterProgression = liveProg

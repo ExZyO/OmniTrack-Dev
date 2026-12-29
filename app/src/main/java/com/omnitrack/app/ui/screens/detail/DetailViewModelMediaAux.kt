@@ -534,6 +534,7 @@ internal suspend fun DetailViewModel.loadFanficAux(
                         if (item.id > 0L) {
                             val latest = repository.getMediaByIdOnce(item.id) ?: item
                             val updated = parsed.toMediaItemEntity(status = latest.status, existing = latest)
+                                .copy(lastUpdated = latest.lastUpdated)
                             repository.updateMedia(updated)
                             val mapped = parsed.toChapterEntities(item.id)
                             if (mapped.isNotEmpty()) {

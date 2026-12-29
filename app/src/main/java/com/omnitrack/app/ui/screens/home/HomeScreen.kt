@@ -163,8 +163,13 @@ internal class HomeScreenUiModalState(private val viewModel: HomeViewModel) {
     var showHomeCustomizerSheet by mutableStateOf(false)
     var showDiscoverCustomizerSheet by mutableStateOf(false)
     var showActivityHeatmapSheet by mutableStateOf(false)
-    var showLibraryFilterSheet by mutableStateOf(false)
-    var librarySheetActiveTab by mutableIntStateOf(0)
+    var showLibraryFilterSheet: Boolean
+        get() = viewModel.showLibraryFilterSheet
+        set(value) { viewModel.showLibraryFilterSheet = value }
+    var librarySheetActiveTab: Int
+        get() = viewModel.librarySheetActiveTab
+        set(value) { viewModel.librarySheetActiveTab = value }
+    var showLibraryPosterStyleSheet by mutableStateOf(false)
     var showMultiSelectCategoriesSheet by mutableStateOf(false)
     var showBatchGroupSheet by mutableStateOf(false)
     var pendingOrganizeAdded by mutableStateOf<Triple<Long, String, Boolean>?>(null)

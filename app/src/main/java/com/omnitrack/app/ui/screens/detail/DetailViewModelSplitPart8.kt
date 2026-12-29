@@ -375,8 +375,7 @@ fun DetailViewModel.rememberChimanewMangaId(chimanewMangaId: Long) {
         val live = repository.getMediaByIdOnce(currentId) ?: return@launch
         if (live.chimanewMangaId != chimanewMangaId) {
             val updated = live.copy(
-                chimanewMangaId = chimanewMangaId,
-                lastUpdated = System.currentTimeMillis()
+                chimanewMangaId = chimanewMangaId
             )
             repository.updateMedia(updated)
             latestRoomItemCache[updated.id] = updated
@@ -506,8 +505,7 @@ fun DetailViewModel.clearEntryCache(
 
         // 4. Clear cached clearartUrl in Room so fresh logo art is fetched (keeps user custom cover/banner!)
         val cleaned = live.copy(
-            clearartUrl = null,
-            lastUpdated = System.currentTimeMillis()
+            clearartUrl = null
         )
         if (cleaned.id > 0L) {
             repository.updateMedia(cleaned)
@@ -537,8 +535,7 @@ fun DetailViewModel.clearRememberedChimanewMangaId() {
         val live = repository.getMediaByIdOnce(currentId) ?: return@launch
         if (live.chimanewMangaId != null) {
             val updated = live.copy(
-                chimanewMangaId = null,
-                lastUpdated = System.currentTimeMillis()
+                chimanewMangaId = null
             )
             repository.updateMedia(updated)
             latestRoomItemCache[updated.id] = updated

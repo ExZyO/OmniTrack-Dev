@@ -174,7 +174,7 @@ internal suspend fun resolveHighlightAnchorInJs(
 internal class OmniTrackSelectionBridge(
     private val onChanging: () -> Unit,
     private val onChanged: (String) -> Unit,
-    private val onScrollProg: (Double) -> Unit,
+    private val onScrollProg: (Double, Boolean, Boolean) -> Unit,
     private val onDragEdge: (dir: Int, prox: Float, xFrac: Float, yFrac: Float, movedEnd: String, diag: String) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -220,6 +220,8 @@ internal class OmniTrackSelectionBridge(
     fun onScrollProgress(scrollTop: Double, scrollHeight: Double, innerHeight: Double) {
         val maxScroll = (scrollHeight - innerHeight).coerceAtLeast(1.0)
         val prog = (scrollTop / maxScroll).coerceIn(0.0, 1.0)
-        mainHandler.post { onScrollProg(prog) }
+        val atTop = scrollTop <= 2.0
+        val atBottom = (scrollTop + innerHeight) >= (scrollHeight - 6.0)
+        mainHandler.post { onScrollProg(prog, atTop, atBottom) }
     }
 }
