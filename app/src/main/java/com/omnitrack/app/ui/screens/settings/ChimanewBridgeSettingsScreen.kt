@@ -408,6 +408,20 @@ fun ChimanewBridgeSettingsScreen(
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
 
+            BridgeToggleRow(
+                title = "Auto-Match by Title Name",
+                subtitle = "Off keeps no-tracker manga in Unlinked for manual matching with cover preview",
+                checked = settings.autoMatchByNameOnly,
+                onCheckedChange = { on ->
+                    scope.launch { prefManager.updateChimanewBridgeSettings { it.copy(autoMatchByNameOnly = on) } }
+                }
+            )
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
             var showResetRememberedConfirm by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
@@ -673,7 +687,8 @@ fun ChimanewBridgeSettingsScreen(
 private fun BridgeToggleRow(
     title: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    subtitle: String? = null
 ) {
     Row(
         modifier = Modifier
@@ -682,13 +697,23 @@ private fun BridgeToggleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            text = title,
-            color = TextPrimary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.weight(1f).padding(end = 12.dp)
-        )
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                color = TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = TextMuted,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,

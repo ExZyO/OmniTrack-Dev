@@ -93,11 +93,16 @@ class ReaderFontRegistry(
         fun build(
             embeddedFonts: List<EpubEmbeddedFont>,
             overrideFontName: String?,
-            useEmbeddedFonts: Boolean = true
+            useEmbeddedFonts: Boolean = true,
+            customFonts: List<EpubEmbeddedFont> = emptyList()
         ): ReaderFontRegistry {
             val map = LinkedHashMap<String, FontFamily>()
-            if (useEmbeddedFonts && embeddedFonts.isNotEmpty()) {
-                val grouped = embeddedFonts
+            val combinedSources = buildList {
+                if (useEmbeddedFonts && embeddedFonts.isNotEmpty()) addAll(embeddedFonts)
+                if (customFonts.isNotEmpty()) addAll(customFonts)
+            }
+            if (combinedSources.isNotEmpty()) {
+                val grouped = combinedSources
                     .filter { File(it.filePath).let { f -> f.exists() && f.length() > 128L } }
                     .groupBy { it.familyName.trim().lowercase() }
                 for ((normName, variants) in grouped) {
@@ -124,8 +129,12 @@ class ReaderFontRegistry(
                 "MONOSPACE" -> FontFamily.Monospace to true
                 else -> {
                     val exact = map[override.lowercase()]
-                    val first = exact ?: map.values.firstOrNull() ?: FontFamily.Serif
-                    first to false
+                    if (exact != null && override != "EPUB_DEFAULT") {
+                        exact to true
+                    } else {
+                        val first = exact ?: map.values.firstOrNull() ?: FontFamily.Serif
+                        first to false
+                    }
                 }
             }
             return ReaderFontRegistry(

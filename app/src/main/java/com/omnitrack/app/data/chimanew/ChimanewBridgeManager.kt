@@ -458,12 +458,13 @@ object ChimanewBridgeManager {
     ): ChimanewSyncReport {
         val allManga = repository.getAllMediaOnce().filter { it.mediaType == MediaType.MANGA }
         val lookupIndex = MangaLookupIndex(allManga)
+        val allowNameFallback = settings.autoMatchByNameOnly
         val matchedGroups = LinkedHashMap<Long, MutableList<ParsedChimanewManga>>()
         val unmatchedParsed = mutableListOf<ParsedChimanewManga>()
         val unmatched = mutableListOf<UntrackedChimanewEntry>()
 
         for (entry in parsed) {
-            val match = lookupIndex.match(entry)
+            val match = lookupIndex.match(entry, allowNameFallback = allowNameFallback)
             if (match != null) {
                 matchedGroups.getOrPut(match.id) { mutableListOf() }.add(entry)
             } else {
@@ -578,6 +579,9 @@ object ChimanewBridgeManager {
         }
 
         val dismissedChimanewIds = runCatching { preferenceManager.dismissedChimanewMangaIds.first() }.getOrDefault(emptySet())
+        val eligibleUnmatchedAll = unmatched.filter { entry ->
+            entry.chimanewMangaId <= 0L || entry.chimanewMangaId !in dismissedChimanewIds
+        }
         var autoImportedCount = 0
         val remainingUntracked = if (settings.autoImportNewChimanewTitles && unmatchedParsed.isNotEmpty()) {
             val eligibleUnmatched = unmatchedParsed.filter { entry ->
@@ -662,7 +666,7 @@ object ChimanewBridgeManager {
             }
             emptyList()
         } else {
-            unmatched.distinctBy { LocalEpubScanner.normalizeMatchKey(it.title) }
+            eligibleUnmatchedAll.distinctBy { LocalEpubScanner.normalizeMatchKey(it.title) }
         }
 
         saveDuplicateMap(context, duplicateMap)
@@ -721,7 +725,7 @@ object ChimanewBridgeManager {
             }
         }
 
-        fun match(entry: ParsedChimanewManga): MediaItemEntity? {
+        fun match(entry: ParsedChimanewManga, allowNameFallback: Boolean = true): MediaItemEntity? {
             if (entry.chimanewMangaId > 0L) byChimanewId[entry.chimanewMangaId]?.let { return it }
             entry.trackerIds[TRACKER_MAL]?.toLongOrNull()?.let { byMalId[it] }?.let { return it }
             entry.trackerIds[TRACKER_ANILIST]?.toLongOrNull()?.let { byAnilistId[it] }?.let { return it }
@@ -734,6 +738,7 @@ object ChimanewBridgeManager {
             entry.trackerIds[TRACKER_SIMKL]?.toLongOrNull()?.let { bySimklId[it] }?.let { return it }
             entry.trackerIds[TRACKER_KITSU]?.toLongOrNull()?.let { byKitsuId[it] }?.let { return it }
             entry.trackerIds[TRACKER_COMICK]?.trim()?.lowercase()?.let { byComickId[it] }?.let { return it }
+            if (!allowNameFallback) return null
             val normTitle = LocalEpubScanner.normalizeMatchKey(entry.title)
             if (normTitle.isNotBlank()) byNormTitle[normTitle]?.let { return it }
             for (tTitle in entry.trackerTitles) {
@@ -743,6 +748,12 @@ object ChimanewBridgeManager {
             return null
         }
     }
+
+    internal fun matchLibraryMangaForSafety(
+        entry: ParsedChimanewManga,
+        libraryManga: List<MediaItemEntity>,
+        allowNameFallback: Boolean
+    ): MediaItemEntity? = MangaLookupIndex(libraryManga).match(entry, allowNameFallback = allowNameFallback)
 
     /**
      * Internal tracker-priority matching:

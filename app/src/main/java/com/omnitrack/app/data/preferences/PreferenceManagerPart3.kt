@@ -453,9 +453,24 @@ internal suspend fun PreferenceManager.updatePerGroupSettingsImpl(groupId: Long,
             runCatching { groupViewJson.decodeFromString<Map<String, GroupViewSettings>>(raw) }.getOrNull()
         }?.toMutableMap() ?: mutableMapOf()
         val key = groupId.toString()
-        val base = map[key] ?: PreferenceManager.cachedPerGroupViewSettings[groupId] ?: PreferenceManager.cachedGroupGlobalDefaults
+        val existed = map.containsKey(key)
+        val rawStored = map[key] ?: PreferenceManager.cachedPerGroupViewSettings[groupId]
+        val global = PreferenceManager.cachedGroupGlobalDefaults
+        val base = rawStored?.resolveWithGlobalDefaults(global) ?: global
         val updated = transform(base)
-        map[key] = updated
+        val layoutChanged = updated.displayMode != base.displayMode ||
+            updated.portraitColumns != base.portraitColumns ||
+            updated.landscapeColumns != base.landscapeColumns ||
+            updated.sortOption != base.sortOption ||
+            updated.sortAscending != base.sortAscending ||
+            updated.showTypeBadge != base.showTypeBadge ||
+            updated.showScoreBadge != base.showScoreBadge ||
+            updated.showRemainingBadge != base.showRemainingBadge ||
+            updated.showQuickContinue != base.showQuickContinue
+        val finalSettings = updated.copy(
+            overridesDisplayLayout = if (existed) ((rawStored?.overridesDisplayLayout ?: true) || layoutChanged) else layoutChanged
+        )
+        map[key] = finalSettings
         prefs[PreferencesKeys.PER_GROUP_VIEW_SETTINGS] = groupViewJson.encodeToString(map)
     }
 }

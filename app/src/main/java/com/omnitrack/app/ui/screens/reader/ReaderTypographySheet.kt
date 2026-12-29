@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -469,6 +470,42 @@ fun ReaderTypographySheet(
                                 color = TextSecondary.copy(alpha = 0.72f),
                                 fontSize = 11.5.sp
                             )
+                        }
+
+                        val customFontContext = androidx.compose.ui.platform.LocalContext.current
+                        val loadedCustomFamilies by androidx.compose.runtime.produceState(
+                            initialValue = emptyList<String>(),
+                            key1 = settings.customFontFolderUri
+                        ) {
+                            value = if (settings.customFontFolderUri.isNullOrBlank()) {
+                                emptyList()
+                            } else {
+                                com.omnitrack.app.data.reader.CustomFontFolderLoader
+                                    .loadCustomFontsFromFolder(customFontContext, settings.customFontFolderUri)
+                                    .map { it.familyName }
+                                    .distinct()
+                            }
+                        }
+                        if (loadedCustomFamilies.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val activeFontKey = settings.overrideFontName ?: "EPUB_DEFAULT"
+                                loadedCustomFamilies.forEach { familyName ->
+                                    TypographyOptionChip(
+                                        label = familyName,
+                                        selected = activeFontKey.equals(familyName, ignoreCase = true),
+                                        onClick = {
+                                            val updated = settings.copy(overrideFontName = familyName)
+                                            onUpdateSettings(updated)
+                                            onCommitSettings(updated)
+                                        }
+                                    )
+                                }
+                            }
                         }
 
                         Row(

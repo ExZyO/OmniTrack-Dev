@@ -900,14 +900,21 @@ fun LinkOnlineMetadataSheet(
             Spacer(modifier = Modifier.height(12.dp))
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
-            if (isSearching) {
-                Box(
+            if (isSearching && results.isEmpty()) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(140.dp),
-                    contentAlignment = Alignment.Center
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     CircularProgressIndicator(color = AccentGold, strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Searching metadata sources...",
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
                 }
             } else if (results.isEmpty()) {
                 Box(
@@ -919,6 +926,26 @@ fun LinkOnlineMetadataSheet(
                     Text("No online matches found", color = TextMuted, fontSize = 13.sp)
                 }
             } else {
+                if (isSearching) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = AccentGold,
+                            strokeWidth = 1.8.dp,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Checking more sources...",
+                            color = TextSecondary,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()

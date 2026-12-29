@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -201,6 +202,49 @@ fun ReaderSettingsScreen(
                     }
                 }
             }
+            val loadedCustomFontFamilies by androidx.compose.runtime.produceState(
+                initialValue = emptyList<String>(),
+                key1 = live.customFontFolderUri
+            ) {
+                value = if (live.customFontFolderUri.isNullOrBlank()) {
+                    emptyList()
+                } else {
+                    com.omnitrack.app.data.reader.CustomFontFolderLoader
+                        .loadCustomFontsFromFolder(context, live.customFontFolderUri)
+                        .map { it.familyName }
+                        .distinct()
+                }
+            }
+            if (loadedCustomFontFamilies.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    loadedCustomFontFamilies.forEach { fam ->
+                        val selected = (live.overrideFontName ?: "").equals(fam, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) Color.White else Color.White.copy(alpha = 0.08f))
+                                .border(1.dp, Color.White.copy(alpha = if (selected) 1f else 0.16f), RoundedCornerShape(8.dp))
+                                .clickable { commit(live.copy(overrideFontName = fam)) }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = fam,
+                                color = if (selected) Color.Black else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier
@@ -213,7 +257,11 @@ fun ReaderSettingsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Custom Fonts Folder", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = if (live.customFontFolderUri.isNullOrBlank()) "Pick a folder with .ttf or .otf font files" else "Custom font folder linked",
+                        text = when {
+                            live.customFontFolderUri.isNullOrBlank() -> "Pick a folder with .ttf or .otf font files"
+                            loadedCustomFontFamilies.isNotEmpty() -> "${loadedCustomFontFamilies.size} custom font(s) loaded"
+                            else -> "Custom font folder linked (no .ttf/.otf found yet)"
+                        },
                         color = TextSecondary,
                         fontSize = 11.5.sp
                     )

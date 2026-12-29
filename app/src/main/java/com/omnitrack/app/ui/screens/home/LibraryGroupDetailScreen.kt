@@ -96,12 +96,23 @@ fun LibraryGroupDetailScreen(
     val isCurrentGroupPinned = groupId in pinnedGroupIds
 
     val hasCustomOverride = remember(perGroupViewSettings, groupId) {
-        perGroupViewSettings.containsKey(groupId)
+        perGroupViewSettings[groupId]?.overridesDisplayLayout == true
     }
     val effectiveSettings = remember(perGroupViewSettings, groupGlobalDefaults, groupId) {
-        perGroupViewSettings[groupId] ?: groupGlobalDefaults
+        perGroupViewSettings[groupId]?.resolveWithGlobalDefaults(groupGlobalDefaults) ?: groupGlobalDefaults
     }
     val effectiveDisplayMode = effectiveSettings.resolvedDisplayMode()
+    var lastNonListDisplayMode by rememberSaveable(groupId) {
+        mutableStateOf(
+            if (effectiveDisplayMode == LibraryDisplayMode.LIST) LibraryDisplayMode.COMFORTABLE_GRID.name
+            else effectiveDisplayMode.name
+        )
+    }
+    LaunchedEffect(effectiveDisplayMode) {
+        if (effectiveDisplayMode != LibraryDisplayMode.LIST) {
+            lastNonListDisplayMode = effectiveDisplayMode.name
+        }
+    }
 
     val group = remember(allGroups, groupId) { allGroups.firstOrNull { it.id == groupId } }
     val childGroups = remember(allGroups, groupId) {
@@ -479,8 +490,9 @@ fun LibraryGroupDetailScreen(
                 onOpenGroupOptions = { showGroupOptionsSheet = true },
                 onToggleDisplayMode = {
                     val nextMode = if (effectiveDisplayMode == LibraryDisplayMode.LIST) {
-                        LibraryDisplayMode.COMFORTABLE_GRID.name
+                        lastNonListDisplayMode
                     } else {
+                        lastNonListDisplayMode = effectiveDisplayMode.name
                         LibraryDisplayMode.LIST.name
                     }
                     coroutineScope.launch {

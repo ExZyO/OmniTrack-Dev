@@ -266,19 +266,23 @@ fun DetailViewModel.togglePreferredTitle() {
         val currentItem = _previewItem.value
             ?: (if (_mediaId.value > 0) repository.getMediaById(_mediaId.value).firstOrNull() else null)
             ?: return@launch
-        val eng = _englishTitle.value
-        val rom = _romajiTitle.value ?: currentItem.nativeTitle
-        if (eng.isNullOrBlank() && rom.isNullOrBlank()) return@launch
+        val eng = _englishTitle.value?.trim()?.takeIf { it.isNotBlank() }
+        val rom = _romajiTitle.value?.trim()?.takeIf { it.isNotBlank() }
+        val storedNative = currentItem.nativeTitle?.trim()?.takeIf { it.isNotBlank() }
+        val candidates = listOfNotNull(eng, rom, storedNative)
+            .distinctBy { it.lowercase() }
+        if (candidates.isEmpty()) return@launch
 
-        val newTitle = if (!eng.isNullOrBlank() && currentItem.title.equals(eng, ignoreCase = true)) {
-            rom ?: currentItem.title
+        val curIdx = candidates.indexOfFirst { it.equals(currentItem.title.trim(), ignoreCase = true) }
+        val newTitle = if (curIdx >= 0 && candidates.size > 1) {
+            candidates[(curIdx + 1) % candidates.size]
         } else {
-            eng ?: currentItem.title
+            candidates.firstOrNull { !it.equals(currentItem.title.trim(), ignoreCase = true) } ?: currentItem.title
         }
 
-        if (newTitle == currentItem.title) return@launch
+        if (newTitle.equals(currentItem.title, ignoreCase = true)) return@launch
 
-        val newNative = if (newTitle == eng) (rom ?: currentItem.nativeTitle) else (eng ?: currentItem.nativeTitle)
+        val newNative = candidates.firstOrNull { !it.equals(newTitle, ignoreCase = true) } ?: currentItem.nativeTitle
 
         if (_previewItem.value != null) {
             val updated = currentItem.copy(title = newTitle, nativeTitle = newNative)

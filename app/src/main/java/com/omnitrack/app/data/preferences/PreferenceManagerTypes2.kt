@@ -168,9 +168,24 @@ data class GroupViewSettings(
     val showTypeBadge: Boolean = false,
     val showScoreBadge: Boolean = true,
     val showRemainingBadge: Boolean = true,
-    val showQuickContinue: Boolean = false
+    val showQuickContinue: Boolean = false,
+    val overridesDisplayLayout: Boolean = true
 ) {
     fun resolvedDisplayMode(): LibraryDisplayMode = LibraryDisplayMode.fromName(displayMode)
+
+    fun resolveWithGlobalDefaults(global: GroupViewSettings): GroupViewSettings =
+        if (overridesDisplayLayout) this
+        else global.copy(
+            selectedStatus = selectedStatus,
+            filterStarted = filterStarted,
+            filterCompleted = filterCompleted,
+            filterUnread = filterUnread,
+            filterRated = filterRated,
+            filterFavorite = filterFavorite,
+            filterMediaTypes = filterMediaTypes,
+            filterTrackers = filterTrackers,
+            overridesDisplayLayout = false
+        )
 }
 
 @Immutable

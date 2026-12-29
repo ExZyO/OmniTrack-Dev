@@ -248,6 +248,8 @@ internal suspend fun DetailViewModel.loadAniListAndRemainingAux(
                     val needsSynopsisRepair = currentSyn.isNullOrBlank() ||
                         currentSyn.endsWith("(") ||
                         currentSyn.endsWith("[") ||
+                        currentSyn.endsWith("...") ||
+                        currentSyn.endsWith("\u2026") ||
                         (hasBoundAniList && animeDetails.synopsis != null && animeDetails.synopsis.length > currentSyn.length)
                     val allowAutoBindAlPrev = PreferenceManager.cachedTrackerAutoBindEnabled
                     val enriched = if (isUnboundWebNovel) currentTop else currentTop.copy(
@@ -277,8 +279,15 @@ internal suspend fun DetailViewModel.loadAniListAndRemainingAux(
                             val needsSynopsisRepair = currentSyn.isNullOrBlank() ||
                                 currentSyn.endsWith("(") ||
                                 currentSyn.endsWith("[") ||
+                                currentSyn.endsWith("...") ||
+                                currentSyn.endsWith("\u2026") ||
                                 (hasBoundAniList && animeDetails.synopsis != null && animeDetails.synopsis.length > currentSyn.length)
-                            val freshAlCover = animeDetails.coverUrl?.takeIf { it.isNotBlank() }
+                            val disabledCoverSources = preferenceManager
+                                ?.getDisabledArtSources(currentItem.mediaType)
+                                ?.firstOrNull()
+                                .orEmpty()
+                            val anilistCoverDisabled = disabledCoverSources.any { it.equals("ANILIST", ignoreCase = true) }
+                            val freshAlCover = if (anilistCoverDisabled) null else animeDetails.coverUrl?.takeIf { it.isNotBlank() }
                             val isLocalEntry = !currentItem.localEpubUri.isNullOrBlank() ||
                                 !currentItem.localEpubFolderId.isNullOrBlank() ||
                                 currentItem.platform.equals("Local EPUB", ignoreCase = true)

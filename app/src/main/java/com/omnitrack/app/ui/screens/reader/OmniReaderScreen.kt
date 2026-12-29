@@ -460,23 +460,35 @@ fun OmniReaderScreen(
             userOverrodeBodyFont = liveReaderSettings.overrideFontName in setOf("SERIF", "SANS", "MONOSPACE")
         )
     }
-    // Offload embedded font File.exists()/length() checks onto Dispatchers.IO so composition
+    val customFontsState by produceState(
+        initialValue = emptyList<com.omnitrack.app.data.reader.EpubEmbeddedFont>(),
+        key1 = liveReaderSettings.customFontFolderUri
+    ) {
+        value = com.omnitrack.app.data.reader.CustomFontFolderLoader.loadCustomFontsFromFolder(
+            context = context,
+            folderUriStr = liveReaderSettings.customFontFolderUri
+        )
+    }
+    // Offload embedded & custom font File.exists()/length() checks onto Dispatchers.IO so composition
     // causes zero StrictMode DiskReadViolations on the main thread.
     val fontRegistry by produceState(
         initialValue = quickFallbackFontRegistry,
         key1 = session?.embeddedFonts,
         key2 = liveReaderSettings.overrideFontName,
-        key3 = liveReaderSettings.useEmbeddedFonts
+        key3 = liveReaderSettings.useEmbeddedFonts to customFontsState
     ) {
         val embedded = session?.embeddedFonts.orEmpty()
-        if (!liveReaderSettings.useEmbeddedFonts || embedded.isEmpty()) {
+        val hasEmbedded = liveReaderSettings.useEmbeddedFonts && embedded.isNotEmpty()
+        val hasCustom = customFontsState.isNotEmpty()
+        if (!hasEmbedded && !hasCustom) {
             value = quickFallbackFontRegistry
         } else {
             value = withContext(Dispatchers.IO) {
                 ReaderFontRegistry.build(
                     embeddedFonts = embedded,
                     overrideFontName = liveReaderSettings.overrideFontName,
-                    useEmbeddedFonts = liveReaderSettings.useEmbeddedFonts
+                    useEmbeddedFonts = liveReaderSettings.useEmbeddedFonts,
+                    customFonts = customFontsState
                 )
             }
         }

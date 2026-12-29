@@ -420,7 +420,26 @@ internal fun LibraryTabScaffoldContent(
                     if (libFilters.fanficCrossoverOnly) add("Crossovers" to { libFilters.fanficCrossoverOnly = false })
                     if (libFilters.fanficTagFilter.isNotBlank()) add("#${libFilters.fanficTagFilter.trim()}" to { libFilters.fanficTagFilter = "" })
                 }
-                else -> Unit
+                else -> {
+                    if (libFilters.selectedMangaSubtype != "ALL") add("Manga: ${libFilters.selectedMangaSubtype.lowercase().replaceFirstChar { it.uppercase() }}" to { libFilters.selectedMangaSubtype = "ALL" })
+                    if (libFilters.selectedNovelSubtype != "ALL") add((if (libFilters.selectedNovelSubtype == "LIGHT_NOVEL") "Novel: Light" else "Novel: Web") to { libFilters.selectedNovelSubtype = "ALL" })
+                    if (libFilters.selectedVnOriginSubtype != "ALL") add("VN: ${libFilters.selectedVnOriginSubtype}" to { libFilters.selectedVnOriginSubtype = "ALL" })
+                    if (libFilters.selectedVnLengthSubtype != "ALL") add("VN: ${libFilters.selectedVnLengthSubtype}" to { libFilters.selectedVnLengthSubtype = "ALL" })
+                    if (libFilters.selectedGamePlatform != "ALL") add("Game: ${libFilters.selectedGamePlatform}" to { libFilters.selectedGamePlatform = "ALL" })
+                    if (libFilters.selectedGameCompletion != "ALL") add("Game: ${libFilters.selectedGameCompletion}" to { libFilters.selectedGameCompletion = "ALL" })
+                    if (libFilters.selectedBookFormat != "ALL") add("Book: ${libFilters.selectedBookFormat}" to { libFilters.selectedBookFormat = "ALL" })
+                    if (libFilters.selectedBookCategory != "ALL") add("Book: Filtered" to { libFilters.selectedBookCategory = "ALL" })
+                    if (libFilters.selectedComicPublisher != "ALL") add("Comic: ${libFilters.selectedComicPublisher}" to { libFilters.selectedComicPublisher = "ALL" })
+                    if (libFilters.selectedComicFormat != "ALL") add("Comic: ${libFilters.selectedComicFormat.replace("_", " ")}" to { libFilters.selectedComicFormat = "ALL" })
+                    libFilters.selectedFanficSites.sorted().forEach { site ->
+                        add("Fanfic: $site" to { libFilters.selectedFanficSitesRaw = (libFilters.selectedFanficSites - site).joinToString(",") })
+                    }
+                    if (libFilters.selectedFanficRating != "ALL") add("Fanfic: ${libFilters.selectedFanficRating}" to { libFilters.selectedFanficRating = "ALL" })
+                    if (libFilters.selectedFanficStatus != "ALL") add("Fanfic: ${libFilters.selectedFanficStatus}" to { libFilters.selectedFanficStatus = "ALL" })
+                    if (libFilters.selectedFanficMinWords > 0) add("Fanfic: ${libFilters.selectedFanficMinWords / 1000}k+" to { libFilters.selectedFanficMinWords = 0 })
+                    if (libFilters.fanficCrossoverOnly) add("Fanfic: Crossovers" to { libFilters.fanficCrossoverOnly = false })
+                    if (libFilters.fanficTagFilter.isNotBlank()) add("Fanfic: #${libFilters.fanficTagFilter.trim()}" to { libFilters.fanficTagFilter = "" })
+                }
             }
         }
     }

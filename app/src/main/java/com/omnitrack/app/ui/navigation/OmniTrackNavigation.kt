@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -439,6 +440,8 @@ fun OmniTrackNavigation(
             val prefManager = remember(context) { app.preferenceManager }
             val scope = rememberCoroutineScope()
             val allMedia by repository.getAllMediaSummaries().collectAsState(initial = emptyList())
+            var showDiscoverCustomizer by remember { mutableStateOf(false) }
+            var fanficImportTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
             DiscoverView(
                 allMedia = allMedia,
@@ -455,9 +458,32 @@ fun OmniTrackNavigation(
                         }
                     }
                 },
+                onOpenCustomizer = { showDiscoverCustomizer = true },
+                onOpenFanficImport = { url, tab -> fanficImportTarget = url to tab },
                 modifier = Modifier.statusBarsPadding(),
                 homeViewModel = null
             )
+            if (showDiscoverCustomizer) {
+                com.omnitrack.app.ui.screens.home.views.DiscoverCustomizerSheet(
+                    preferenceManager = prefManager,
+                    onDismiss = { showDiscoverCustomizer = false }
+                )
+            }
+            fanficImportTarget?.let { (initUrl, initTab) ->
+                com.omnitrack.app.ui.components.FanficImportSheet(
+                    initialUrl = initUrl,
+                    initialTab = initTab,
+                    onDismiss = { fanficImportTarget = null },
+                    onImported = { imported ->
+                        fanficImportTarget = null
+                        if (imported.id > 0L) navigateDebounced(Routes.detail(imported.id))
+                    },
+                    onOpenDetail = { targetId ->
+                        fanficImportTarget = null
+                        if (targetId > 0L) navigateDebounced(Routes.detail(targetId))
+                    }
+                )
+            }
         }
 
         composable(
