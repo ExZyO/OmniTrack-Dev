@@ -46,6 +46,8 @@ import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,6 +55,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -85,6 +88,7 @@ import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 private enum class SettingsSection(val title: String) {
     APPEARANCE("Appearance & Layout"),
@@ -100,6 +104,8 @@ private data class SettingRowEntry(
     val keywords: String,
     val trailingText: String? = null,
     val accentIcon: Boolean = false,
+    val toggleChecked: Boolean? = null,
+    val onToggleChanged: ((Boolean) -> Unit)? = null,
     val onClick: () -> Unit
 )
 
@@ -129,8 +135,10 @@ fun SettingsView(
     val app = remember(context) { context.applicationContext as com.omnitrack.app.OmniTrackApplication }
     val prefManager = app.preferenceManager
     val tokenManager = app.trackerTokenManager
+    val coroutineScope = rememberCoroutineScope()
     val presentationSettings by prefManager.presentationSettings.collectAsState(initial = PresentationSettings())
     val perfSettings by prefManager.performanceSettings.collectAsState(initial = PerformanceSettings())
+    val checkUpdatesOnStartup by prefManager.checkUpdatesOnStartup.collectAsState(initial = true)
     val alertSettings by prefManager.releaseAlertSettings.collectAsState(
         initial = com.omnitrack.app.data.preferences.ReleaseAlertSettings()
     )
@@ -312,6 +320,18 @@ fun SettingsView(
             trailingText = "v${BuildConfig.VERSION_NAME}",
             accentIcon = true,
             onClick = onCheckUpdate
+        ),
+        SettingRowEntry(
+            icon = Icons.Default.SystemUpdate,
+            title = "Check for Updates on Startup",
+            keywords = "update startup launch auto check automatic version release disable enable",
+            toggleChecked = checkUpdatesOnStartup,
+            onToggleChanged = { enabled ->
+                coroutineScope.launch { prefManager.setCheckUpdatesOnStartup(enabled) }
+            },
+            onClick = {
+                coroutineScope.launch { prefManager.setCheckUpdatesOnStartup(!checkUpdatesOnStartup) }
+            }
         ),
         SettingRowEntry(
             icon = Icons.Default.AutoAwesome,
@@ -607,11 +627,12 @@ private fun SettingsHairlineGroup(
             modifier = Modifier.padding(bottom = 6.dp)
         )
         rows.forEach { row ->
+            val isToggleRow = row.toggleChecked != null && row.onToggleChanged != null
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = row.onClick)
-                    .padding(vertical = 13.dp),
+                    .padding(vertical = if (isToggleRow) 7.dp else 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -632,21 +653,34 @@ private fun SettingsHairlineGroup(
                     modifier = Modifier.weight(1f)
                 )
 
-                if (!row.trailingText.isNullOrBlank()) {
-                    Text(
-                        text = row.trailingText,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AccentGold
+                if (isToggleRow) {
+                    Switch(
+                        checked = row.toggleChecked == true,
+                        onCheckedChange = { row.onToggleChanged?.invoke(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = AmoledBlack,
+                            checkedTrackColor = AccentGold,
+                            uncheckedThumbColor = TextSecondary,
+                            uncheckedTrackColor = Color.White.copy(alpha = 0.10f)
+                        )
+                    )
+                } else {
+                    if (!row.trailingText.isNullOrBlank()) {
+                        Text(
+                            text = row.trailingText,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AccentGold
+                        )
+                    }
+
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = TextSecondary.copy(alpha = 0.45f),
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-
-                Icon(
-                    imageVector = Icons.Default.ChevronRight,
-                    contentDescription = null,
-                    tint = TextSecondary.copy(alpha = 0.45f),
-                    modifier = Modifier.size(18.dp)
-                )
             }
             HorizontalDivider(
                 color = Color.White.copy(alpha = 0.08f),

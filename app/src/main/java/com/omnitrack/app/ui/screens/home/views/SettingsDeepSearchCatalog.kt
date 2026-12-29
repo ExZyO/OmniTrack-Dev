@@ -275,9 +275,9 @@ internal fun buildDeepSettingsSearchCatalog(
     ),
     DeepSettingSearchItem(
         icon = Icons.Default.Archive,
-        title = "Create Backup, Restore & Database Repair",
+        title = "Create Backup, Restore, Repair & Clean Duplicate Reader Data",
         sectionBreadcrumb = "Backup, Restore & Repair",
-        keywords = "backup restore omnibk export import artwork repair health deduplicate",
+        keywords = "backup restore omnibk export import artwork repair health deduplicate duplicate highlights bookmarks clean reader",
         onClick = onOpenBackupRestore
     ),
     DeepSettingSearchItem(
@@ -296,9 +296,9 @@ internal fun buildDeepSettingsSearchCatalog(
     ),
     DeepSettingSearchItem(
         icon = Icons.Default.BugReport,
-        title = "Live Logcat, Deduplicate Highlights & Cache Tools",
+        title = "Live Logcat, Crash Logs & Cache Tools",
         sectionBreadcrumb = "Diagnostics & Live Logcat",
-        keywords = "logcat debug logs crash export deduplicate highlights bookmarks clear cache storage",
+        keywords = "logcat debug logs crash export clear cache storage",
         onClick = onOpenDiagnostics
     )
 )

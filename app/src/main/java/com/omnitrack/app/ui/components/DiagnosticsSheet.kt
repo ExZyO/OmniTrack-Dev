@@ -656,42 +656,6 @@ fun DiagnosticsSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            var isDeduplicating by remember { mutableStateOf(false) }
-            TextButton(
-                enabled = !isDeduplicating,
-                onClick = {
-                    val repo = (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.repository
-                    if (repo == null) return@TextButton
-                    isDeduplicating = true
-                    scope.launch {
-                        val res = withContext(Dispatchers.IO) {
-                            runCatching { repo.deduplicateAllReaderData() }.getOrNull()
-                        }
-                        isDeduplicating = false
-                        val msg = when {
-                            res == null -> "Could not clean duplicate reader data"
-                            res.totalRemoved == 0 -> "No duplicate reader rows found"
-                            else -> "Removed ${res.totalRemoved} duplicates (${res.highlightsRemoved} highlights, ${res.bookmarksRemoved} bookmarks, ${res.sessionsRemoved} sessions, ${res.replaceRulesRemoved} rules)"
-                        }
-                        AppLogger.i("Diagnostics", msg)
-                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.White.copy(alpha = 0.05f)),
-                colors = ButtonDefaults.textButtonColors(contentColor = TextPrimary)
-            ) {
-                Text(
-                    text = if (isDeduplicating) "Cleaning duplicate reader data…" else "Clean Duplicate Reader Data",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-
             Spacer(modifier = Modifier.height(10.dp))
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
 

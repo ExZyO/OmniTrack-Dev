@@ -642,6 +642,8 @@ class PreferenceManager(internal val context: Context) {
     suspend fun setHasAcceptedDantotsuRules(accepted: Boolean) = setHasAcceptedDantotsuRulesImpl(accepted)
     val hasSeenDiscordInvitePrompt: Flow<Boolean> = buildHasSeenDiscordInvitePromptFlow()
     suspend fun setHasSeenDiscordInvitePrompt(seen: Boolean) = setHasSeenDiscordInvitePromptImpl(seen)
+    val checkUpdatesOnStartup: Flow<Boolean> = buildCheckUpdatesOnStartupFlow()
+    suspend fun setCheckUpdatesOnStartup(enabled: Boolean) = setCheckUpdatesOnStartupImpl(enabled)
     val crossMediumEditionOrders: Flow<Map<String, List<Long>>> = buildCrossMediumEditionOrdersFlow()
     suspend fun updateCrossMediumEditionOrder(groupId: String, orderedMediaIds: List<Long>) = updateCrossMediumEditionOrderImpl(groupId, orderedMediaIds)
     suspend fun setMediaCategories(mediaId: Long, categoryIds: Set<Long>) = setMediaCategoriesImpl(mediaId, categoryIds)

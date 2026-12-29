@@ -147,6 +147,7 @@ internal object PreferencesKeys {
     val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
     val HAS_ACCEPTED_DANTOTSU_RULES = booleanPreferencesKey("has_accepted_dantotsu_rules")
     val HAS_SEEN_DISCORD_INVITE_PROMPT = booleanPreferencesKey("has_seen_discord_invite_prompt")
+    val CHECK_UPDATES_ON_STARTUP = booleanPreferencesKey("check_updates_on_startup")
     val HOME_UNIFIED_SHELF_ORDER = stringPreferencesKey("home_unified_shelf_order_json")
     val PER_TAB_LIBRARY_FILTERS_JSON = stringPreferencesKey("per_tab_library_filters_json")
     val HIDE_UNRATED_POSTER_RATINGS = booleanPreferencesKey("hide_unrated_poster_ratings")

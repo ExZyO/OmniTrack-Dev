@@ -3,6 +3,7 @@ package com.omnitrack.app.ui.components
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -95,6 +96,7 @@ import com.omnitrack.app.ui.theme.GlassBorder
 import com.omnitrack.app.ui.theme.TextMuted
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
+import com.omnitrack.app.util.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -304,6 +306,7 @@ fun BackupRestoreSheet(
     var clearNoteImages by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var isClearingReaderData by remember { mutableStateOf(false) }
+    var isDeduplicating by remember { mutableStateOf(false) }
     val initialRestoreCompletedAtMs = remember { taskState.lastRestoreCompletedAtMs }
 
     LaunchedEffect(taskState.lastRestoreCompletedAtMs) {
@@ -1068,6 +1071,50 @@ fun BackupRestoreSheet(
                                 }
                             )
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            if (!isDeduplicating && !isScanningRepair && !isProcessing) {
+                                isDeduplicating = true
+                                localErrorMessage = null
+                                localStatusMessage = "Cleaning duplicate reader data..."
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        runCatching { app.repository.deduplicateAllReaderData() }.getOrNull()
+                                    }
+                                    refreshReaderDataCounts()
+                                    isDeduplicating = false
+                                    if (res == null) {
+                                        localStatusMessage = null
+                                        localErrorMessage = "Could not clean duplicate reader data"
+                                        AppLogger.e("BackupRepair", "Could not clean duplicate reader data")
+                                    } else {
+                                        val msg = if (res.totalRemoved == 0) {
+                                            "No duplicate reader rows found"
+                                        } else {
+                                            "Removed ${res.totalRemoved} duplicates (${res.highlightsRemoved} highlights, ${res.bookmarksRemoved} bookmarks, ${res.sessionsRemoved} sessions, ${res.replaceRulesRemoved} rules)"
+                                        }
+                                        localStatusMessage = msg
+                                        AppLogger.i("BackupRepair", msg)
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !isDeduplicating && !isScanningRepair && !isProcessing,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(0.8.dp, GlassBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Text(
+                            text = if (isDeduplicating) "Cleaning duplicate reader data..." else "Clean Duplicate Reader Data",
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))

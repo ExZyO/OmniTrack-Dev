@@ -325,11 +325,14 @@ fun HomeScreen(
     // Automatic background update check (detects ready releases & active CI builds)
     LaunchedEffect(Unit) {
         delay(3_200L)
-        val release = AppUpdateChecker().checkForUpdateIfDue(context)
-        if (release != null) {
-            modalState.availableUpdate = release
-            if (!release.isBuilding) {
-                modalState.showUpdateSheet = true
+        val autoCheckUpdates = prefManager.checkUpdatesOnStartup.firstOrNull() ?: true
+        if (autoCheckUpdates) {
+            val release = AppUpdateChecker().checkForUpdateIfDue(context)
+            if (release != null) {
+                modalState.availableUpdate = release
+                if (!release.isBuilding) {
+                    modalState.showUpdateSheet = true
+                }
             }
         }
         val seenDiscord = prefManager.hasSeenDiscordInvitePrompt.firstOrNull() ?: true

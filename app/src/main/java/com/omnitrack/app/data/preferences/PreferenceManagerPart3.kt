@@ -588,6 +588,15 @@ internal suspend fun PreferenceManager.setHasSeenDiscordInvitePromptImpl(seen: B
     context.dataStore.edit { it[PreferencesKeys.HAS_SEEN_DISCORD_INVITE_PROMPT] = seen }
 }
 
+internal fun PreferenceManager.buildCheckUpdatesOnStartupFlow(): Flow<Boolean> = context.dataStore.data
+    .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+    .map { it[PreferencesKeys.CHECK_UPDATES_ON_STARTUP] ?: true }
+    .distinctUntilChanged()
+
+internal suspend fun PreferenceManager.setCheckUpdatesOnStartupImpl(enabled: Boolean) {
+    context.dataStore.edit { it[PreferencesKeys.CHECK_UPDATES_ON_STARTUP] = enabled }
+}
+
 internal fun PreferenceManager.parseEditionOrders(raw: String?): Map<String, List<Long>> {
     if (raw.isNullOrBlank()) return emptyMap()
     return runCatching {
