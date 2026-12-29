@@ -10,6 +10,8 @@
 .DS_Store
 /build
 */build
+.cxx/
+*/.cxx/
 *.apk
 *.aab
 *.ap_

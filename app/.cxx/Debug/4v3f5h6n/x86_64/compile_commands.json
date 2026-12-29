@@ -1,7 +1,0 @@
-[
-{
-  "directory": "C:/Users/M7 Surface/Documents/Antigravity/Tracker/app/.cxx/Debug/4v3f5h6n/x86_64",
-  "command": "C:\\Users\\M7SURF~1\\AppData\\Local\\Android\\Sdk\\ndk\\270~1.120\\TOOLCH~1\\llvm\\prebuilt\\WINDOW~1\\bin\\CLANG_~1.EXE --target=x86_64-none-linux-android26 --sysroot=\"C:/Users/M7 Surface/AppData/Local/Android/Sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/windows-x86_64/sysroot\" -Domnitrack_search_EXPORTS -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -fno-limit-debug-info  -fPIC -O3 -fvisibility=hidden -fno-exceptions -fno-rtti -std=gnu++17 -o CMakeFiles\\omnitrack_search.dir\\native_search.cpp.o -c \"C:\\Users\\M7 Surface\\Documents\\Antigravity\\Tracker\\app\\src\\main\\cpp\\native_search.cpp\"",
-  "file": "C:\\Users\\M7 Surface\\Documents\\Antigravity\\Tracker\\app\\src\\main\\cpp\\native_search.cpp"
-}
-]

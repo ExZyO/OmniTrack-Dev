@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.Toast
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -97,7 +98,7 @@ class MainActivity : FragmentActivity() {
         supportFragmentManager.fragmentFactory =
             com.omnitrack.app.data.reader.ReadiumEpubEngine.createDummyNavigatorFactory()
         // OS splash (real logo on black) hands off to OmniStartupSplashOverlay on first frame.
-        androidx.core.splashscreen.SplashScreen.installSplashScreen(this)
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         // Immediately detach any process-death-restored dummy Readium fragments BEFORE
         // Activity.onStart() runs performActivityCreated() on their restored child fragments,

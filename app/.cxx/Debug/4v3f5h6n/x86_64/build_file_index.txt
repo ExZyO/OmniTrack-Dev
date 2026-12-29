@@ -1,1 +1,0 @@
-C:\Users\M7 Surface\Documents\Antigravity\Tracker\app\src\main\cpp\CMakeLists.txt
