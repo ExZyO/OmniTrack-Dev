@@ -398,7 +398,6 @@ fun PersonDetailScreen(
                 }
             }
         }
-    }
         photoViewer?.let { (url, name) -> ProfilePhotoViewer(imageUrl = url, title = name, onDismiss = { photoViewer = null }) }
     }
 }
