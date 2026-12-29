@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -201,59 +202,69 @@ class MainActivity : FragmentActivity() {
                                 currentNavRoute != Routes.HOME &&
                                 currentNavRoute != Routes.ONBOARDING &&
                                 !currentNavRoute.startsWith("reader")
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                OmniTrackNavigation(
-                                    navController = navController,
-                                    repository = app.repository,
-                                    startDestination = startDest
-                                )
-                                if (showSecondaryRouteAudioBar) {
-                                    val hasLinkedBookTarget = !globalAudioState.epubUri.isNullOrBlank() ||
-                                        (globalAudioState.mediaId ?: 0L) > 0L
-                                    com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalMiniBar(
-                                        state = globalAudioState,
-                                        settings = audiobookSettings,
-                                        onTogglePlayPause = { app.audiobookController.togglePlayPause() },
-                                        onSkipBack = { app.audiobookController.skipBack() },
-                                        onOpenFullPlayer = { app.audiobookController.openGlobalFullPlayer() },
-                                        onOpenEbook = if (hasLinkedBookTarget) {
-                                            {
-                                                val directUri = globalAudioState.epubUri?.takeIf { it.isNotBlank() }
-                                                val mId = globalAudioState.mediaId ?: -1L
-                                                if (directUri != null) {
-                                                    navController.navigate(Routes.reader(directUri, mId)) { launchSingleTop = true }
-                                                } else if (mId > 0L) {
-                                                    navController.navigate(Routes.detail(mId)) { launchSingleTop = true }
-                                                }
-                                            }
-                                        } else null,
-                                        modifier = Modifier
-                                            .align(androidx.compose.ui.Alignment.BottomCenter)
-                                            .navigationBarsPadding()
-                                    )
-                                }
-                                com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalFullPlayerOverlay(
-                                    visible = showGlobalAudiobookPlayer,
-                                    onDismiss = { app.audiobookController.dismissGlobalFullPlayer() },
-                                    onOpenEbook = { epubUri, targetMediaId ->
-                                        val curRoute = navController.currentDestination?.route.orEmpty()
-                                        if (!curRoute.startsWith("reader")) {
-                                            navController.navigate(
-                                                com.omnitrack.app.ui.navigation.Routes.reader(epubUri, targetMediaId)
-                                            ) { launchSingleTop = true }
-                                        }
-                                    },
-                                    onOpenMediaDetails = { targetMediaId ->
-                                        navController.navigate(
-                                            com.omnitrack.app.ui.navigation.Routes.detail(targetMediaId)
-                                        ) { launchSingleTop = true }
-                                    }
-                                )
+                            Column(modifier = Modifier.fillMaxSize().background(AmoledBlack)) {
                                 com.omnitrack.app.ui.components.GlobalSyncBanner(
                                     activeTasks = visibleSyncTasks,
                                     visibleOverride = showSyncBanner,
-                                    modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter)
+                                    modifier = Modifier.fillMaxWidth()
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (showSyncBanner) Modifier.consumeWindowInsets(WindowInsets.statusBars)
+                                            else Modifier
+                                        )
+                                ) {
+                                    OmniTrackNavigation(
+                                        navController = navController,
+                                        repository = app.repository,
+                                        startDestination = startDest
+                                    )
+                                    if (showSecondaryRouteAudioBar) {
+                                        val hasLinkedBookTarget = !globalAudioState.epubUri.isNullOrBlank() ||
+                                            (globalAudioState.mediaId ?: 0L) > 0L
+                                        com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalMiniBar(
+                                            state = globalAudioState,
+                                            settings = audiobookSettings,
+                                            onTogglePlayPause = { app.audiobookController.togglePlayPause() },
+                                            onSkipBack = { app.audiobookController.skipBack() },
+                                            onOpenFullPlayer = { app.audiobookController.openGlobalFullPlayer() },
+                                            onOpenEbook = if (hasLinkedBookTarget) {
+                                                {
+                                                    val directUri = globalAudioState.epubUri?.takeIf { it.isNotBlank() }
+                                                    val mId = globalAudioState.mediaId ?: -1L
+                                                    if (directUri != null) {
+                                                        navController.navigate(Routes.reader(directUri, mId)) { launchSingleTop = true }
+                                                    } else if (mId > 0L) {
+                                                        navController.navigate(Routes.detail(mId)) { launchSingleTop = true }
+                                                    }
+                                                }
+                                            } else null,
+                                            modifier = Modifier
+                                                .align(androidx.compose.ui.Alignment.BottomCenter)
+                                                .navigationBarsPadding()
+                                        )
+                                    }
+                                    com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalFullPlayerOverlay(
+                                        visible = showGlobalAudiobookPlayer,
+                                        onDismiss = { app.audiobookController.dismissGlobalFullPlayer() },
+                                        onOpenEbook = { epubUri, targetMediaId ->
+                                            val curRoute = navController.currentDestination?.route.orEmpty()
+                                            if (!curRoute.startsWith("reader")) {
+                                                navController.navigate(
+                                                    com.omnitrack.app.ui.navigation.Routes.reader(epubUri, targetMediaId)
+                                                ) { launchSingleTop = true }
+                                            }
+                                        },
+                                        onOpenMediaDetails = { targetMediaId ->
+                                            navController.navigate(
+                                                com.omnitrack.app.ui.navigation.Routes.detail(targetMediaId)
+                                            ) { launchSingleTop = true }
+                                        }
+                                    )
+                                }
                             }
                         }
                         com.omnitrack.app.ui.components.OmniStartupSplashOverlay(
@@ -278,8 +289,16 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            // Warm cover glow palettes and enqueue (non-blocking) the last hero snapshot in parallel
+            // Warm cover glow palettes, custom reader fonts, and last hero snapshot in parallel
             launch { runCatching { com.omnitrack.app.ui.components.CoverGlowCache.awaitHydrated(applicationContext) } }
+            launch {
+                runCatching {
+                    val customUri = app.preferenceManager.readerThemeSettings.firstOrNull()?.customFontFolderUri
+                    if (!customUri.isNullOrBlank()) {
+                        com.omnitrack.app.data.reader.CustomFontFolderLoader.loadCustomFontsFromFolder(applicationContext, customUri)
+                    }
+                }
+            }
             launch {
                 runCatching {
                     val (heroBanner, heroLogo) = app.preferenceManager.loadLastHeroSnapshot()

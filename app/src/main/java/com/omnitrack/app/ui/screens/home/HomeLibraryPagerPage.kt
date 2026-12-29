@@ -107,11 +107,14 @@ internal fun LibraryPagerPageContent(
     val prevSearchQueryHolder = remember(pageTab.key) { arrayOf(modalState.debouncedSearchQuery) }
     val prevFilterScrollKey = remember(pageTab.key) {
         arrayOf(
-            "${libFilters.selectedBookCategory}|${libFilters.selectedBookFormat}|${libFilters.selectedNovelSubtype}|${libFilters.selectedMangaSubtype}"
+            "${libSettings.sortOption}|${libSettings.sortAscending}|${libFilters.randomShuffleNonce}|${libFilters.selectedBookCategory}|${libFilters.selectedBookFormat}|${libFilters.selectedNovelSubtype}|${libFilters.selectedMangaSubtype}"
         )
     }
     LaunchedEffect(
         modalState.debouncedSearchQuery,
+        libSettings.sortOption,
+        libSettings.sortAscending,
+        libFilters.randomShuffleNonce,
         libFilters.selectedBookCategory,
         libFilters.selectedBookFormat,
         libFilters.selectedNovelSubtype,
@@ -119,7 +122,7 @@ internal fun LibraryPagerPageContent(
         pageTab.key
     ) {
         val currentQuery = modalState.debouncedSearchQuery
-        val currentFilterKey = "${libFilters.selectedBookCategory}|${libFilters.selectedBookFormat}|${libFilters.selectedNovelSubtype}|${libFilters.selectedMangaSubtype}"
+        val currentFilterKey = "${libSettings.sortOption}|${libSettings.sortAscending}|${libFilters.randomShuffleNonce}|${libFilters.selectedBookCategory}|${libFilters.selectedBookFormat}|${libFilters.selectedNovelSubtype}|${libFilters.selectedMangaSubtype}"
         if (prevSearchQueryHolder[0] != currentQuery || prevFilterScrollKey[0] != currentFilterKey) {
             prevSearchQueryHolder[0] = currentQuery
             prevFilterScrollKey[0] = currentFilterKey

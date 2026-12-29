@@ -286,7 +286,7 @@ fun HomeDashboardView(
     }
 
     val allContinueItems = remember(categoryMedia) {
-        categoryMedia.filter { it.status == TrackingStatus.IN_PROGRESS }
+        categoryMedia.filter { it.status == TrackingStatus.IN_PROGRESS && it.lastUpdated > 0L }
             .sortedByDescending { it.lastUpdated }
     }
     val allRecentItems = remember(categoryMedia) {

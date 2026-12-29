@@ -93,8 +93,10 @@ fun ChimanewBridgeSettingsScreen(
         ?: globalResults["chimanew_tachibk"]?.message
     var statusMessage by remember(liveStatusMessage) { mutableStateOf(liveStatusMessage) }
     var untrackedEntries by remember { mutableStateOf(ChimanewBridgeManager.loadUntrackedEntries(context)) }
-    LaunchedEffect(globalResults["chimanew_sync"]?.finishedAtMs, globalResults["chimanew_tachibk"]?.finishedAtMs) {
-        untrackedEntries = withContext(Dispatchers.IO) { ChimanewBridgeManager.loadUntrackedEntries(context) }
+    LaunchedEffect(isSyncing, globalResults["chimanew_sync"]?.finishedAtMs, globalResults["chimanew_tachibk"]?.finishedAtMs) {
+        if (!isSyncing) {
+            untrackedEntries = withContext(Dispatchers.IO) { ChimanewBridgeManager.loadUntrackedEntries(context) }
+        }
     }
     var showUntrackedSheet by remember { mutableStateOf(false) }
     var showTutorialSheet by remember { mutableStateOf(false) }
@@ -125,9 +127,12 @@ fun ChimanewBridgeSettingsScreen(
             res.fold(
                 onSuccess = { report ->
                     val msg = buildString {
-                        append("Synced ${report.syncedManga} manga")
-                        if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} auto-added")
-                        append(" (${report.updatedChapters} chapters updated)")
+                        if (report.totalInChimanew > 0) append("${report.totalInChimanew} in backup \u00B7 ")
+                        append("${report.syncedManga} synced")
+                        if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} added")
+                        if (report.untrackedCount > 0) append(" \u00B7 ${report.untrackedCount} unlinked")
+                        if (report.duplicateSourcesMerged > 0) append(" \u00B7 ${report.duplicateSourcesMerged} dupes merged")
+                        if (report.updatedChapters > 0) append(" (${report.updatedChapters} ch updated)")
                     }
                     com.omnitrack.app.data.sync.GlobalSyncResult(
                         taskId = "chimanew_tachibk",
@@ -159,9 +164,12 @@ fun ChimanewBridgeSettingsScreen(
             res.fold(
                 onSuccess = { report ->
                     val msg = buildString {
-                        append("Synced ${report.syncedManga} manga")
-                        if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} auto-added")
-                        append(" (${report.updatedChapters} chapters updated)")
+                        if (report.totalInChimanew > 0) append("${report.totalInChimanew} in Chimanew \u00B7 ")
+                        append("${report.syncedManga} synced")
+                        if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} added")
+                        if (report.untrackedCount > 0) append(" \u00B7 ${report.untrackedCount} unlinked")
+                        if (report.duplicateSourcesMerged > 0) append(" \u00B7 ${report.duplicateSourcesMerged} dupes merged")
+                        if (report.updatedChapters > 0) append(" (${report.updatedChapters} ch updated)")
                     }
                     com.omnitrack.app.data.sync.GlobalSyncResult(
                         taskId = "chimanew_sync",

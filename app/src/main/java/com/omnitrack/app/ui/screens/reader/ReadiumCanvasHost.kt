@@ -1953,6 +1953,7 @@ fun ReadiumCanvasHost(
         settings.paragraphSpacingDp,
         settings.italicBody,
         settings.overrideFontName,
+        settings.customFontFolderUri,
         effectiveBg.alpha == 0f,
         rulesFingerprint
     ) {
@@ -1989,6 +1990,11 @@ fun ReadiumCanvasHost(
         loading = true
 
         val currentSettings = settingsState.value
+        val customFontCss = com.omnitrack.app.data.reader.CustomFontFolderLoader.buildReadiumFontFaceCss(
+            context = appContext,
+            folderUriStr = currentSettings.customFontFolderUri,
+            selectedFontName = currentSettings.overrideFontName
+        )
         val transformConfig = ReadiumTransformConfig(
             replaceRules = rulesState.value,
             lineHeight = currentSettings.lineHeightMultiplier.toDouble(),
@@ -2004,6 +2010,7 @@ fun ReadiumCanvasHost(
             italicBody = currentSettings.italicBody,
             fontFamilyOverride = currentSettings.overrideFontName
                 ?.takeIf { it in setOf("SERIF", "SANS", "MONOSPACE") },
+            customFontFaceCss = customFontCss,
             transparentBackground = effectiveBgState.value.alpha == 0f,
             selectionColorArgb = currentSettings.customHighlightColorArgb
         )

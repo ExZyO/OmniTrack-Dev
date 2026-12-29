@@ -600,6 +600,35 @@ fun DetailViewModel.applyOnlineMetadataToLocalEntry(
         if (useArtPriority) {
             maybeEnrich(updated, force = true)
         }
+        // Goodreads auto-complete (and some book search feeds) return truncated "..." snippets.
+        // Upgrade the synopsis quietly from full book sources (OpenLibrary / Hardcover / Wikipedia / Apple Books)
+        // for both BOOK and NOVEL linked entries whenever the linked synopsis is blank or truncated.
+        val linkedSyn = updated.synopsis?.trim().orEmpty()
+        if (linkedSyn.isBlank() || linkedSyn.endsWith("...") || linkedSyn.endsWith("\u2026")) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val effectiveTmdbKey = prefs?.tmdbApiKey?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+                    ?: PreferenceManager.cachedTmdbApiKey.trim()
+                val bookData = runCatching {
+                    bookEnrichmentSource.fetchFullBookData(
+                        item = updated,
+                        hardcoverToken = com.omnitrack.app.data.sync.TrackerTokenManager.cachedHardcoverToken,
+                        tmdbApiKey = effectiveTmdbKey
+                    )
+                }.getOrNull()
+                val fullSyn = bookData?.synopsis?.trim().orEmpty()
+                val fullIsClean = fullSyn.isNotBlank() && !fullSyn.endsWith("...") && !fullSyn.endsWith("\u2026")
+                if (fullSyn.isNotBlank() && (fullIsClean || fullSyn.length > linkedSyn.length + 20)) {
+                    val fresh = repository.getMediaByIdOnce(updated.id) ?: return@launch
+                    val freshSyn = fresh.synopsis?.trim().orEmpty()
+                    val freshTruncated = freshSyn.isBlank() || freshSyn.endsWith("...") || freshSyn.endsWith("\u2026")
+                    if (freshTruncated || fullSyn.length > freshSyn.length + 20) {
+                        val repaired = fresh.copy(synopsis = fullSyn)
+                        repository.updateMedia(repaired)
+                        latestRoomItemCache[repaired.id] = repaired
+                    }
+                }
+            }
+        }
         withContext(Dispatchers.Main) {
             onDone()
         }

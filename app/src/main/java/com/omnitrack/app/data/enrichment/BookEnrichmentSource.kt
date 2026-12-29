@@ -179,13 +179,18 @@ class BookEnrichmentSource(
                     ?: ol?.isbn
                     ?: ol?.editions?.firstNotNullOfOrNull { it.isbn13 }
 
-                val bestSynopsis = listOfNotNull(
+                val candidateSynopses = listOfNotNull(
                     ol?.description?.let { OmniSearchRepository.cleanSynopsis(it) },
                     hc?.description?.let { OmniSearchRepository.cleanSynopsis(it) },
                     wiki?.extract?.let { OmniSearchRepository.cleanSynopsis(it) },
                     appleEbook?.description?.let { OmniSearchRepository.cleanSynopsis(it) },
                     item.synopsis?.let { OmniSearchRepository.cleanSynopsis(it) }
-                ).maxByOrNull { it.length }
+                ).filter { it.isNotBlank() }
+                val nonTruncatedSynopses = candidateSynopses.filterNot {
+                    it.trimEnd().endsWith("...") || it.trimEnd().endsWith("\u2026")
+                }
+                val bestSynopsis = (nonTruncatedSynopses.ifEmpty { candidateSynopses })
+                    .maxByOrNull { it.length }
 
                 val subjects = (ol?.subjects.orEmpty() + hc?.genres.orEmpty() + wikidata?.genres.orEmpty())
                     .map { it.trim() }

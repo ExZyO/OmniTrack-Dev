@@ -3,10 +3,10 @@ package com.omnitrack.app.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -92,14 +92,14 @@ fun GlobalSyncBanner(
 
     AnimatedVisibility(
         visible = isVisible && lastRenderedTask != null,
-        enter = slideInVertically(
-            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-            initialOffsetY = { -it }
-        ) + fadeIn(animationSpec = tween(durationMillis = 220)),
-        exit = slideOutVertically(
+        enter = expandVertically(
             animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-            targetOffsetY = { -it }
-        ) + fadeOut(animationSpec = tween(durationMillis = 180)),
+            expandFrom = Alignment.Top
+        ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+        exit = shrinkVertically(
+            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+            shrinkTowards = Alignment.Top
+        ) + fadeOut(animationSpec = tween(durationMillis = 160)),
         modifier = modifier
     ) {
         val task = activeTask ?: lastRenderedTask ?: return@AnimatedVisibility

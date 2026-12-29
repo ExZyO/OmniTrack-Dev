@@ -63,22 +63,25 @@ class ReaderFontRegistry(
         if (cssFamily.isNullOrBlank()) return fallback
         val clean = cssFamily.trim().trim('"', '\'').lowercase()
         if (clean.isEmpty() || clean in setOf("inherit", "initial", "unset")) return fallback
-        // Monospace & cursive semantic fonts always apply (code, terminal, letters)
+        // Monospace semantic fonts still apply to code/terminal spans unless user already chose a font
         when {
             "mono" in clean || "courier" in clean || "consolas" in clean || "menlo" in clean || "fira code" in clean ->
-                return familiesByNormName[clean] ?: FontFamily.Monospace
+                return if (userOverrodeBodyFont) FontFamily.Monospace else (familiesByNormName[clean] ?: FontFamily.Monospace)
             "cursive" in clean || "script" in clean || "handwrit" in clean ->
-                return familiesByNormName[clean] ?: FontFamily.Cursive
+                return if (userOverrodeBodyFont) fallback else (familiesByNormName[clean] ?: FontFamily.Cursive)
         }
+        // User-selected font (Serif / Sans / Mono / Custom .ttf/.otf) always wins over embedded
+        // publisher CSS font-family rules (e.g. EPUBs that hardcode @font-face on body/p).
+        if (userOverrodeBodyFont) return fallback
         // Exact or partial match against embedded book @font-face families
         familiesByNormName[clean]?.let { return it }
         familiesByNormName.entries.firstOrNull { (k, _) -> k in clean || clean in k }?.let { return it.value }
-        // Generic CSS family fallbacks (respect user font override unless block explicitly shifts family)
+        // Generic CSS family fallbacks
         return when {
             "sans" in clean || "helvetica" in clean || "arial" in clean || "roboto" in clean || "inter" in clean || "verdana" in clean ->
                 FontFamily.SansSerif
             "serif" in clean || "georgia" in clean || "garamond" in clean || "palatino" in clean || "times" in clean || "cambria" in clean ->
-                if (userOverrodeBodyFont) fallback else FontFamily.Serif
+                FontFamily.Serif
             else -> fallback
         }
     }

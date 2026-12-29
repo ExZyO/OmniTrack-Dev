@@ -461,7 +461,7 @@ fun OmniReaderScreen(
         )
     }
     val customFontsState by produceState(
-        initialValue = emptyList<com.omnitrack.app.data.reader.EpubEmbeddedFont>(),
+        initialValue = com.omnitrack.app.data.reader.CustomFontFolderLoader.getCachedFonts(liveReaderSettings.customFontFolderUri),
         key1 = liveReaderSettings.customFontFolderUri
     ) {
         value = com.omnitrack.app.data.reader.CustomFontFolderLoader.loadCustomFontsFromFolder(

@@ -363,9 +363,19 @@ internal suspend fun DetailViewModel.loadBookAux(
                     bookTranslator = latest.bookTranslator?.takeIf { it.isNotBlank() } ?: bookData.translator,
                     bookEditionLabel = latest.bookEditionLabel?.takeIf { it.isNotBlank() } ?: bookData.editionName,
                     studioOrNetwork = latest.studioOrNetwork?.takeIf { it.isNotBlank() } ?: bookData.publisher ?: bookData.authorName,
-                    synopsis = latest.synopsis?.takeIf { it.isNotBlank() && it.length >= (bookData.synopsis?.length ?: 0) }
-                        ?: bookData.synopsis
-                        ?: latest.synopsis,
+                    synopsis = run {
+                        val cur = latest.synopsis?.trim().orEmpty()
+                        val incoming = bookData.synopsis?.trim().orEmpty()
+                        val curTruncated = cur.endsWith("...") || cur.endsWith("\u2026")
+                        val incomingTruncated = incoming.endsWith("...") || incoming.endsWith("\u2026")
+                        when {
+                            incoming.isBlank() -> latest.synopsis
+                            cur.isBlank() -> incoming
+                            curTruncated && !incomingTruncated -> incoming
+                            incoming.length > cur.length -> incoming
+                            else -> latest.synopsis
+                        }
+                    },
                     coverUrl = nextCover,
                     bannerUrl = nextBanner,
                     releaseYear = latest.releaseYear?.takeIf { it.isNotBlank() } ?: bookData.releaseYear,

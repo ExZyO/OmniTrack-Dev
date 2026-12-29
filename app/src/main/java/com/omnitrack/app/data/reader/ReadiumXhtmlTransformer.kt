@@ -27,6 +27,8 @@ data class ReadiumTransformConfig(
     val italicBody: Boolean = false,
     // SERIF / SANS / MONOSPACE override only; null keeps publisher fonts.
     val fontFamilyOverride: String? = null,
+    // Inline @font-face CSS for user-selected custom .ttf/.otf font files.
+    val customFontFaceCss: String? = null,
     // Cinematic backdrop: html/body must not paint an opaque page.
     val transparentBackground: Boolean = false,
     // Active text selection highlight color (matches Normal reader).
@@ -481,10 +483,18 @@ object ReadiumXhtmlTransformer {
         if (config.italicBody) {
             css.append(proseP).append(",body li,body blockquote{font-style:italic !important;}")
         }
-        when (config.fontFamilyOverride?.uppercase()) {
-            "SERIF" -> css.append("body,body p,body li,body div,body span{font-family:serif !important;}")
-            "SANS" -> css.append("body,body p,body li,body div,body span{font-family:sans-serif !important;}")
-            "MONOSPACE", "MONO" -> css.append("body,body p,body li,body div,body span{font-family:monospace !important;}")
+        val fontTargetSelectors = "html,body,body p,body li,body div,body span,body blockquote,body em,body strong,body i,body b,body a,body td,body th,body h1,body h2,body h3,body h4,body h5,body h6"
+        if (!config.customFontFaceCss.isNullOrBlank()) {
+            css.append(config.customFontFaceCss)
+            css.append(fontTargetSelectors)
+                .append("{font-family:\"OmniTrackUserFont\",serif !important;}")
+            css.append("body code,body pre{font-family:monospace !important;}")
+        } else {
+            when (config.fontFamilyOverride?.uppercase()) {
+                "SERIF" -> css.append(fontTargetSelectors).append("{font-family:serif !important;}")
+                "SANS" -> css.append(fontTargetSelectors).append("{font-family:sans-serif !important;}")
+                "MONOSPACE", "MONO" -> css.append(fontTargetSelectors).append("{font-family:monospace !important;}")
+            }
         }
         // Force selectable text in prose/cards/headings while keeping
         // images/SVGs un-selectable for long-press fullscreen viewing.

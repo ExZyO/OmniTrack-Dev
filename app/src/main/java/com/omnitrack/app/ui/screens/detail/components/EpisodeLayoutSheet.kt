@@ -151,8 +151,7 @@ fun EpisodeLayoutSheet(
                     MediaType.SHOW.name to "Shows",
                     MediaType.MANGA.name to "Manga",
                     MediaType.NOVEL.name to "Novels",
-                    MediaType.COMIC.name to "Comics",
-                    MediaType.MOVIE.name to "Movies"
+                    MediaType.COMIC.name to "Comics"
                 )
                 Row(
                     modifier = Modifier
@@ -276,27 +275,11 @@ fun EpisodeLayoutSheet(
                 thickness = 0.6.dp
             )
 
-            // Section 2: Card Size Scaling (buffered draft for smooth drag without per-tick DataStore lag)
+            // Section 2: Live 1:1 Preview + Card Size Scaling (size controls shown only for resizable layouts)
             var draftScale by remember(currentScale) { androidx.compose.runtime.mutableFloatStateOf(currentScale) }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "EPISODE CARD SIZE",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 1.sp,
-                    color = AccentGold
-                )
-                Text(
-                    text = "${(draftScale * 100).roundToInt()}%",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AccentGold
-                )
-            }
+            val supportsCardSizeScaling = currentMode == EpisodeLayoutMode.HORIZONTAL ||
+                currentMode == EpisodeLayoutMode.LIST ||
+                currentMode == EpisodeLayoutMode.VERTICAL_CARD
 
             // True 1:1 live preview using the exact same episode card composables as the Details page
             val isNovelPreview = selectedCategoryKey == MediaType.NOVEL.name
@@ -432,57 +415,79 @@ fun EpisodeLayoutSheet(
                 }
             }
 
-            // Size presets
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    "Compact" to 0.85f,
-                    "Standard" to 1.0f,
-                    "Expanded" to 1.15f,
-                    "Large" to 1.30f
-                ).forEach { (label, scaleVal) ->
-                    val isSelected = kotlin.math.abs(draftScale - scaleVal) < 0.05f
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(
-                                if (isSelected) AccentGold.copy(alpha = 0.16f)
-                                else Color.White.copy(alpha = 0.05f)
+            // Size presets & slider (only for layouts whose card dimensions respond to size scaling)
+            if (supportsCardSizeScaling) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "EPISODE CARD SIZE",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.sp,
+                        color = AccentGold
+                    )
+                    Text(
+                        text = "${(draftScale * 100).roundToInt()}%",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AccentGold
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "Compact" to 0.85f,
+                        "Standard" to 1.0f,
+                        "Expanded" to 1.15f,
+                        "Large" to 1.30f
+                    ).forEach { (label, scaleVal) ->
+                        val isSelected = kotlin.math.abs(draftScale - scaleVal) < 0.05f
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (isSelected) AccentGold.copy(alpha = 0.16f)
+                                    else Color.White.copy(alpha = 0.05f)
+                                )
+                                .clickable {
+                                    draftScale = scaleVal
+                                    scope.launch { preferenceManager.updateEpisodeLayoutScale(scaleVal) }
+                                }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) AccentGold else TextSecondary
                             )
-                            .clickable {
-                                draftScale = scaleVal
-                                scope.launch { preferenceManager.updateEpisodeLayoutScale(scaleVal) }
-                            }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 11.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) AccentGold else TextSecondary
-                        )
+                        }
                     }
                 }
-            }
 
-            Slider(
-                value = draftScale,
-                onValueChange = { draftScale = it },
-                onValueChangeFinished = {
-                    val committed = draftScale.coerceIn(0.80f, 1.35f)
-                    scope.launch { preferenceManager.updateEpisodeLayoutScale(committed) }
-                },
-                valueRange = 0.80f..1.35f,
-                colors = SliderDefaults.colors(
-                    thumbColor = AccentGold,
-                    activeTrackColor = AccentGold,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.12f)
+                Slider(
+                    value = draftScale,
+                    onValueChange = { draftScale = it },
+                    onValueChangeFinished = {
+                        val committed = draftScale.coerceIn(0.80f, 1.35f)
+                        scope.launch { preferenceManager.updateEpisodeLayoutScale(committed) }
+                    },
+                    valueRange = 0.80f..1.35f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = AccentGold,
+                        activeTrackColor = AccentGold,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.12f)
+                    )
                 )
-            )
+            }
 
             HorizontalDivider(
                 color = Color.White.copy(alpha = 0.08f),

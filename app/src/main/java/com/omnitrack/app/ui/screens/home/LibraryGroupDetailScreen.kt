@@ -413,6 +413,23 @@ fun LibraryGroupDetailScreen(
 
     val mainGridState = rememberLazyGridState()
     val mainListState = rememberLazyListState()
+    val prevGroupSortKey = remember(groupId) {
+        arrayOf("${effectiveSettings.sortOption}|${effectiveSettings.sortAscending}|$randomShuffleNonce|$debouncedSearchQuery")
+    }
+    LaunchedEffect(
+        effectiveSettings.sortOption,
+        effectiveSettings.sortAscending,
+        randomShuffleNonce,
+        debouncedSearchQuery,
+        groupId
+    ) {
+        val nextKey = "${effectiveSettings.sortOption}|${effectiveSettings.sortAscending}|$randomShuffleNonce|$debouncedSearchQuery"
+        if (prevGroupSortKey[0] != nextKey) {
+            prevGroupSortKey[0] = nextKey
+            mainGridState.scrollToItem(0)
+            mainListState.scrollToItem(0)
+        }
+    }
     val isMainContentAtTop = {
         if (effectiveDisplayMode != LibraryDisplayMode.LIST) {
             !mainGridState.canScrollBackward

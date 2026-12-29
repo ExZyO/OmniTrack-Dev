@@ -202,8 +202,14 @@ fun ReaderSettingsScreen(
                     }
                 }
             }
+            val cachedCustomFontFamilies = remember(live.customFontFolderUri) {
+                com.omnitrack.app.data.reader.CustomFontFolderLoader
+                    .getCachedFonts(live.customFontFolderUri)
+                    .map { it.familyName }
+                    .distinct()
+            }
             val loadedCustomFontFamilies by androidx.compose.runtime.produceState(
-                initialValue = emptyList<String>(),
+                initialValue = cachedCustomFontFamilies,
                 key1 = live.customFontFolderUri
             ) {
                 value = if (live.customFontFolderUri.isNullOrBlank()) {

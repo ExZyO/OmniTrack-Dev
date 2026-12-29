@@ -578,38 +578,11 @@ internal fun LibraryTabScaffoldContent(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val upd = modalState.availableUpdate
-                    if (upd != null) {
-                        Box(
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(AccentGold.copy(alpha = 0.16f))
-                                .clickable { modalState.showUpdateSheet = true }
-                                .padding(horizontal = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(imageVector = Icons.Default.SystemUpdate, contentDescription = "Update Available", tint = AccentGold, modifier = Modifier.size(16.dp))
-                                Text(
-                                    text = if (upd.isBuilding) "Building b${upd.buildRunNumber}" else "v${upd.version}",
-                                    color = AccentGold,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(
                         modifier = Modifier
                             .size(38.dp)
-                            .clip(CircleShape)
-                            .background(DarkSurfaceElevated)
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable(onClick = onOpenLocalBookPicker),
                         contentAlignment = Alignment.Center
                     ) {
@@ -617,15 +590,14 @@ internal fun LibraryTabScaffoldContent(
                             imageVector = androidx.compose.material.icons.Icons.Outlined.FolderOpen,
                             contentDescription = "Add Local Books",
                             tint = AccentGold,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
                     Box(
                         modifier = Modifier
                             .size(38.dp)
-                            .clip(CircleShape)
-                            .background(DarkSurfaceElevated)
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable {
                                 if (uiState.selectedMediaType == MediaType.FANFICTION) {
                                     modalState.fanficImportInitialTab = 0
@@ -639,25 +611,25 @@ internal fun LibraryTabScaffoldContent(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(imageVector = Icons.Default.Add, contentDescription = "Add Custom Entry", tint = AccentGold, modifier = Modifier.size(18.dp))
+                        Icon(imageVector = Icons.Default.Add, contentDescription = "Add Custom Entry", tint = AccentGold, modifier = Modifier.size(20.dp))
                     }
 
                     Box(
                         modifier = Modifier
                             .size(38.dp)
-                            .clip(CircleShape)
-                            .background(if (hasActiveChimanewFilters) AccentGold.copy(alpha = 0.18f) else DarkSurfaceElevated)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (hasActiveChimanewFilters) AccentGold.copy(alpha = 0.16f) else Color.Transparent)
                             .clickable { modalState.showLibraryFilterSheet = true },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(imageVector = Icons.Default.Tune, contentDescription = "Library Settings", tint = AccentGold, modifier = Modifier.size(18.dp))
+                        Icon(imageVector = Icons.Default.Tune, contentDescription = "Library Settings", tint = AccentGold, modifier = Modifier.size(20.dp))
                     }
 
                     Box(
                         modifier = Modifier
                             .size(38.dp)
-                            .clip(CircleShape)
-                            .background(if (modalState.isSearchVisible) AccentGold.copy(alpha = 0.2f) else DarkSurfaceElevated)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (modalState.isSearchVisible) AccentGold.copy(alpha = 0.16f) else Color.Transparent)
                             .clickable {
                                 val activeTabKey = dynamicTabs.getOrNull(pagerState.currentPage)?.key
                                 if (activeTabKey != null) {
@@ -683,7 +655,7 @@ internal fun LibraryTabScaffoldContent(
                             imageVector = if (modalState.isSearchVisible) Icons.Default.Close else Icons.Default.Search,
                             contentDescription = "Search",
                             tint = if (modalState.isSearchVisible) AccentGold else TextPrimary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }

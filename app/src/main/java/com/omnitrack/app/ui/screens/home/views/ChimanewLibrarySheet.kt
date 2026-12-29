@@ -152,21 +152,18 @@ private fun ChimanewFilterTabContent(
     // TAB 0: FILTER (Tri-state Quick Filters + Groups Only + Hide Groups + Status + Categories + Media Types + Trackers)
     LibSwitchRow(
         title = "Show Groups Only",
-        subtitle = "Show only your Library groups and hide loose entries",
         checked = settings.filterGroupsOnly,
         onCheckedChange = onToggleGroupsOnly
     )
 
     LibSwitchRow(
         title = "Hide Groups",
-        subtitle = "Hide group cards and show all entries directly in this tab",
         checked = settings.filterHideGroups,
         onCheckedChange = onToggleHideGroups
     )
 
     LibSwitchRow(
         title = "Local EPUBs Only",
-        subtitle = "Show only entries linked to local EPUB files",
         checked = settings.filterLocalEpubsOnly,
         onCheckedChange = onToggleLocalEpubsOnly
     )
@@ -727,22 +724,13 @@ fun ChimanewLibrarySheet(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = "Poster Card Style",
-                                        color = AccentGold,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "Card width, corner radius, depth & custom poster source",
-                                        color = TextSecondary,
-                                        fontSize = 11.5.sp
-                                    )
-                                }
+                                Text(
+                                    text = "Poster Card Style",
+                                    color = AccentGold,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                     contentDescription = null,
@@ -755,44 +743,42 @@ fun ChimanewLibrarySheet(
                         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
 
                         SheetSectionLabel("OVERLAY BADGES")
-                        LibSwitchRow("Progress Badge", "Show episode or chapter progress pill on library posters", settings.showProgressBadge) {
+                        LibSwitchRow("Progress Badge", checked = settings.showProgressBadge) {
                             onToggleOverlay("PROGRESS", it)
                         }
-                        LibSwitchRow("Remaining Count Badge", "Show +N left count badge on library covers", settings.showRemainingBadge) {
+                        LibSwitchRow("Remaining Count Badge", checked = settings.showRemainingBadge) {
                             onToggleOverlay("REMAINING", it)
                         }
-                        LibSwitchRow("Media Type Tag", "Show ANIME / MANGA / SHOW / BOOK tag", settings.showTypeBadge) {
+                        LibSwitchRow("Media Type Tag", checked = settings.showTypeBadge) {
                             onToggleOverlay("TYPE", it)
                         }
-                        LibSwitchRow("Score Badge", "Show your rating or community score on cards", settings.showScoreBadge) {
+                        LibSwitchRow("Score Badge", checked = settings.showScoreBadge) {
                             onToggleOverlay("SCORE", it)
                         }
                         LibSwitchRow(
                             "Hide My Rating",
-                            "Hide your personal rating badge on posters everywhere",
-                            hideUserPosterRatings,
-                            onToggleHideUserPosterRatings
+                            checked = hideUserPosterRatings,
+                            onCheckedChange = onToggleHideUserPosterRatings
                         )
                         LibSwitchRow(
                             "Hide Tracker Ratings",
-                            "Hide community and tracker scores on posters everywhere",
-                            hideUnratedPosterRatings,
-                            onToggleHideUnratedPosterRatings
+                            checked = hideUnratedPosterRatings,
+                            onCheckedChange = onToggleHideUnratedPosterRatings
                         )
-                        LibSwitchRow("Quick +1 Button", "Show quick progress button on library cards", settings.showQuickContinue) {
+                        LibSwitchRow("Quick +1 Button", checked = settings.showQuickContinue) {
                             onToggleOverlay("CONTINUE", it)
                         }
 
                         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
 
                         SheetSectionLabel("TABS & CATEGORIES")
-                        LibSwitchRow("Show Category Tabs", "Display top swipeable group tabs", settings.showCategoryTabs) {
+                        LibSwitchRow("Show Category Tabs", checked = settings.showCategoryTabs) {
                             onToggleOverlay("TABS", it)
                         }
-                        LibSwitchRow("Show Item Counts on Tabs", "Display count next to each tab label", settings.showTabItemCounts) {
+                        LibSwitchRow("Show Item Counts on Tabs", checked = settings.showTabItemCounts) {
                             onToggleOverlay("COUNTS", it)
                         }
-                        LibSwitchRow("Show Hidden Categories", "Include eye-disabled custom categories as tabs", settings.showHiddenCategories) {
+                        LibSwitchRow("Show Hidden Categories", checked = settings.showHiddenCategories) {
                             onToggleOverlay("HIDDEN", it)
                         }
                         Row(
@@ -805,22 +791,13 @@ fun ChimanewLibrarySheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = "Hide / Reorder Media Tabs",
-                                    color = AccentGold,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Show, hide, or reorder Library categories & custom folders",
-                                    color = TextSecondary,
-                                    fontSize = 11.5.sp
-                                )
-                            }
+                            Text(
+                                text = "Hide / Reorder Media Tabs",
+                                color = AccentGold,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = null,
@@ -854,22 +831,13 @@ fun ChimanewLibrarySheet(
                                                 shape = CircleShape
                                             )
                                     )
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            text = mode.displayName,
-                                            color = if (selected) AccentGold else TextPrimary,
-                                            fontSize = 14.5.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = mode.subtitle,
-                                            color = TextSecondary,
-                                            fontSize = 11.5.sp
-                                        )
-                                    }
+                                    Text(
+                                        text = mode.displayName,
+                                        color = if (selected) AccentGold else TextPrimary,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
                             }
@@ -982,7 +950,6 @@ fun ChimanewLibrarySheet(
 
                         LibSwitchRow(
                             title = "Media Type Tag Inside Groups",
-                            subtitle = "Show Anime, Manga, Novel, VN, Book, or Fanfic badges",
                             checked = groupGlobalDefaults.showTypeBadge,
                             onCheckedChange = { enabled ->
                                 onUpdateGroupGlobalDefaults { it.copy(showTypeBadge = enabled) }
@@ -991,7 +958,6 @@ fun ChimanewLibrarySheet(
                         )
                         LibSwitchRow(
                             title = "Score Badge Inside Groups",
-                            subtitle = "Show your score or community score on group entries",
                             checked = groupGlobalDefaults.showScoreBadge,
                             onCheckedChange = { enabled ->
                                 onUpdateGroupGlobalDefaults { it.copy(showScoreBadge = enabled) }
@@ -999,7 +965,6 @@ fun ChimanewLibrarySheet(
                         )
                         LibSwitchRow(
                             title = "Remaining Count Badge Inside Groups",
-                            subtitle = "Show remaining count badge on group entries",
                             checked = groupGlobalDefaults.showRemainingBadge,
                             onCheckedChange = { enabled ->
                                 onUpdateGroupGlobalDefaults { it.copy(showRemainingBadge = enabled) }
@@ -1007,7 +972,6 @@ fun ChimanewLibrarySheet(
                         )
                         LibSwitchRow(
                             title = "Quick +1 Button Inside Groups",
-                            subtitle = "Show quick progress button on group cards",
                             checked = groupGlobalDefaults.showQuickContinue,
                             onCheckedChange = { enabled ->
                                 onUpdateGroupGlobalDefaults { it.copy(showQuickContinue = enabled) }
@@ -1018,25 +982,21 @@ fun ChimanewLibrarySheet(
                         SheetSectionLabel("ADD TO LIBRARY POPUPS")
                         LibSwitchRow(
                             title = "Ask for Categories on Add",
-                            subtitle = "Prompt to assign categories when adding an entry",
                             checked = promptCategoriesOnAdd,
                             onCheckedChange = onTogglePromptCategoriesOnAdd
                         )
                         LibSwitchRow(
                             title = "Ask for Group on Add",
-                            subtitle = "Prompt to place newly added entries into a group",
                             checked = promptGroupOnAdd,
                             onCheckedChange = onTogglePromptGroupOnAdd
                         )
                         LibSwitchRow(
                             title = "Ask for Categories in Queue",
-                            subtitle = "Prompt for categories when swiping Plan to Watch in Discovery Queue",
                             checked = promptCategoriesInQueue,
                             onCheckedChange = onTogglePromptCategoriesInQueue
                         )
                         LibSwitchRow(
                             title = "Ask for Group in Queue",
-                            subtitle = "Prompt for groups when swiping Plan to Watch in Discovery Queue",
                             checked = promptGroupInQueue,
                             onCheckedChange = onTogglePromptGroupInQueue
                         )
@@ -1045,7 +1005,7 @@ fun ChimanewLibrarySheet(
                         SheetSectionLabel("MULTI-SEASON GROUPING")
                         LibSwitchRow(
                             title = "Group Anime Seasons into 1 Card",
-                            subtitle = "Collapse multi-season sequels & linked entries into a single root card in Library",
+                            subtitle = "Collapse multi-season sequels & linked entries into a single root card",
                             checked = settings.groupAnimeSeasonsInLibrary,
                             onCheckedChange = { onToggleOverlay("GROUP_ANIME_SEASONS", it) }
                         )
@@ -1138,7 +1098,7 @@ private fun TriStateChip(
 @Composable
 private fun LibSwitchRow(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
@@ -1152,7 +1112,9 @@ private fun LibSwitchRow(
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(text = title, color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-            Text(text = subtitle, color = TextSecondary, fontSize = 11.5.sp)
+            if (!subtitle.isNullOrBlank()) {
+                Text(text = subtitle, color = TextSecondary, fontSize = 11.5.sp)
+            }
         }
         Switch(
             checked = checked,

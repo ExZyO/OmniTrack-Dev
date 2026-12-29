@@ -473,8 +473,14 @@ fun ReaderTypographySheet(
                         }
 
                         val customFontContext = androidx.compose.ui.platform.LocalContext.current
+                        val cachedCustomFamilies = remember(settings.customFontFolderUri) {
+                            com.omnitrack.app.data.reader.CustomFontFolderLoader
+                                .getCachedFonts(settings.customFontFolderUri)
+                                .map { it.familyName }
+                                .distinct()
+                        }
                         val loadedCustomFamilies by androidx.compose.runtime.produceState(
-                            initialValue = emptyList<String>(),
+                            initialValue = cachedCustomFamilies,
                             key1 = settings.customFontFolderUri
                         ) {
                             value = if (settings.customFontFolderUri.isNullOrBlank()) {

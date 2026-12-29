@@ -3,9 +3,12 @@ package com.omnitrack.app.data.chimanew
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.reader.CustomFontFolderLoader
+import com.omnitrack.app.data.reader.ReadiumTransformConfig
+import com.omnitrack.app.data.reader.ReadiumXhtmlTransformer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChimanewMatchingSafetyTest {
@@ -79,5 +82,51 @@ class ChimanewMatchingSafetyTest {
         assertEquals("Bookerly", fam2)
         assertEquals(false, b2)
         assertEquals(false, i2)
+    }
+
+    @Test
+    fun chimanewOriginCountryDifferentiatesManhwaManhuaAndManga() {
+        assertEquals(
+            "KR",
+            ChimanewBridgeManager.inferChimanewOriginCountry(
+                title = "Solo Leveling",
+                sourceName = "Asura Scans",
+                categories = listOf("Reading"),
+                genres = listOf("Action", "Manhwa"),
+                coverUrl = null
+            )
+        )
+        assertEquals(
+            "CN",
+            ChimanewBridgeManager.inferChimanewOriginCountry(
+                title = "Martial Peak",
+                sourceName = "ManhuaPlus",
+                categories = listOf("Reading"),
+                genres = listOf("Action", "Manhua"),
+                coverUrl = null
+            )
+        )
+        assertEquals(
+            "JP",
+            ChimanewBridgeManager.inferChimanewOriginCountry(
+                title = "Vagabond",
+                sourceName = "MangaDex",
+                categories = listOf("Manga"),
+                genres = listOf("Seinen"),
+                coverUrl = null
+            )
+        )
+    }
+
+    @Test
+    fun readiumTransformerInjectsCustomUserFontWithImportantOverride() {
+        val sampleXhtml = "<html><head></head><body><p style=\"font-family:MinionPro\">Hello world</p></body></html>"
+        val customCss = "@font-face{font-family:\"OmniTrackUserFont\";src:url(\"data:font/ttf;base64,AAA=\");}"
+        val out = ReadiumXhtmlTransformer.transformXhtml(
+            sampleXhtml,
+            ReadiumTransformConfig(customFontFaceCss = customCss)
+        )
+        assertTrue(out.contains("@font-face{font-family:\"OmniTrackUserFont\""))
+        assertTrue(out.contains("font-family:\"OmniTrackUserFont\",serif !important"))
     }
 }
