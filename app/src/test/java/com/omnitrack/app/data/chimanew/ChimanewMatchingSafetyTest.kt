@@ -19,6 +19,7 @@ class ChimanewMatchingSafetyTest {
     ) = MediaItemEntity(
         id = id,
         title = title,
+        coverUrl = "",
         mediaType = MediaType.MANGA,
         anilistId = anilistId,
         malId = malId,
