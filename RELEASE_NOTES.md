@@ -4,6 +4,11 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Custom Fonts Manager (Multi-File Import, Single/Multi Remove & Disconnect Folder):**
+  - **Import One or Multiple Font Files Directly:** Added a dedicated **Custom Fonts** manager reachable from both **Reader Settings** and the in-reader **Typography & Reading** menu where you can pick one or many `.ttf` / `.otf` files straight from your phone (without needing to organize a dedicated folder) alongside linking or changing a Fonts Folder.
+  - **Remove One, Remove Multiple, or Remove All:** Remove any single custom font family (removing all of its Regular/Bold/Italic styles together), tap **Select** (or long-press a font) to remove multiple fonts at once, **Remove All**, or **Disconnect** a linked folder with confirmation — without ever touching your original files in Downloads or device storage.
+  - **Automatic Safe Fallback & Instant Reader Refresh:** Removing the font you are currently reading with automatically falls back to **Book** default, hidden linked-folder fonts can be restored in one tap, and adding or removing custom fonts updates both **Native** and **Readium** readers immediately.
+
 - **Chimanew Filter Icon & Yellow Active Highlight, Clean Decoded Synopses (No Raw HTML Codes), and Smoother Chimanew Sync:**
   - **Chimanew Filter Icon & Bright Yellow Active Indicator Everywhere:** Replaced filter icons across Library, Library Folders, Release Calendar, Local Book Picker, and Discover with Chimanew's 3-line filter icon and removed the gray square box behind the Library filter button — active filters now light the filter icon itself up in Chimanew's bright yellow so it stands out cleanly even on the black-and-white theme.
   - **Decoded HTML Entities Across All Synopses & Metadata:** Fixed raw codes like `&#xa0;` appearing in book synopses (such as *Red Rising*), metadata, comments, and local book tags — both newly fetched descriptions and already-saved synopses now display clean text immediately.
@@ -432,6 +437,11 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Unified Custom Fonts Manager — Multi-File Import, Batch Removal & Active-Font Fallback (`CustomFontFolderLoader`, `CustomFontsManagerSheet`, `CustomFontFolderLoaderTest`, `PreferenceManagerTypesLibraryAndReader`, `ReaderSettingsScreen`, `ReaderTypographySheet`, `OmniReaderScreen`, `ReadiumCanvasHost`, `MainActivity`):**
+  - Extended `CustomFontFolderLoader` with direct app-internal font imports (`filesDir/custom_fonts/imported/`), SFNT/OTF magic-byte + extension validation, reactive `changeVersion: StateFlow<Long>`, `CustomFontFamilyInfo` grouping, batch `removeFontFamilies`, `disconnectFontFolderCache`, and `resolveActiveFontAfterRemoval`.
+  - Added `hiddenCustomFontFamilies: Set<String>` to `ReaderThemeSettings` so removing linked-folder fonts hides them cleanly in-app without deleting external user files (with one-tap restore).
+  - Created `CustomFontsManagerSheet` (multi-select `.ttf`/`.otf` `OpenMultipleDocuments` import, link/change/disconnect folder, single-tap remove, long-press/Select multi-remove, Remove All with confirmation) wired into `ReaderSettingsScreen` and `ReaderTypographySheet` while preserving `wave1_reader_typography_oled.png` baseline parity, plus `CustomFontFolderLoaderTest` JVM tests.
 
 - **Chimanew Filter Icon + Active Yellow Tint, Universal HTML Entity Decoding & Chimanew Bridge Polish (`Color`, `HomeLibraryTabScaffold`, `LibraryGroupHeaderAndBody`, `ReleaseCalendarSheet`, `LocalBookPickerScreen`, `DiscoverSearchHeader`, `DiscoverEnhancements`, `HtmlEntityDecoder`, `HtmlEntityDecoderTest`, `OmniSearchRepository`, `RichTextFormatter`, `AniListMarkdownText`, `CommentRichContent`, `LocalEpubScannerEpubParsingAndFilenameHeuristics`, `ReaderBackupImporter`, `ChimanewBridgeSettingsScreen`, `ChimanewBridgeManager`, `GlobalSyncStatusManager`):**
   - Added `FilterActiveYellow = Color(0xFFFFEB3B)` matching Chimanew's `ColorScheme.active` dark-theme yellow (`Color(255, 235, 59)`), switched filter icons to `Icons.Outlined.FilterList`, removed the translucent square background on `HomeLibraryTabScaffold`'s filter button, and tinted active filter buttons in `FilterActiveYellow`.

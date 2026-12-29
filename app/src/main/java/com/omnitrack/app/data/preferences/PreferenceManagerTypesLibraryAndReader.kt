@@ -258,6 +258,7 @@ data class MediaCategoryPrefs(
 data class ReaderThemeSettings(
     val useEmbeddedFonts: Boolean = true,
     val customFontFolderUri: String? = null,
+    val hiddenCustomFontFamilies: Set<String> = emptySet(),
     val overrideFontName: String? = null,
     val bgColorHex: String = "#000000",
     val textColorHex: String = "#FFFFFF",

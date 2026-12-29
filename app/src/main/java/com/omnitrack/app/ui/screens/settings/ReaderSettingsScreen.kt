@@ -98,6 +98,7 @@ fun ReaderSettingsScreen(
     val ttsFilterRules by repository.observeReaderReplaceRulesForScope(ReaderTextReplacer.GLOBAL_SCOPE, isTtsFilter = true)
         .collectAsState(initial = emptyList())
     var showTtsCharFilters by remember { mutableStateOf(false) }
+    var showCustomFontsManager by remember { mutableStateOf(false) }
     var live by remember { mutableStateOf(savedSettings) }
     LaunchedEffect(savedSettings) { live = savedSettings }
 
@@ -106,18 +107,7 @@ fun ReaderSettingsScreen(
         scope.launch { prefManager.setReaderThemeSettings(next) }
     }
 
-    val customFontFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            commit(live.copy(customFontFolderUri = uri.toString()))
-            Toast.makeText(context, "Custom font folder saved", Toast.LENGTH_SHORT).show()
-        }
-    }
-
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -202,24 +192,23 @@ fun ReaderSettingsScreen(
                     }
                 }
             }
-            val cachedCustomFontFamilies = remember(live.customFontFolderUri) {
+            val customFontVersion by com.omnitrack.app.data.reader.CustomFontFolderLoader.changeVersion.collectAsState()
+            val cachedCustomFontFamilies = remember(live.customFontFolderUri, live.hiddenCustomFontFamilies, customFontVersion) {
                 com.omnitrack.app.data.reader.CustomFontFolderLoader
-                    .getCachedFonts(live.customFontFolderUri)
+                    .getCachedFonts(live.customFontFolderUri, live.hiddenCustomFontFamilies)
                     .map { it.familyName }
                     .distinct()
             }
             val loadedCustomFontFamilies by androidx.compose.runtime.produceState(
                 initialValue = cachedCustomFontFamilies,
-                key1 = live.customFontFolderUri
+                key1 = live.customFontFolderUri,
+                key2 = live.hiddenCustomFontFamilies,
+                key3 = customFontVersion
             ) {
-                value = if (live.customFontFolderUri.isNullOrBlank()) {
-                    emptyList()
-                } else {
-                    com.omnitrack.app.data.reader.CustomFontFolderLoader
-                        .loadCustomFontsFromFolder(context, live.customFontFolderUri)
-                        .map { it.familyName }
-                        .distinct()
-                }
+                value = com.omnitrack.app.data.reader.CustomFontFolderLoader
+                    .loadCustomFontsFromFolder(context, live.customFontFolderUri, live.hiddenCustomFontFamilies)
+                    .map { it.familyName }
+                    .distinct()
             }
             if (loadedCustomFontFamilies.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
@@ -255,24 +244,24 @@ fun ReaderSettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { customFontFolderLauncher.launch(null) }
+                    .clickable { showCustomFontsManager = true }
                     .padding(vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Custom Fonts Folder", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text("Custom Fonts (.ttf / .otf)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text(
                         text = when {
-                            live.customFontFolderUri.isNullOrBlank() -> "Pick a folder with .ttf or .otf font files"
-                            loadedCustomFontFamilies.isNotEmpty() -> "${loadedCustomFontFamilies.size} custom font(s) loaded"
-                            else -> "Custom font folder linked (no .ttf/.otf found yet)"
+                            loadedCustomFontFamilies.isNotEmpty() -> "${loadedCustomFontFamilies.size} custom font(s) installed \u00B7 Add or remove"
+                            !live.customFontFolderUri.isNullOrBlank() -> "Fonts folder linked (no .ttf/.otf found yet)"
+                            else -> "Import font files or link a folder"
                         },
                         color = TextSecondary,
                         fontSize = 11.5.sp
                     )
                 }
-                Text("Select", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                Text("Manage", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
             }
 
             val wholeSp = live.fontSizeSp.toInt().coerceIn(12, 42)
@@ -570,11 +559,20 @@ fun ReaderSettingsScreen(
         }
     }
 
+    if (showCustomFontsManager) {
+        com.omnitrack.app.ui.screens.reader.CustomFontsManagerSheet(
+            settings = live,
+            onCommitSettings = { next -> commit(next) },
+            onDismiss = { showCustomFontsManager = false }
+        )
+    }
+
     if (showTtsCharFilters) {
         ReaderTtsCharFiltersDialog(
             repository = repository,
             onDismiss = { showTtsCharFilters = false }
         )
+    }
     }
 }
 

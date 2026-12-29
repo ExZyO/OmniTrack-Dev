@@ -96,6 +96,8 @@ class MainActivity : FragmentActivity() {
         // Publication is reopened. Must be set before super.onCreate().
         supportFragmentManager.fragmentFactory =
             com.omnitrack.app.data.reader.ReadiumEpubEngine.createDummyNavigatorFactory()
+        // OS splash (real logo on black) hands off to OmniStartupSplashOverlay on first frame.
+        androidx.core.splashscreen.SplashScreen.installSplashScreen(this)
         super.onCreate(savedInstanceState)
         // Immediately detach any process-death-restored dummy Readium fragments BEFORE
         // Activity.onStart() runs performActivityCreated() on their restored child fragments,
@@ -293,10 +295,12 @@ class MainActivity : FragmentActivity() {
             launch { runCatching { com.omnitrack.app.ui.components.CoverGlowCache.awaitHydrated(applicationContext) } }
             launch {
                 runCatching {
-                    val customUri = app.preferenceManager.readerThemeSettings.firstOrNull()?.customFontFolderUri
-                    if (!customUri.isNullOrBlank()) {
-                        com.omnitrack.app.data.reader.CustomFontFolderLoader.loadCustomFontsFromFolder(applicationContext, customUri)
-                    }
+                    val readerTheme = app.preferenceManager.readerThemeSettings.firstOrNull()
+                    com.omnitrack.app.data.reader.CustomFontFolderLoader.loadCustomFontsFromFolder(
+                        applicationContext,
+                        readerTheme?.customFontFolderUri,
+                        readerTheme?.hiddenCustomFontFamilies.orEmpty()
+                    )
                 }
             }
             launch {

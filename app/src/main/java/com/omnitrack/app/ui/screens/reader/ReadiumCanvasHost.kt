@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -1640,6 +1641,7 @@ fun ReadiumCanvasHost(
     val rulesFingerprint = remember(compiledReplaceRules) {
         ReaderTextReplacer.computeRulesFingerprint(compiledReplaceRules)
     }
+    val customFontVersion by com.omnitrack.app.data.reader.CustomFontFolderLoader.changeVersion.collectAsState()
     // Cinematic: every layer transparent so the cover backdrop shows.
     val containerBgArgb = if (effectiveBg.alpha > 0f) {
         effectiveBg.toArgb()
@@ -1954,6 +1956,8 @@ fun ReadiumCanvasHost(
         settings.italicBody,
         settings.overrideFontName,
         settings.customFontFolderUri,
+        settings.hiddenCustomFontFamilies,
+        customFontVersion,
         effectiveBg.alpha == 0f,
         rulesFingerprint
     ) {
@@ -1993,7 +1997,8 @@ fun ReadiumCanvasHost(
         val customFontCss = com.omnitrack.app.data.reader.CustomFontFolderLoader.buildReadiumFontFaceCss(
             context = appContext,
             folderUriStr = currentSettings.customFontFolderUri,
-            selectedFontName = currentSettings.overrideFontName
+            selectedFontName = currentSettings.overrideFontName,
+            hiddenFamilies = currentSettings.hiddenCustomFontFamilies
         )
         val transformConfig = ReadiumTransformConfig(
             replaceRules = rulesState.value,

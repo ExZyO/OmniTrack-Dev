@@ -460,13 +460,20 @@ fun OmniReaderScreen(
             userOverrodeBodyFont = liveReaderSettings.overrideFontName in setOf("SERIF", "SANS", "MONOSPACE")
         )
     }
+    val customFontVersion by com.omnitrack.app.data.reader.CustomFontFolderLoader.changeVersion.collectAsState()
     val customFontsState by produceState(
-        initialValue = com.omnitrack.app.data.reader.CustomFontFolderLoader.getCachedFonts(liveReaderSettings.customFontFolderUri),
-        key1 = liveReaderSettings.customFontFolderUri
+        initialValue = com.omnitrack.app.data.reader.CustomFontFolderLoader.getCachedFonts(
+            liveReaderSettings.customFontFolderUri,
+            liveReaderSettings.hiddenCustomFontFamilies
+        ),
+        key1 = liveReaderSettings.customFontFolderUri,
+        key2 = liveReaderSettings.hiddenCustomFontFamilies,
+        key3 = customFontVersion
     ) {
         value = com.omnitrack.app.data.reader.CustomFontFolderLoader.loadCustomFontsFromFolder(
             context = context,
-            folderUriStr = liveReaderSettings.customFontFolderUri
+            folderUriStr = liveReaderSettings.customFontFolderUri,
+            hiddenFamilies = liveReaderSettings.hiddenCustomFontFamilies
         )
     }
     // Offload embedded & custom font File.exists()/length() checks onto Dispatchers.IO so composition

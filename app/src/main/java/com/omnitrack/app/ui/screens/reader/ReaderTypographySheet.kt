@@ -33,6 +33,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,6 +85,7 @@ fun ReaderTypographySheet(
     val accent = AccentGold
     val latestDraft = remember { arrayOf(settings) }
     latestDraft[0] = settings
+    var showCustomFontsManager by remember { mutableStateOf(false) }
 
     var activeDraggingSlider by remember { mutableStateOf<String?>(null) }
     val isDraggingAny = activeDraggingSlider != null
@@ -474,24 +476,27 @@ fun ReaderTypographySheet(
                         }
 
                         val customFontContext = androidx.compose.ui.platform.LocalContext.current
-                        val cachedCustomFamilies = remember(settings.customFontFolderUri) {
+                        val customFontVersion by com.omnitrack.app.data.reader.CustomFontFolderLoader.changeVersion.collectAsState()
+                        val cachedCustomFamilies = remember(settings.customFontFolderUri, settings.hiddenCustomFontFamilies, customFontVersion) {
                             com.omnitrack.app.data.reader.CustomFontFolderLoader
-                                .getCachedFonts(settings.customFontFolderUri)
+                                .getCachedFonts(settings.customFontFolderUri, settings.hiddenCustomFontFamilies)
                                 .map { it.familyName }
                                 .distinct()
                         }
                         val loadedCustomFamilies by androidx.compose.runtime.produceState(
                             initialValue = cachedCustomFamilies,
-                            key1 = settings.customFontFolderUri
+                            key1 = settings.customFontFolderUri,
+                            key2 = settings.hiddenCustomFontFamilies,
+                            key3 = customFontVersion
                         ) {
-                            value = if (settings.customFontFolderUri.isNullOrBlank()) {
-                                emptyList()
-                            } else {
-                                com.omnitrack.app.data.reader.CustomFontFolderLoader
-                                    .loadCustomFontsFromFolder(customFontContext, settings.customFontFolderUri)
-                                    .map { it.familyName }
-                                    .distinct()
-                            }
+                            value = com.omnitrack.app.data.reader.CustomFontFolderLoader
+                                .loadCustomFontsFromFolder(
+                                    customFontContext,
+                                    settings.customFontFolderUri,
+                                    settings.hiddenCustomFontFamilies
+                                )
+                                .map { it.familyName }
+                                .distinct()
                         }
                         if (loadedCustomFamilies.isNotEmpty()) {
                             Row(
@@ -515,33 +520,38 @@ fun ReaderTypographySheet(
                             }
                         }
 
+                        val hasAnyCustomFonts = loadedCustomFamilies.isNotEmpty() || !settings.customFontFolderUri.isNullOrBlank()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onPickCustomFontFolder() }
+                                .clickable { showCustomFontsManager = true }
                                 .padding(vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                                 Text(
-                                    text = if (settings.customFontFolderUri.isNullOrBlank()) {
-                                        "Custom Font Folder (.ttf / .otf)"
-                                    } else {
-                                        "Custom Font Folder Connected"
+                                    text = when {
+                                        loadedCustomFamilies.isNotEmpty() -> "Custom Fonts (${loadedCustomFamilies.size})"
+                                        !settings.customFontFolderUri.isNullOrBlank() -> "Custom Font Folder Connected"
+                                        else -> "Custom Font Folder (.ttf / .otf)"
                                     },
                                     color = TextPrimary,
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Medium
                                 )
                                 Text(
-                                    text = "Tap to select or change your fonts folder",
+                                    text = if (hasAnyCustomFonts) {
+                                        "Import .ttf / .otf files, link a folder, or remove fonts"
+                                    } else {
+                                        "Tap to select or change your fonts folder"
+                                    },
                                     color = TextSecondary.copy(alpha = 0.6f),
                                     fontSize = 11.5.sp
                                 )
                             }
                             Text(
-                                text = if (settings.customFontFolderUri.isNullOrBlank()) "Pick" else "Change",
+                                text = if (hasAnyCustomFonts) "Manage" else "Pick",
                                 color = accent,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -666,6 +676,17 @@ fun ReaderTypographySheet(
                 }
             }
             innerContent()
+        }
+
+        if (showCustomFontsManager) {
+            CustomFontsManagerSheet(
+                settings = settings,
+                onCommitSettings = { next ->
+                    onUpdateSettings(next)
+                    onCommitSettings(next)
+                },
+                onDismiss = { showCustomFontsManager = false }
+            )
         }
     }
 }

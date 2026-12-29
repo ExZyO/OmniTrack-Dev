@@ -1,0 +1,38 @@
+{
+  "buildFiles": [
+    "C:\\Users\\M7 Surface\\Documents\\Antigravity\\Tracker\\app\\src\\main\\cpp\\CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "C:\\Users\\M7 Surface\\AppData\\Local\\Android\\Sdk\\cmake\\3.22.1\\bin\\ninja.exe",
+      "-C",
+      "C:\\Users\\M7 Surface\\Documents\\Antigravity\\Tracker\\app\\.cxx\\Debug\\4v3f5h6n\\arm64-v8a",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "C:\\Users\\M7 Surface\\AppData\\Local\\Android\\Sdk\\cmake\\3.22.1\\bin\\ninja.exe",
+    "-C",
+    "C:\\Users\\M7 Surface\\Documents\\Antigravity\\Tracker\\app\\.cxx\\Debug\\4v3f5h6n\\arm64-v8a",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "omnitrack_search::@6890427a1f51a3e7e1df": {
+      "toolchain": "toolchain",
+      "abi": "arm64-v8a",
+      "artifactName": "omnitrack_search",
+      "output": "C:\\Users\\M7 Surface\\Documents\\Antigravity\\Tracker\\app\\build\\intermediates\\cxx\\Debug\\4v3f5h6n\\obj\\arm64-v8a\\libomnitrack_search.so",
+      "runtimeFiles": []
+    }
+  },
+  "toolchains": {
+    "toolchain": {
+      "cCompilerExecutable": "C:\\Users\\M7 Surface\\AppData\\Local\\Android\\Sdk\\ndk\\27.0.12077973\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\clang.exe",
+      "cppCompilerExecutable": "C:\\Users\\M7 Surface\\AppData\\Local\\Android\\Sdk\\ndk\\27.0.12077973\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\clang++.exe"
+    }
+  },
+  "cFileExtensions": [],
+  "cppFileExtensions": [
+    "cpp"
+  ]
+}
