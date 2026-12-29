@@ -2,6 +2,7 @@ package com.omnitrack.app.ui.screens.settings
 
 import com.omnitrack.app.ui.components.safeSheetInsets
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -163,6 +164,7 @@ fun ManageCategoriesScreen(
     }
 
     val lazyListState = rememberLazyListState()
+    val groupsListState = rememberLazyListState()
     val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
         val fromIdx = currentCategories.indexOfFirst { it.id == from.key }
         val toIdx = currentCategories.indexOfFirst { it.id == to.key }
@@ -180,6 +182,11 @@ fun ManageCategoriesScreen(
             }
         }
         counts
+    }
+
+    BackHandler(enabled = isBulkSelectMode) {
+        isBulkSelectMode = false
+        selectedCategoryIds = emptySet()
     }
 
     Column(
@@ -270,6 +277,7 @@ fun ManageCategoriesScreen(
                                     coroutineScope.launch {
                                         val persisted = sorted.mapIndexed { order, c -> c.copy(orderIndex = order) }
                                         repository.insertAllCategories(persisted)
+                                        lazyListState.scrollToItem(0)
                                         Toast.makeText(context, "Sorted categories A–Z", Toast.LENGTH_SHORT).show()
                                     }
                                 }
@@ -322,6 +330,7 @@ fun ManageCategoriesScreen(
                             .clip(RoundedCornerShape(6.dp))
                             .clickable {
                                 sortGroupsAZ = !sortGroupsAZ
+                                coroutineScope.launch { groupsListState.scrollToItem(0) }
                                 Toast.makeText(
                                     context,
                                     if (sortGroupsAZ) "Sorting folders A–Z" else "Sorting folders by recent",
@@ -404,6 +413,7 @@ fun ManageCategoriesScreen(
                 groups = dbGroups,
                 memberships = dbGroupMemberships,
                 sortAZ = sortGroupsAZ,
+                listState = groupsListState,
                 showNewInput = showNewGroupInput,
                 newGroupName = newGroupName,
                 onNewGroupNameChange = { newGroupName = it },

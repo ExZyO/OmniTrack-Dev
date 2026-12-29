@@ -176,7 +176,7 @@ internal fun computeLibraryTabItems(
         if (tab.statusFilter != null && tab.statusFilter != TrackingStatus.ALL && item.status != tab.statusFilter) {
             return@filter false
         }
-        if (selectedStatus != TrackingStatus.ALL && item.status != selectedStatus) return@filter false
+        if (tab.statusFilter == null && selectedStatus != TrackingStatus.ALL && item.status != selectedStatus) return@filter false
 
         val isStarted = item.currentProgress > 0.0 || item.playtimeHours > 0.0 || item.status == TrackingStatus.IN_PROGRESS
         when (libSettings.filterStarted) {

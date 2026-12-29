@@ -184,19 +184,23 @@ internal fun DetailViewModel.initDetailViewModel() {
         }
     }
     val active = ActiveSiblingHolder.activeSiblingIds
-    if (active.isNotEmpty()) {
+    if (mediaId <= 0L) {
+        // Ephemeral previews (Discover, Search, Calendar, Related links) must never inherit
+        // stale sibling lists from a previously opened Library tab or Group.
+        ActiveSiblingHolder.clear()
+        _stableSiblingIds.value = emptyList()
+        _previousItem.value = null
+        _nextItem.value = null
+    } else if (active.isNotEmpty() && mediaId in active) {
         _stableSiblingIds.value = active
-        if (mediaId > 0L) {
-            updateSiblings(mediaId)
-        }
-    } else if (mediaId > 0L) {
-        viewModelScope.launch {
-            val all = repository.getAllMedia().firstOrNull()?.map { it.id }.orEmpty()
-            if (_stableSiblingIds.value.isEmpty() && all.isNotEmpty()) {
-                _stableSiblingIds.value = all
-                updateSiblings(mediaId)
-            }
-        }
+        updateSiblings(mediaId)
+    } else {
+        // ActiveSiblingHolder did not contain this entry (stale from another surface) — clear it
+        // rather than binding unrelated previous/next entries.
+        ActiveSiblingHolder.clear()
+        _stableSiblingIds.value = emptyList()
+        _previousItem.value = null
+        _nextItem.value = null
     }
 
     // 0ms Synchronous Cache Hit: populate seasons and episodes at millisecond 0!

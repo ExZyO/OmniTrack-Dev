@@ -390,12 +390,11 @@ internal fun DetailViewModel.navigateToSibling(targetId: Long, immediate: MediaI
 }
 
 fun DetailViewModel.navigateToPrevious(): Boolean {
-    val siblings = _stableSiblingIds.value.ifEmpty {
-        ActiveSiblingHolder.activeSiblingIds
-    }
-    if (siblings.isEmpty()) return false
+    val siblings = _stableSiblingIds.value
+    if (siblings.size <= 1) return false
     val currentId = _mediaId.value
     val currentIndex = siblings.indexOf(currentId)
+    if (currentIndex < 0) return false
     val prevIndex = if (currentIndex > 0) currentIndex - 1 else siblings.size - 1
     val prevId = siblings[prevIndex]
     if (prevId == currentId) return false
@@ -403,12 +402,11 @@ fun DetailViewModel.navigateToPrevious(): Boolean {
 }
 
 fun DetailViewModel.navigateToNext(): Boolean {
-    val siblings = _stableSiblingIds.value.ifEmpty {
-        ActiveSiblingHolder.activeSiblingIds
-    }
-    if (siblings.isEmpty()) return false
+    val siblings = _stableSiblingIds.value
+    if (siblings.size <= 1) return false
     val currentId = _mediaId.value
     val currentIndex = siblings.indexOf(currentId)
+    if (currentIndex < 0) return false
     val nextIndex = if (currentIndex in 0 until siblings.size - 1) currentIndex + 1 else 0
     val nextId = siblings[nextIndex]
     if (nextId == currentId) return false

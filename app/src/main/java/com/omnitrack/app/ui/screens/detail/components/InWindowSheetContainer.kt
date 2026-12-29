@@ -1,5 +1,6 @@
 package com.omnitrack.app.ui.screens.detail.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -176,6 +177,8 @@ fun InWindowBottomSheet(
     val handleDismissPx = remember(handleDensity) { with(handleDensity) { 68.dp.toPx() } }
     val handleFlickPx = remember(handleDensity) { with(handleDensity) { 340.dp.toPx() } }
     val handleDragAnim = remember { Animatable(0f) }
+
+    BackHandler(enabled = true) { onDismiss() }
 
     Box(modifier = modifier.fillMaxSize()) {
         // Translucent backdrop scrim

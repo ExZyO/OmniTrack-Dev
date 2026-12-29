@@ -353,6 +353,7 @@ fun OmniTrackNavigation(
                 onBack = { navController.popBackStack() },
                 onRefresh = { calendarHomeViewModel.loadReleaseCalendar(force = true) },
                 onLoadMonthWindow = { calendarHomeViewModel.loadReleaseCalendar(force = false, daysAhead = 35) },
+                calendarUiState = calendarHomeViewModel.releaseCalendarUiState,
                 onOpenLocalMedia = { localId ->
                     navigateDebounced(Routes.detail(localId))
                 },

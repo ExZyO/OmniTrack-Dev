@@ -58,6 +58,7 @@ import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.preferences.BannerSizing
 import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.ui.components.CoverArtworkCacheKeys
+import com.omnitrack.app.ui.components.featherArtwork
 import com.omnitrack.app.ui.components.focusedAlignment
 import com.omnitrack.app.ui.components.rememberBackdropFocusState
 import com.omnitrack.app.ui.components.revealAlpha
@@ -358,65 +359,70 @@ internal fun DetailHeroHeaderSection(
                         .clipToBounds(),
                     contentAlignment = Alignment.BottomCenter
                 ) {
-                    key(backdropTargetUrl) {
-                    AsyncImage(
-                        model = bannerRequest,
-                        contentDescription = item.title,
-                        alignment = effectiveBannerAlignment,
-                        onSuccess = { state ->
-                        CoverArtworkCacheKeys.recordSlotKey(backdropTargetUrl, state.result.memoryCacheKey)
-                        if (!hasManualFraming) focusState.onImageLoaded(state.result.image)
-                    },
-                        onError = { focusState.onImageFailed() },
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer {
-                                val fx = item.bannerFocalX.coerceIn(-1f, 1f)
-                                val fy = item.bannerFocalY.coerceIn(-1f, 1f)
-                                val effZoom = item.bannerZoom.coerceIn(1f, 2.5f) * 1.08f
-                                val focusAlpha = if (hasManualFraming) 1f else focusState.revealAlpha
-                                if (animateOnScroll) {
-                                    val sPx = scrollOffsetPx()
-                                    val stretch = stretchPx().coerceAtLeast(0f)
-                                    val stretchZoom = 1f + stretch / size.height.coerceAtLeast(1f)
-                                    val scrollScale = heroScrollBackdropScale(sPx)
-                                    val totalZoom = effZoom * stretchZoom * scrollScale
-                                    if (stretch > 0f) {
-                                        transformOrigin = TransformOrigin(0.5f, 0f)
+                            .featherArtwork(startYRatio = 0.44f)
+                    ) {
+                        key(backdropTargetUrl) {
+                        AsyncImage(
+                            model = bannerRequest,
+                            contentDescription = item.title,
+                            alignment = effectiveBannerAlignment,
+                            onSuccess = { state ->
+                            CoverArtworkCacheKeys.recordSlotKey(backdropTargetUrl, state.result.memoryCacheKey)
+                            if (!hasManualFraming) focusState.onImageLoaded(state.result.image)
+                        },
+                            onError = { focusState.onImageFailed() },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val fx = item.bannerFocalX.coerceIn(-1f, 1f)
+                                    val fy = item.bannerFocalY.coerceIn(-1f, 1f)
+                                    val effZoom = item.bannerZoom.coerceIn(1f, 2.5f) * 1.08f
+                                    val focusAlpha = if (hasManualFraming) 1f else focusState.revealAlpha
+                                    if (animateOnScroll) {
+                                        val sPx = scrollOffsetPx()
+                                        val stretch = stretchPx().coerceAtLeast(0f)
+                                        val stretchZoom = 1f + stretch / size.height.coerceAtLeast(1f)
+                                        val scrollScale = heroScrollBackdropScale(sPx)
+                                        val totalZoom = effZoom * stretchZoom * scrollScale
+                                        if (stretch > 0f) {
+                                            transformOrigin = TransformOrigin(0.5f, 0f)
+                                        }
+                                        scaleX = totalZoom
+                                        scaleY = totalZoom
+                                        translationX = -fx * size.width * (effZoom - 1f) * 0.5f
+                                        translationY = -fy * size.height * (effZoom - 1f) * 0.5f + sPx * 0.50f
+                                        alpha = heroScrollBackdropAlpha(sPx, size.height) * focusAlpha
+                                    } else {
+                                        scaleX = effZoom
+                                        scaleY = effZoom
+                                        translationX = -fx * size.width * (effZoom - 1f) * 0.5f
+                                        translationY = -fy * size.height * (effZoom - 1f) * 0.5f
+                                        alpha = focusAlpha
                                     }
-                                    scaleX = totalZoom
-                                    scaleY = totalZoom
-                                    translationX = -fx * size.width * (effZoom - 1f) * 0.5f
-                                    translationY = -fy * size.height * (effZoom - 1f) * 0.5f + sPx * 0.50f
-                                    alpha = heroScrollBackdropAlpha(sPx, size.height) * focusAlpha
-                                } else {
-                                    scaleX = effZoom
-                                    scaleY = effZoom
-                                    translationX = -fx * size.width * (effZoom - 1f) * 0.5f
-                                    translationY = -fy * size.height * (effZoom - 1f) * 0.5f
-                                    alpha = focusAlpha
                                 }
-                            }
-                            .then(if (bannerBlurDp > 0) Modifier.blur(bannerBlurDp.dp) else Modifier),
-                        contentScale = ContentScale.Crop
-                    )
+                                .then(if (bannerBlurDp > 0) Modifier.blur(bannerBlurDp.dp) else Modifier),
+                            contentScale = ContentScale.Crop
+                        )
+                        }
                     }
-                    // 1:1 Nuvio Mobile 7-stop cinematic bottom gradient scrim
+                    // Soft readability scrim behind title/logo that tapers back to transparent
+                    // at the bottom edge so it never creates a hard seam on OLED or blurred backdrops.
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(300.dp)
+                            .height(220.dp)
                             .align(Alignment.BottomCenter)
                             .background(
                                 Brush.verticalGradient(
                                     colorStops = arrayOf(
                                         0.00f to Color.Transparent,
-                                        0.16f to AmoledBlack.copy(alpha = 0.04f),
-                                        0.32f to AmoledBlack.copy(alpha = 0.14f),
-                                        0.50f to AmoledBlack.copy(alpha = 0.34f),
-                                        0.68f to AmoledBlack.copy(alpha = 0.62f),
-                                        0.84f to AmoledBlack.copy(alpha = 0.84f),
-                                        1.00f to AmoledBlack
+                                        0.38f to AmoledBlack.copy(alpha = 0.28f),
+                                        0.72f to AmoledBlack.copy(alpha = 0.42f),
+                                        0.92f to AmoledBlack.copy(alpha = 0.16f),
+                                        1.00f to Color.Transparent
                                     )
                                 )
                             )

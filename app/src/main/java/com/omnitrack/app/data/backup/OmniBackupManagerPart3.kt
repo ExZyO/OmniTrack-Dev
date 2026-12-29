@@ -35,13 +35,14 @@ internal data class RestoreArchiveContents(
     val manifestBytes: ByteArray?,
     val prefsBytes: ByteArray?,
     val tokensBytes: ByteArray?,
-    val restoredArtworkCount: Int,
-    val restoredCustomArtworkByArchiveName: HashMap<String, File>,
+    val stagedFilesDir: File?,
     val tempRestoreDbFile: File?,
     val restoreDbSha256: String?,
     val customDir: File,
     val epubCoverDir: File,
-    val readerNoteImagesDir: File
+    val audiobookCoverDir: File,
+    val readerNoteImagesDir: File,
+    val cacheDir: File
 )
 
 internal fun OmniBackupManager.restoreReadArchiveImpl(
@@ -57,27 +58,27 @@ internal fun OmniBackupManager.restoreReadArchiveImpl(
     var manifestBytes: ByteArray? = null
     var prefsBytes: ByteArray? = null
     var tokensBytes: ByteArray? = null
-    var restoredArtworkCount = 0
-    val restoredCustomArtworkByArchiveName = HashMap<String, File>()
+    var stagedArtworkCount = 0
     val customDir = coverCache.customCoverDir
     val epubCoverDir = File(context.filesDir, "covers/epub")
+    val audiobookCoverDir = File(context.filesDir, "covers/audiobooks")
     val readerNoteImagesDir = File(context.filesDir, "reader_note_images")
     val cacheDir = coverCache.cacheDir
-    if (options.includeCustomArtwork) {
-        if (!customDir.exists()) customDir.mkdirs()
-        if (!epubCoverDir.exists()) epubCoverDir.mkdirs()
-    }
-    if (options.includeSubEntries || options.includeCustomArtwork) {
-        if (!readerNoteImagesDir.exists()) readerNoteImagesDir.mkdirs()
-    }
-    if (options.includeCachedCovers && !cacheDir.exists()) {
-        cacheDir.mkdirs()
-    }
+    // Stage extracted artwork and sidecars inside a temporary directory first so a
+    // wrong password, bad checksum, or aborted restore never mutates live app files.
+    val stagingDir = File(context.cacheDir, "omnitrack_restore_stage_${UUID.randomUUID()}")
+    val stagedCustomDir = File(stagingDir, "custom")
+    val stagedEpubDir = File(stagingDir, "epub")
+    val stagedAudiobookDir = File(stagingDir, "audiobooks")
+    val stagedNoteImagesDir = File(stagingDir, "note_images")
+    val stagedCacheDir = File(stagingDir, "cache")
+    val stagedSidecarsDir = File(stagingDir, "sidecars")
 
     try {
     ZipInputStream(BufferedInputStream(inputStream)).use { zipIn ->
         val copyBuf = ByteArray(16384)
         fun writeStreamToFile(target: File) {
+            target.parentFile?.mkdirs()
             FileOutputStream(target).use { fos ->
                 while (true) {
                     val r = zipIn.read(copyBuf)
@@ -119,14 +120,8 @@ internal fun OmniBackupManager.restoreReadArchiveImpl(
                     if (options.includeCustomArtwork) {
                         val fileName = File(name.substringAfter("artwork/custom/")).name
                         if (fileName.isNotBlank()) {
-                            val requested = File(customDir, fileName)
-                            val target = if (restoreMode == BackupRestoreMode.MERGE && requested.exists()) {
-                                val ext = requested.extension.takeIf { it.isNotBlank() }?.let { ".$it" }.orEmpty()
-                                File(customDir, "${requested.nameWithoutExtension}_restore_${System.currentTimeMillis()}$ext")
-                            } else requested
-                            writeStreamToFile(target)
-                            restoredCustomArtworkByArchiveName[fileName] = target
-                            restoredArtworkCount++
+                            writeStreamToFile(File(stagedCustomDir, fileName))
+                            stagedArtworkCount++
                         }
                     }
                 }
@@ -134,10 +129,17 @@ internal fun OmniBackupManager.restoreReadArchiveImpl(
                     if (options.includeCustomArtwork) {
                         val fileName = File(name.substringAfter("artwork/epub/")).name
                         if (fileName.isNotBlank()) {
-                            val target = File(epubCoverDir, fileName)
-                            if (restoreMode == BackupRestoreMode.REPLACE || !target.exists()) writeStreamToFile(target)
-                            else while (zipIn.read(copyBuf) > 0) { /* preserve existing file */ }
-                            restoredArtworkCount++
+                            writeStreamToFile(File(stagedEpubDir, fileName))
+                            stagedArtworkCount++
+                        }
+                    }
+                }
+                name.contains("artwork/audiobooks/") && !entry.isDirectory -> {
+                    if (options.includeCustomArtwork) {
+                        val fileName = File(name.substringAfter("artwork/audiobooks/")).name
+                        if (fileName.isNotBlank()) {
+                            writeStreamToFile(File(stagedAudiobookDir, fileName))
+                            stagedArtworkCount++
                         }
                     }
                 }
@@ -145,10 +147,8 @@ internal fun OmniBackupManager.restoreReadArchiveImpl(
                     if (options.includeSubEntries || options.includeCustomArtwork) {
                         val fileName = File(name.substringAfter("reader_note_images/")).name
                         if (fileName.isNotBlank()) {
-                            val target = File(readerNoteImagesDir, fileName)
-                            if (restoreMode == BackupRestoreMode.REPLACE || !target.exists()) writeStreamToFile(target)
-                            else while (zipIn.read(copyBuf) > 0) { /* preserve existing file */ }
-                            restoredArtworkCount++
+                            writeStreamToFile(File(stagedNoteImagesDir, fileName))
+                            stagedArtworkCount++
                         }
                     }
                 }
@@ -156,12 +156,10 @@ internal fun OmniBackupManager.restoreReadArchiveImpl(
                     if (options.includeCachedCovers) {
                         val fileName = File(name.substringAfter("artwork/cache/")).name
                         if (fileName.isNotBlank()) {
-                            val target = File(cacheDir, fileName)
-                            if (restoreMode == BackupRestoreMode.REPLACE || !target.exists()) writeStreamToFile(target)
-                            else while (zipIn.read(copyBuf) > 0) { /* preserve existing file */ }
-                            restoredArtworkCount++
-                            if (restoredArtworkCount % 128 == 0) {
-                                onProgress?.invoke("Restoring artwork ($restoredArtworkCount)…", 0.35f)
+                            writeStreamToFile(File(stagedCacheDir, fileName))
+                            stagedArtworkCount++
+                            if (stagedArtworkCount % 128 == 0) {
+                                onProgress?.invoke("Staging artwork ($stagedArtworkCount)…", 0.35f)
                             }
                         }
                     }
@@ -170,7 +168,7 @@ internal fun OmniBackupManager.restoreReadArchiveImpl(
                     if (options.includeSettings) {
                         val fileName = File(name.substringAfter("sidecars/")).name
                         if (fileName == "chimanew_duplicates_cache.json" || fileName == "moon_shelf_books.json") {
-                            runCatching { writeStreamToFile(File(context.filesDir, fileName)) }
+                            runCatching { writeStreamToFile(File(stagedSidecarsDir, fileName)) }
                         }
                     }
                 }
@@ -181,19 +179,21 @@ internal fun OmniBackupManager.restoreReadArchiveImpl(
     }
     } catch (t: Throwable) {
         runCatching { tempRestoreDbFile?.delete() }
+        runCatching { stagingDir.deleteRecursively() }
         throw t
     }
     return RestoreArchiveContents(
         manifestBytes = manifestBytes,
         prefsBytes = prefsBytes,
         tokensBytes = tokensBytes,
-        restoredArtworkCount = restoredArtworkCount,
-        restoredCustomArtworkByArchiveName = restoredCustomArtworkByArchiveName,
+        stagedFilesDir = stagingDir.takeIf { it.exists() },
         tempRestoreDbFile = tempRestoreDbFile,
         restoreDbSha256 = restoreDbSha256,
         customDir = customDir,
         epubCoverDir = epubCoverDir,
-        readerNoteImagesDir = readerNoteImagesDir
+        audiobookCoverDir = audiobookCoverDir,
+        readerNoteImagesDir = readerNoteImagesDir,
+        cacheDir = cacheDir
     )
 }
 
@@ -304,7 +304,8 @@ internal suspend fun OmniBackupManager.restoreRemapLocalArtworkImpl(
     restoredCustomArtworkByArchiveName: HashMap<String, File>,
     restoreMode: BackupRestoreMode,
     customDir: File,
-    epubCoverDir: File
+    epubCoverDir: File,
+    audiobookCoverDir: File
 ) {
     fun remapOrClearLocalArt(rawPath: String?, targetMediaId: Long? = null): String? {
         val raw = rawPath?.trim()?.takeIf { it.isNotBlank() } ?: return rawPath
@@ -349,8 +350,12 @@ internal suspend fun OmniBackupManager.restoreRemapLocalArtworkImpl(
             return customCandidate.absolutePath
         }
         val epubCandidate = File(epubCoverDir, existing.name)
-        return if (epubCandidate.exists() && epubCandidate.length() > 0L) {
-            epubCandidate.absolutePath
+        if (epubCandidate.exists() && epubCandidate.length() > 0L) {
+            return epubCandidate.absolutePath
+        }
+        val audioCandidate = File(audiobookCoverDir, existing.name)
+        return if (audioCandidate.exists() && audioCandidate.length() > 0L) {
+            audioCandidate.absolutePath
         } else {
             null
         }
@@ -386,6 +391,13 @@ internal suspend fun OmniBackupManager.restoreRemapLocalArtworkImpl(
     }
     if (remappedEpubs.isNotEmpty()) {
         database.localEpubDao().upsertAll(remappedEpubs)
+    }
+    val remappedAudiobooks = database.localAudiobookDao().getAllOnce().mapNotNull { ab ->
+        val nextPath = remapOrClearLocalArt(ab.coverPath, ab.mediaId)
+        if (nextPath != ab.coverPath) ab.copy(coverPath = nextPath) else null
+    }
+    if (remappedAudiobooks.isNotEmpty()) {
+        database.localAudiobookDao().upsertAll(remappedAudiobooks)
     }
     com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(null)
 }
@@ -424,12 +436,34 @@ internal suspend fun OmniBackupManager.restorePendingRelinkImpl(
     }
 }
 
+internal fun OmniBackupManager.prevalidateRestoredCredentialsImpl(
+    options: BackupModuleOptions,
+    tokensBytes: ByteArray?,
+    credentialsPassword: String?
+): Map<String, String>? {
+    if (!options.includeCredentials || tokensBytes == null) return null
+    val tokensDump = runCatching {
+        json.decodeFromString<OmniTrackerTokensDump>(String(tokensBytes, StandardCharsets.UTF_8))
+    }.getOrNull() ?: return null
+    val v2Payload = tokensDump.takeIf { it.formatVersion == 2 }?.encryptedPayload
+    if (v2Payload.isNullOrBlank()) return null
+    val pw = credentialsPassword?.trim().orEmpty()
+    if (pw.isBlank()) {
+        throw IllegalArgumentException("Enter the backup password to decrypt credentials")
+    }
+    val decryptedJson = TrackerTokenManager.decryptWithPassword(v2Payload, pw.toCharArray())
+        ?: throw IllegalArgumentException("Incorrect backup password — could not decrypt credentials")
+    return json.decodeFromString<Map<String, String>>(decryptedJson)
+}
+
 internal suspend fun OmniBackupManager.restorePrefsAndCredentialsImpl(
     context: Context,
     options: BackupModuleOptions,
+    restoreMode: BackupRestoreMode,
     prefsBytes: ByteArray?,
     tokensBytes: ByteArray?,
-    credentialsPassword: String?
+    credentialsPassword: String?,
+    prevalidatedV2Credentials: Map<String, String>? = null
 ): Pair<Boolean, Boolean> {
     val prefsDump = if (prefsBytes != null) {
         runCatching {
@@ -481,9 +515,11 @@ internal suspend fun OmniBackupManager.restorePrefsAndCredentialsImpl(
 
         context.dataStore.edit { prefs ->
             if (options.includeSettings && prefsDump != null) {
-                prefs.asMap().keys.toList().forEach { k ->
-                    if (!isSensitiveCredentialKey(k.name)) {
-                        prefs.remove(k)
+                if (restoreMode == BackupRestoreMode.REPLACE) {
+                    prefs.asMap().keys.toList().forEach { k ->
+                        if (!isSensitiveCredentialKey(k.name)) {
+                            prefs.remove(k)
+                        }
                     }
                 }
                 if (prefsDump.typedEntries.isNotEmpty()) {
@@ -546,7 +582,7 @@ internal suspend fun OmniBackupManager.restorePrefsAndCredentialsImpl(
                 val legacyMap = prefsDump?.entries?.filterKeys { isSensitiveCredentialKey(it) }.orEmpty()
                 val v2Payload = tokensDump?.takeIf { it.formatVersion == 2 }?.encryptedPayload
 
-                val decryptedV2Map: Map<String, String>? = if (!v2Payload.isNullOrBlank()) {
+                val decryptedV2Map: Map<String, String>? = prevalidatedV2Credentials ?: if (!v2Payload.isNullOrBlank()) {
                     val pw = credentialsPassword?.trim().orEmpty()
                     if (pw.isBlank()) {
                         throw IllegalArgumentException("Enter the backup password to decrypt credentials")
@@ -559,9 +595,11 @@ internal suspend fun OmniBackupManager.restorePrefsAndCredentialsImpl(
                 val isPlainV3 = tokensDump?.formatVersion == 3
                 val tokenEntries = tokensDump?.encryptedTokens.orEmpty()
                 if (decryptedV2Map != null || tokenEntries.isNotEmpty() || legacyTyped.isNotEmpty() || legacyMap.isNotEmpty()) {
-                    prefs.asMap().keys.toList().forEach { k ->
-                        if (isSensitiveCredentialKey(k.name)) {
-                            prefs.remove(k)
+                    if (restoreMode == BackupRestoreMode.REPLACE) {
+                        prefs.asMap().keys.toList().forEach { k ->
+                            if (isSensitiveCredentialKey(k.name)) {
+                                prefs.remove(k)
+                            }
                         }
                     }
                     fun storeRestoredCredential(k: String, rawVal: String, isAlreadyPlain: Boolean) {

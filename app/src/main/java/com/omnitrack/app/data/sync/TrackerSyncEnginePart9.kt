@@ -528,13 +528,14 @@ internal suspend fun TrackerSyncEngine.pullFromTrackerImpl(
 ): Pair<MediaItemEntity?, TrackerSyncOutcome> = withContext(Dispatchers.IO) {
     val key = trackerKey.uppercase()
     if (key == "MDBLIST") {
-        val apiKey = PreferenceManager.cachedMdblistApiKey.trim()
-        if (!PreferenceManager.cachedMdblistTrackerEnabled || apiKey.isBlank()) {
-            return@withContext null to TrackerSyncOutcome("MDBLIST", false, null, "MDBList tracker not enabled")
+        val tokens = tokenManager.tokens.firstOrNull()
+        val auth = resolveMdblistAuth(tokens)
+        if (auth.isNullOrBlank()) {
+            return@withContext null to TrackerSyncOutcome("MDBLIST", false, null, "MDBList tracker not signed in")
         }
         val isMovieLike = item.mediaType == MediaType.MOVIE ||
             (item.mediaType == MediaType.ANIME && (item.totalProgress ?: 0.0) == 1.0)
-        val msg = syncSingleItemFromMdblist(item, apiKey, isMovieLike)
+        val msg = syncSingleItemFromMdblist(item, auth, isMovieLike)
         val refreshed = if (item.id > 0L) repository.getMediaByIdOnce(item.id) ?: item else item
         return@withContext refreshed to TrackerSyncOutcome("MDBLIST", true, 200, msg ?: "Synced latest state from MDBList")
     }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import com.omnitrack.app.data.db.entity.AudiobookBookmarkEntity
 import com.omnitrack.app.data.db.entity.BookEntryEntity
 import com.omnitrack.app.data.db.entity.BookQuoteEntity
 import com.omnitrack.app.data.db.entity.CategoryEntity
@@ -19,6 +20,7 @@ import com.omnitrack.app.data.db.entity.FanficChapterEntity
 import com.omnitrack.app.data.db.entity.GameEntryEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
+import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
@@ -48,6 +50,7 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
     onProgress: ((label: String, progress: Float?) -> Unit)? = null
 ): RestoreResult = withContext(Dispatchers.IO) {
     var tempRestoreDbFile: File? = null
+    var stagedFilesDir: File? = null
     var restoreDbSha256: String? = null
     BackgroundWorkGate.isBackupActive = true
     try {
@@ -67,11 +70,12 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
         var manifestBytes = archive.manifestBytes
         val prefsBytes = archive.prefsBytes
         val tokensBytes = archive.tokensBytes
-        val restoredArtworkCount = archive.restoredArtworkCount
-        val restoredCustomArtworkByArchiveName = archive.restoredCustomArtworkByArchiveName
+        stagedFilesDir = archive.stagedFilesDir
         val customDir = archive.customDir
         val epubCoverDir = archive.epubCoverDir
+        val audiobookCoverDir = archive.audiobookCoverDir
         val readerNoteImagesDir = archive.readerNoteImagesDir
+        val cacheDir = archive.cacheDir
         tempRestoreDbFile = archive.tempRestoreDbFile
         restoreDbSha256 = archive.restoreDbSha256
 
@@ -97,6 +101,13 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
             }
         }
 
+        // Validate encrypted credentials password BEFORE mutating Room DB or live artwork/sidecar files.
+        val prevalidatedV2Credentials = prevalidateRestoredCredentialsImpl(
+            options = options,
+            tokensBytes = tokensBytes,
+            credentialsPassword = credentialsPassword
+        )
+
         var restoredMediaCount = 0
         var restoredCategoryCount = 0
         var restoredEpisodeCount = 0
@@ -108,61 +119,15 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
         if (dbFileToRestore != null && dbFileToRestore.exists() && (options.includeLibrary || options.includeSubEntries)) {
             onProgress?.invoke("Restoring database…", 0.55f)
             hasRestoredDb = true
-            val backupEpubs = ArrayList<LocalEpubFileEntity>()
-            BufferedReader(InputStreamReader(FileInputStream(dbFileToRestore), StandardCharsets.UTF_8), 32 * 1024).use { reader ->
-                OmniDatabaseJsonStreamReader.streamObjectOfArrays(reader, onArrayEnd = {}) { field, rawElem ->
-                    if (field == "localEpubFiles") backupEpubs += json.decodeFromString(LocalEpubFileEntity.serializer(), rawElem)
-                }
-            }
-            fun epubPathKey(epub: LocalEpubFileEntity): String = restoreEpubPathKeyImpl(epub = epub)
+            val dumpPresence = prescanBackupDumpImpl(dbFileToRestore, json)
             val targetEpubsBeforeRestore = database.localEpubDao().getAllOnce()
-            val targetEpubsByPath = targetEpubsBeforeRestore.groupBy(::epubPathKey)
-            val targetEpubsByNameSize = targetEpubsBeforeRestore.groupBy {
-                "${android.net.Uri.decode(it.fileName.substringAfterLast('/')).trim().lowercase(Locale.ROOT)}|${it.fileSizeBytes}"
-            }
-            val targetEpubByUri = targetEpubsBeforeRestore.associateBy { it.uri }
-            val backupEpubByUri = backupEpubs.associateBy { it.uri }
-            val backupLocalBookMediaIds = backupEpubs.mapNotNullTo(HashSet()) { it.mediaId }
-            val backupEpubUriToTargetUri = backupEpubs.mapNotNull { source ->
-                val exact = targetEpubsByPath[epubPathKey(source)].orEmpty().singleOrNull()
-                val fallback = if (exact == null) {
-                    targetEpubsByNameSize["${android.net.Uri.decode(source.fileName.substringAfterLast('/')).trim().lowercase(Locale.ROOT)}|${source.fileSizeBytes}"].orEmpty().singleOrNull()
-                } else null
-                (exact ?: fallback)?.let { target -> source.uri to target.uri }
-            }.toMap().toMutableMap()
-            val backupEpubUriToTargetFolderId = backupEpubs.mapNotNull { source ->
-                val target = targetEpubsByPath[epubPathKey(source)].orEmpty().singleOrNull()
-                    ?: targetEpubsByNameSize["${android.net.Uri.decode(source.fileName.substringAfterLast('/')).trim().lowercase(Locale.ROOT)}|${source.fileSizeBytes}"].orEmpty().singleOrNull()
-                target?.let { source.uri to it.folderId }
-            }.toMap().toMutableMap()
+            val epubMapCtx = buildBackupEpubMappingImpl(context, dumpPresence.backupEpubs, targetEpubsBeforeRestore)
+            val targetEpubByUri = epubMapCtx.targetEpubByUri
+            val backupEpubByUri = epubMapCtx.backupEpubByUri
+            val backupLocalBookMediaIds = epubMapCtx.backupLocalBookMediaIds
+            val backupEpubUriToTargetUri = epubMapCtx.backupEpubUriToTargetUri
+            val backupEpubUriToTargetFolderId = epubMapCtx.backupEpubUriToTargetFolderId
             fun canReadUri(rawUri: String): Boolean = restoreCanReadUriImpl(context = context, rawUri = rawUri)
-            val duplicateTargetFileNames = targetEpubsBeforeRestore
-                .groupBy {
-                    com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(it.fileName)
-                }
-                .filterValues { it.size > 1 }
-                .keys
-            val duplicateBackupFileNames = backupEpubs
-                .groupBy {
-                    com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(it.fileName)
-                }
-                .filterValues { it.size > 1 }
-                .keys
-            fun resolveReadableEpubInGrantedTrees(source: LocalEpubFileEntity): Pair<String, String>? =
-                restoreResolveReadableEpubInGrantedTreesImpl(
-                    context = context,
-                    source = source,
-                    duplicateTargetFileNames = duplicateTargetFileNames,
-                    duplicateBackupFileNames = duplicateBackupFileNames
-                )
-            backupEpubs.forEach { source ->
-                if (source.uri !in backupEpubUriToTargetUri) {
-                    resolveReadableEpubInGrantedTrees(source)?.let { (readableUri, folderId) ->
-                        backupEpubUriToTargetUri[source.uri] = readableUri
-                        backupEpubUriToTargetFolderId[source.uri] = folderId
-                    }
-                }
-            }
             fun mappedReaderUri(uri: String): String? = restoreMappedReaderUriImpl(
                 uri = uri,
                 context = context,
@@ -179,12 +144,19 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
                     database.mediaDao().deleteAllMedia()
                     database.categoryDao().deleteAllCategories()
                     database.syncQueueDao().clearQueue()
-                    database.localEpubDao().deleteAll()
-                    database.readerBookmarkDao().deleteAll()
-                    database.readerHighlightDao().deleteAll()
-                    database.readerSessionDao().deleteAll()
-                    database.readerPendingPositionDao().deleteAll()
-                    database.readerReplaceRuleDao().deleteAll()
+                    // Only wipe reader & audiobook tables when the backup actually carries them
+                    // (protects existing reader data when restoring older public backups), and unlink
+                    // stale mediaIds on preserved rows so they never attach to wrong restored titles.
+                    if (dumpPresence.hasLocalEpubs) database.localEpubDao().deleteAll()
+                    else database.localEpubDao().unlinkAllMediaIds()
+                    if (dumpPresence.hasBookmarks) database.readerBookmarkDao().deleteAll()
+                    if (dumpPresence.hasHighlights) database.readerHighlightDao().deleteAll()
+                    if (dumpPresence.hasSessions) database.readerSessionDao().deleteAll()
+                    if (dumpPresence.hasPendingPositions) database.readerPendingPositionDao().deleteAll()
+                    if (dumpPresence.hasReplaceRules) database.readerReplaceRuleDao().deleteAll()
+                    if (dumpPresence.hasAudiobooks) database.localAudiobookDao().deleteAll()
+                    else database.localAudiobookDao().unlinkAll()
+                    if (dumpPresence.hasAudiobookBookmarks) database.audiobookBookmarkDao().deleteAll()
                 }
                 if (options.includeSubEntries && restoreMode == BackupRestoreMode.REPLACE) {
                     database.episodeProgressDao().deleteAllProgress()
@@ -215,6 +187,12 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
                 val sessionBuf = ArrayList<ReaderSessionEntity>(batchSize)
                 val pendingPosBuf = ArrayList<ReaderPendingPositionEntity>(batchSize)
                 val replaceRuleBuf = ArrayList<ReaderReplaceRuleEntity>(batchSize)
+                val audiobookBuf = ArrayList<LocalAudiobookEntity>(batchSize)
+                val audiobookBookmarkBuf = ArrayList<AudiobookBookmarkEntity>(batchSize)
+                val targetAudiobookByUri = database.localAudiobookDao().getAllOnce().associateBy { it.uri }
+                val audiobookBookmarkKeys = database.audiobookBookmarkDao().getAllOnce()
+                    .associate { "${it.audiobookUri}|${it.positionMs}|${it.createdAtMs}" to it.id }
+                    .toMutableMap()
                 val restoredMediaIds = HashSet<Long>(4096)
                 val restoredGroupIds = HashSet<Long>(256)
                 val backupMediaIdToTargetId = HashMap<Long, Long>()
@@ -242,12 +220,14 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
                 val syncKeys = database.syncQueueDao().getPendingTasksSnapshot().mapTo(HashSet()) { "${it.mediaId}|${it.trackerType}|${it.action}|${it.timestamp}" }
                 var skippedUnmatchedChildren = 0
                 var skippedOrphanGroupItems = 0
-                var clearedLocalEpubsForSubOnly = options.includeLibrary
-                var clearedBookmarksForSubOnly = options.includeLibrary
-                var clearedHighlightsForSubOnly = options.includeLibrary
-                var clearedSessionsForSubOnly = options.includeLibrary
-                var clearedPendingPosForSubOnly = options.includeLibrary
-                var clearedReplaceRules = options.includeLibrary
+                var clearedLocalEpubsForSubOnly = options.includeLibrary && dumpPresence.hasLocalEpubs
+                var clearedBookmarksForSubOnly = options.includeLibrary && dumpPresence.hasBookmarks
+                var clearedHighlightsForSubOnly = options.includeLibrary && dumpPresence.hasHighlights
+                var clearedSessionsForSubOnly = options.includeLibrary && dumpPresence.hasSessions
+                var clearedPendingPosForSubOnly = options.includeLibrary && dumpPresence.hasPendingPositions
+                var clearedReplaceRules = options.includeLibrary && dumpPresence.hasReplaceRules
+                var clearedAudiobooksForSubOnly = options.includeLibrary && dumpPresence.hasAudiobooks
+                var clearedAudiobookBookmarksForSubOnly = options.includeLibrary && dumpPresence.hasAudiobookBookmarks
 
                 suspend fun <T> flushIfFull(buf: ArrayList<T>, force: Boolean = false, writer: suspend (List<T>) -> Unit) {
                     if (buf.isNotEmpty() && (force || buf.size >= batchSize)) {
@@ -330,6 +310,8 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
                                 "readerSessions" -> flushIfFull(sessionBuf, force = true) { database.readerSessionDao().upsertAll(it) }
                                 "readerPendingPositions" -> flushIfFull(pendingPosBuf, force = true) { database.readerPendingPositionDao().upsertAll(it) }
                                 "readerReplaceRules" -> flushIfFull(replaceRuleBuf, force = true) { database.readerReplaceRuleDao().upsertAll(it) }
+                                "localAudiobooks" -> flushIfFull(audiobookBuf, force = true) { database.localAudiobookDao().upsertAll(it) }
+                                "audiobookBookmarks" -> flushIfFull(audiobookBookmarkBuf, force = true) { database.audiobookBookmarkDao().upsertAll(it) }
                             }
                         }
                     ) { field, rawElem ->
@@ -374,12 +356,21 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
                                     claimedMergeTargetMediaIds.add(targetId)
                                 }
                                 if (options.includeLibrary) {
-                                    val imported = source.copy(
-                                        id = targetId,
-                                        localEpubUri = matched?.localEpubUri ?: mappedEpubUri,
-                                        customCoverPath = if (!options.includeCustomArtwork && matched != null) matched.customCoverPath else source.customCoverPath,
-                                        customBannerPath = if (!options.includeCustomArtwork && matched != null) matched.customBannerPath else source.customBannerPath
-                                    )
+                                    val imported = if (matched != null && restoreMode == BackupRestoreMode.MERGE) {
+                                        mergeMediaItemForRestoreImpl(
+                                            existing = matched,
+                                            incoming = source,
+                                            includeCustomArtwork = options.includeCustomArtwork,
+                                            mappedEpubUri = mappedEpubUri
+                                        )
+                                    } else {
+                                        source.copy(
+                                            id = targetId,
+                                            localEpubUri = matched?.localEpubUri ?: mappedEpubUri,
+                                            customCoverPath = if (!options.includeCustomArtwork && matched != null) matched.customCoverPath else source.customCoverPath,
+                                            customBannerPath = if (!options.includeCustomArtwork && matched != null) matched.customBannerPath else source.customBannerPath
+                                        )
+                                    }
                                     if (matched != null) database.mediaDao().updateMedia(imported)
                                     else if (restoreMode == BackupRestoreMode.REPLACE) database.mediaDao().insertMedia(imported)
                                     if (restoreMode == BackupRestoreMode.MERGE) {
@@ -522,43 +513,10 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
                                 }
                                 if (mappedUri == null) {
                                     if (resolvedMediaId != null) {
-                                        pendingRelinks.add(
-                                            PendingEpubRelinkEntry(
-                                                mediaId = resolvedMediaId,
-                                                fileName = source.fileName,
-                                                displayTitle = source.displayTitle,
-                                                seriesTitle = source.seriesTitle,
-                                                readablePath = source.readablePath,
-                                                oldUri = source.uri,
-                                                readerChapterIndex = source.readerChapterIndex,
-                                                readerBlockIndex = source.readerBlockIndex,
-                                                readerScrollOffsetPx = source.readerScrollOffsetPx,
-                                                readerProgressPercent = source.readerProgressPercent,
-                                                readerLastOpenedMs = source.readerLastOpenedMs,
-                                                readerLocatorJson = source.readerLocatorJson,
-                                                progressMode = source.progressMode,
-                                                chapterOffset = source.chapterOffset,
-                                                manualProgressLocked = source.manualProgressLocked,
-                                                readerEngineOverride = source.readerEngineOverride,
-                                                isPinned = source.isPinned,
-                                                moonProgressPercent = source.moonProgressPercent,
-                                                moonChapterIndex = source.moonChapterIndex,
-                                                moonLastReadMs = source.moonLastReadMs
-                                            )
-                                        )
+                                        pendingRelinks.add(source.toPendingEpubRelinkEntry(resolvedMediaId))
                                     }
-                                    val normKey = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(source.fileName)
-                                    if (normKey.isNotBlank() && (source.readerProgressPercent > 0f || source.readerChapterIndex > 0 || !source.readerLocatorJson.isNullOrBlank())) {
-                                        pendingPosBuf.add(
-                                            ReaderPendingPositionEntity(
-                                                normalizedFileName = normKey,
-                                                chapterIndex = source.readerChapterIndex,
-                                                charOffset = source.readerBlockIndex,
-                                                progressPercent = source.readerProgressPercent,
-                                                updatedAtMs = source.readerLastOpenedMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
-                                                locatorJson = source.readerLocatorJson
-                                            )
-                                        )
+                                    source.toPendingReaderPositionOrNull()?.let { pendingPos ->
+                                        pendingPosBuf.add(pendingPos)
                                         flushIfFull(pendingPosBuf) { database.readerPendingPositionDao().upsertAll(it) }
                                     }
                                     skippedUnmatchedChildren++
@@ -572,12 +530,17 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
                                         .getOrPut(resolvedMediaId) { HashSet() }
                                         .add(targetUri)
                                 }
-                                epubBuf.add(source.copy(
-                                    uri = targetUri,
-                                    folderId = targetEpub?.folderId ?: backupEpubUriToTargetFolderId[source.uri] ?: source.folderId,
-                                    readablePath = targetEpub?.readablePath ?: source.readablePath,
-                                    mediaId = resolvedMediaId
-                                ))
+                                epubBuf.add(
+                                    mergeLocalEpubForRestoreImpl(
+                                        existing = targetEpub,
+                                        incoming = source,
+                                        targetUri = targetUri,
+                                        resolvedFolderId = targetEpub?.folderId ?: backupEpubUriToTargetFolderId[source.uri] ?: source.folderId,
+                                        resolvedReadablePath = targetEpub?.readablePath ?: source.readablePath,
+                                        resolvedMediaId = resolvedMediaId,
+                                        restoreMode = restoreMode
+                                    )
+                                )
                                 flushIfFull(epubBuf) { database.localEpubDao().upsertAll(it) }
                             }
                             "readerBookmarks" -> {
@@ -614,8 +577,15 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
                                 } else {
                                     val rawImage = source.imagePath
                                     val imageFile = rawImage?.let { File(it.removePrefix("file://")) }
+                                    val stagedNoteImage = imageFile?.let { img ->
+                                        stagedFilesDir?.let { stage ->
+                                            File(File(stage, "note_images"), img.name)
+                                                .takeIf { it.exists() && it.length() > 0L }
+                                        }
+                                    }
                                     val localImage = imageFile?.takeIf { it.exists() && it.length() > 0L }
                                         ?: imageFile?.let { File(readerNoteImagesDir, it.name).takeIf { file -> file.exists() && file.length() > 0L } }
+                                        ?: if (stagedNoteImage != null && imageFile != null) File(readerNoteImagesDir, imageFile.name) else null
                                     val stalePrivateImagePath = localImage == null && rawImage?.removePrefix("file://")?.let {
                                         it.startsWith("/data/user/") || it.startsWith("/data/data/")
                                     } == true
@@ -693,6 +663,48 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
                                     flushIfFull(replaceRuleBuf) { database.readerReplaceRuleDao().upsertAll(it) }
                                 }
                             }
+                            "localAudiobooks" -> if (options.includeLibrary || options.includeSubEntries) {
+                                if (restoreMode == BackupRestoreMode.REPLACE && !clearedAudiobooksForSubOnly) {
+                                    database.localAudiobookDao().deleteAll()
+                                    clearedAudiobooksForSubOnly = true
+                                }
+                                val source = json.decodeFromString(LocalAudiobookEntity.serializer(), rawElem)
+                                val resolvedMediaId = source.mediaId?.let {
+                                    backupMediaIdToTargetId[it] ?: if (restoreMode == BackupRestoreMode.REPLACE) it else null
+                                }
+                                val resolvedEpubUri = source.epubUri?.let { rawEpub ->
+                                    backupEpubUriToTargetUri[rawEpub] ?: rawEpub.takeIf { restoreMode == BackupRestoreMode.REPLACE }
+                                }
+                                audiobookBuf.add(
+                                    mergeLocalAudiobookForRestoreImpl(
+                                        existing = targetAudiobookByUri[source.uri],
+                                        incoming = source,
+                                        resolvedMediaId = resolvedMediaId,
+                                        resolvedEpubUri = resolvedEpubUri,
+                                        restoreMode = restoreMode
+                                    )
+                                )
+                                flushIfFull(audiobookBuf) { database.localAudiobookDao().upsertAll(it) }
+                            }
+                            "audiobookBookmarks" -> if (options.includeLibrary || options.includeSubEntries) {
+                                if (restoreMode == BackupRestoreMode.REPLACE && !clearedAudiobookBookmarksForSubOnly) {
+                                    database.audiobookBookmarkDao().deleteAll()
+                                    clearedAudiobookBookmarksForSubOnly = true
+                                }
+                                val source = json.decodeFromString(AudiobookBookmarkEntity.serializer(), rawElem)
+                                val mappedMediaId = source.mediaId?.let {
+                                    backupMediaIdToTargetId[it] ?: if (restoreMode == BackupRestoreMode.REPLACE) it else null
+                                }
+                                val row = source.copy(mediaId = mappedMediaId)
+                                if (restoreMode == BackupRestoreMode.MERGE) {
+                                    val key = "${row.audiobookUri}|${row.positionMs}|${row.createdAtMs}"
+                                    val id = database.audiobookBookmarkDao().upsert(row.copy(id = audiobookBookmarkKeys[key] ?: 0L))
+                                    audiobookBookmarkKeys[key] = id
+                                } else {
+                                    audiobookBookmarkBuf.add(row)
+                                    flushIfFull(audiobookBookmarkBuf) { database.audiobookBookmarkDao().upsertAll(it) }
+                                }
+                            }
                         }
                     }
                 }
@@ -736,9 +748,23 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
                 flushIfFull(sessionBuf, force = true) { database.readerSessionDao().upsertAll(it) }
                 flushIfFull(pendingPosBuf, force = true) { database.readerPendingPositionDao().upsertAll(it) }
                 flushIfFull(replaceRuleBuf, force = true) { database.readerReplaceRuleDao().upsertAll(it) }
+                flushIfFull(audiobookBuf, force = true) { database.localAudiobookDao().upsertAll(it) }
+                flushIfFull(audiobookBookmarkBuf, force = true) { database.audiobookBookmarkDao().upsertAll(it) }
                 backupToTargetMediaIds = backupMediaIdToTargetId.toMap()
             }
         }
+
+        // Commit staged artwork & sidecar files only after validation and Room transaction succeed.
+        val (restoredArtworkCount, restoredCustomArtworkByArchiveName) = commitStagedRestoreFilesImpl(
+            stagedDir = stagedFilesDir,
+            restoreMode = restoreMode,
+            customDir = customDir,
+            epubCoverDir = epubCoverDir,
+            audiobookCoverDir = audiobookCoverDir,
+            readerNoteImagesDir = readerNoteImagesDir,
+            cacheDir = cacheDir,
+            filesDir = context.filesDir
+        )
 
         if (options.includeLibrary && hasRestoredDb) {
             restoreRemapLocalArtworkImpl(
@@ -747,7 +773,8 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
                 restoredCustomArtworkByArchiveName = restoredCustomArtworkByArchiveName,
                 restoreMode = restoreMode,
                 customDir = customDir,
-                epubCoverDir = epubCoverDir
+                epubCoverDir = epubCoverDir,
+                audiobookCoverDir = audiobookCoverDir
             )
         }
 
@@ -766,9 +793,11 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
         val (restoredSettings, restoredCredentials) = restorePrefsAndCredentialsImpl(
             context = context,
             options = options,
+            restoreMode = restoreMode,
             prefsBytes = prefsBytes,
             tokensBytes = tokensBytes,
-            credentialsPassword = credentialsPassword
+            credentialsPassword = credentialsPassword,
+            prevalidatedV2Credentials = prevalidatedV2Credentials
         )
 
         AppLogger.i(
@@ -795,5 +824,6 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
     } finally {
         BackgroundWorkGate.isBackupActive = false
         runCatching { tempRestoreDbFile?.delete() }
+        runCatching { stagedFilesDir?.deleteRecursively() }
     }
 }

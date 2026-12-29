@@ -102,6 +102,7 @@ fun LocalBooksSettingsScreen(
     var unlinkedLibraryBooksCount by remember { mutableStateOf(0) }
     var relinkingFolderId by remember { mutableStateOf<String?>(null) }
     var permissionRefreshNonce by remember { mutableStateOf(0) }
+    var pendingRemoveFolder by remember { mutableStateOf<LocalEpubFolderConfig?>(null) }
 
     val folderAccessMap = remember(settings.folders, permissionRefreshNonce, scanState.isScanning) {
         settings.folders.associate { f ->
@@ -195,13 +196,17 @@ fun LocalBooksSettingsScreen(
             }
             isSyncingMoon = true
             localStatusText = "Syncing Moon+ Reader Pro progress..."
+            var syncErr: String? = null
             val res = runCatching {
                 MoonReaderSyncParser.syncFromMoonFolder(context, uri.toString(), repository, prefManager)
-            }.getOrNull()
+            }.onFailure { syncErr = it.message }.getOrNull()
             if (res != null) {
                 moonShelfCount = MoonReaderSyncParser.loadMoonShelfBooks(context).size
                 prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
                 localStatusText = "Synced: ${res.shelfBooksFound} Moon+ books \u00B7 ${res.matchedBooks} matched \u00B7 ${res.updatedEntries} updated"
+            } else {
+                localStatusText = syncErr?.takeIf { it.isNotBlank() }?.let { "Moon+ sync failed: $it" }
+                    ?: "Moon+ sync failed — check folder permissions and try again"
             }
             isSyncingMoon = false
         }
@@ -621,15 +626,7 @@ fun LocalBooksSettingsScreen(
                             )
                         }
                         IconButton(
-                            onClick = {
-                                scope.launch {
-                                    repository.deleteLocalEpubsForFolder(folder.id)
-                                    prefManager.updateLocalBooksSettings { cur ->
-                                        cur.copy(folders = cur.folders.filterNot { it.id == folder.id })
-                                    }
-                                    localStatusText = "Removed ${folder.displayName}"
-                                }
-                            },
+                            onClick = { pendingRemoveFolder = folder },
                             modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
@@ -772,6 +769,7 @@ fun LocalBooksSettingsScreen(
                     scope.launch {
                         isSyncingMoon = true
                         localStatusText = "Syncing Moon+ Reader Pro..."
+                        var syncErr: String? = null
                         val res = runCatching {
                             MoonReaderSyncParser.syncFromMoonFolder(
                                 context,
@@ -779,11 +777,14 @@ fun LocalBooksSettingsScreen(
                                 repository,
                                 prefManager
                             )
-                        }.getOrNull()
+                        }.onFailure { syncErr = it.message }.getOrNull()
                         if (res != null) {
                             moonShelfCount = MoonReaderSyncParser.loadMoonShelfBooks(context).size
                             prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
                             localStatusText = "Synced: ${res.shelfBooksFound} Moon+ books \u00B7 ${res.matchedBooks} matched \u00B7 ${res.updatedEntries} updated"
+                        } else {
+                            localStatusText = syncErr?.takeIf { it.isNotBlank() }?.let { "Moon+ sync failed: $it" }
+                                ?: "Moon+ sync failed — check folder permissions and try again"
                         }
                         isSyncingMoon = false
                     }
@@ -799,6 +800,49 @@ fun LocalBooksSettingsScreen(
                 }
             )
         }
+    }
+
+    pendingRemoveFolder?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoveFolder = null },
+            containerColor = AmoledBlack,
+            title = {
+                Text(
+                    text = "Remove \"${folder.displayName}\"?",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "This removes the folder from OmniTrack and clears its scanned local book index. Your EPUB files on device storage will not be deleted.",
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingRemoveFolder = null
+                        scope.launch {
+                            repository.deleteLocalEpubsForFolder(folder.id)
+                            prefManager.updateLocalBooksSettings { cur ->
+                                cur.copy(folders = cur.folders.filterNot { it.id == folder.id })
+                            }
+                            localStatusText = "Removed ${folder.displayName}"
+                        }
+                    }
+                ) {
+                    Text("Remove", color = Color(0xFFFCA5A5), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoveFolder = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
     }
 
     if (showTutorialSheet) {

@@ -1,5 +1,6 @@
 package com.omnitrack.app.data.backup
 
+import com.omnitrack.app.data.db.entity.AudiobookBookmarkEntity
 import com.omnitrack.app.data.db.entity.BookEntryEntity
 import com.omnitrack.app.data.db.entity.BookQuoteEntity
 import com.omnitrack.app.data.db.entity.CategoryEntity
@@ -9,6 +10,7 @@ import com.omnitrack.app.data.db.entity.FanficChapterEntity
 import com.omnitrack.app.data.db.entity.GameEntryEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
+import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
@@ -79,7 +81,8 @@ data class OmniBackupManifest(
     val credentialsCount: Int = 0,
     val customArtworkCount: Int = 0,
     val cachedArtworkCount: Int = 0,
-    val includedModules: BackupModuleOptions? = null
+    val includedModules: BackupModuleOptions? = null,
+    val credentialsRequirePassword: Boolean? = null
 )
 
 @Serializable
@@ -102,7 +105,9 @@ data class OmniDatabaseDump(
     val readerHighlights: List<ReaderHighlightEntity> = emptyList(),
     val readerSessions: List<ReaderSessionEntity> = emptyList(),
     val readerReplaceRules: List<ReaderReplaceRuleEntity> = emptyList(),
-    val readerPendingPositions: List<ReaderPendingPositionEntity> = emptyList()
+    val readerPendingPositions: List<ReaderPendingPositionEntity> = emptyList(),
+    val localAudiobooks: List<LocalAudiobookEntity> = emptyList(),
+    val audiobookBookmarks: List<AudiobookBookmarkEntity> = emptyList()
 )
 
 @Serializable

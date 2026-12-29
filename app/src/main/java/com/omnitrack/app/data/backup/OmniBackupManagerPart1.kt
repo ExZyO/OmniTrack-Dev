@@ -13,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import com.omnitrack.app.data.db.entity.AudiobookBookmarkEntity
 import com.omnitrack.app.data.db.entity.BookEntryEntity
 import com.omnitrack.app.data.db.entity.BookQuoteEntity
 import com.omnitrack.app.data.db.entity.CategoryEntity
@@ -22,6 +23,7 @@ import com.omnitrack.app.data.db.entity.FanficChapterEntity
 import com.omnitrack.app.data.db.entity.GameEntryEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
+import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
@@ -169,6 +171,12 @@ internal suspend fun OmniBackupManager.createBackupImpl(
         val readerPendingPositions = if (options.includeLibrary || options.includeSubEntries) {
             database.readerPendingPositionDao().getAllOnce()
         } else emptyList()
+        val localAudiobooks = if (options.includeLibrary || options.includeSubEntries) {
+            database.localAudiobookDao().getAllOnce()
+        } else emptyList()
+        val audiobookBookmarks = if (options.includeLibrary || options.includeSubEntries) {
+            database.audiobookBookmarkDao().getAllOnce()
+        } else emptyList()
 
         val includeDbDump = options.includeLibrary || options.includeSubEntries || readerReplaceRules.isNotEmpty()
         var checksum = ""
@@ -221,6 +229,8 @@ internal suspend fun OmniBackupManager.createBackupImpl(
                     }
                     writer.writeArray("readerReplaceRules", ReaderReplaceRuleEntity.serializer(), readerReplaceRules)
                     writer.writeArray("readerPendingPositions", ReaderPendingPositionEntity.serializer(), readerPendingPositions)
+                    writer.writeArray("localAudiobooks", LocalAudiobookEntity.serializer(), localAudiobooks)
+                    writer.writeArray("audiobookBookmarks", AudiobookBookmarkEntity.serializer(), audiobookBookmarks)
                     writer.finish()
                 }
             }
@@ -301,6 +311,11 @@ internal suspend fun OmniBackupManager.createBackupImpl(
             epubCoverDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
         } else emptyList()
 
+        val audiobookCoverDir = File(context.filesDir, "covers/audiobooks")
+        val audiobookCoverFiles = if (options.includeCustomArtwork && audiobookCoverDir.exists()) {
+            audiobookCoverDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
+        } else emptyList()
+
         val readerNoteImagesDir = File(context.filesDir, "reader_note_images")
         val readerNoteImageFiles = if ((options.includeSubEntries || options.includeCustomArtwork) && readerNoteImagesDir.exists()) {
             readerNoteImagesDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
@@ -327,7 +342,7 @@ internal suspend fun OmniBackupManager.createBackupImpl(
             }
         } else emptyList()
 
-        val subEntriesCount = vnRoutes.size + gameEntries.size + bookEntries.size + bookQuotes.size + fanficChapters.size + localEpubFiles.size
+        val subEntriesCount = vnRoutes.size + gameEntries.size + bookEntries.size + bookQuotes.size + fanficChapters.size + localEpubFiles.size + localAudiobooks.size + audiobookBookmarks.size
         val manifest = OmniBackupManifest(
             version = 2,
             appVersion = BuildConfig.VERSION_NAME,
@@ -342,9 +357,10 @@ internal suspend fun OmniBackupManager.createBackupImpl(
             subEntriesCount = subEntriesCount,
             settingsCount = settingsEntries.size,
             credentialsCount = rawCredentials.size,
-            customArtworkCount = customFiles.size + epubCoverFiles.size,
+            customArtworkCount = customFiles.size + epubCoverFiles.size + audiobookCoverFiles.size,
             cachedArtworkCount = cachedFiles.size,
-            includedModules = options
+            includedModules = options,
+            credentialsRequirePassword = options.includeCredentials && !credentialsPassword.isNullOrBlank()
         )
         val manifestJson = json.encodeToString(manifest)
 
@@ -392,7 +408,7 @@ internal suspend fun OmniBackupManager.createBackupImpl(
             }
 
             val tArtZip = System.currentTimeMillis()
-            val totalArtFiles = customFiles.size + epubCoverFiles.size + readerNoteImageFiles.size + cachedFiles.size
+            val totalArtFiles = customFiles.size + epubCoverFiles.size + audiobookCoverFiles.size + readerNoteImageFiles.size + cachedFiles.size
             var processedArtFiles = 0
             var currentLevel = Deflater.DEFAULT_COMPRESSION
 
@@ -430,6 +446,10 @@ internal suspend fun OmniBackupManager.createBackupImpl(
 
             for (epubCover in epubCoverFiles) {
                 writeFileEntry("artwork/epub/${epubCover.name}", epubCover)
+            }
+
+            for (audioCover in audiobookCoverFiles) {
+                writeFileEntry("artwork/audiobooks/${audioCover.name}", audioCover)
             }
 
             for (noteImg in readerNoteImageFiles) {
@@ -486,6 +506,7 @@ internal suspend fun OmniBackupManager.inspectBackupImpl(
         val sampleEntries = mutableListOf<String>()
         var fastManifestExit = false
 
+        var parsedManifest: OmniBackupManifest? = null
         ZipInputStream(BufferedInputStream(inputStream)).use { zipIn ->
             var entry: ZipEntry? = zipIn.nextEntry
             while (entry != null) {
@@ -500,19 +521,36 @@ internal suspend fun OmniBackupManager.inspectBackupImpl(
                 when {
                     name == "manifest.json" || (manifestBytes == null && name.endsWith("/manifest.json")) -> {
                         manifestBytes = zipIn.readBytes()
-                        zipIn.closeEntry()
-                        // `createBackup` writes manifest.json first — exit immediately so huge
-                        // `database_dump.json` entries are never decompressed during inspection.
-                        fastManifestExit = true
-                        break
+                        parsedManifest = runCatching {
+                            json.decodeFromString<OmniBackupManifest>(String(manifestBytes!!, StandardCharsets.UTF_8))
+                        }.getOrNull()
+                        val m = parsedManifest
+                        val hasCredsInManifest = m != null && (m.includedModules?.includeCredentials == true || m.credentialsCount > 0)
+                        val canFastExitNow = m != null && (!hasCredsInManifest || m.credentialsRequirePassword != null)
+                        if (canFastExitNow) {
+                            zipIn.closeEntry()
+                            // `createBackup` writes manifest.json first — exit immediately when we
+                            // already know whether credentials require a password.
+                            fastManifestExit = true
+                            break
+                        }
                     }
                     name == "database_dump.json" || name.endsWith("/database_dump.json") ->
+                        // Never buffer huge database_dump.json during inspection.
                         hasDbEntry = true
                     name == "preferences.json" || (prefsBytes == null && name.endsWith("/preferences.json")) ->
                         prefsBytes = zipIn.readBytes()
-                    name == "tracker_tokens.json" || (tokensBytes == null && name.endsWith("/tracker_tokens.json")) ->
+                    name == "tracker_tokens.json" || (tokensBytes == null && name.endsWith("/tracker_tokens.json")) -> {
                         tokensBytes = zipIn.readBytes()
-                    (name.startsWith("artwork/custom/") || name.startsWith("artwork/epub/")) && !entry.isDirectory -> customCount++
+                        if (parsedManifest != null) {
+                            zipIn.closeEntry()
+                            // Older backup without manifest.credentialsRequirePassword: we now have
+                            // tracker_tokens.json, so skip decompressing artwork entries.
+                            fastManifestExit = true
+                            break
+                        }
+                    }
+                    (name.startsWith("artwork/custom/") || name.startsWith("artwork/epub/") || name.startsWith("artwork/audiobooks/")) && !entry.isDirectory -> customCount++
                     name.startsWith("artwork/cache/") && !entry.isDirectory -> cachedCount++
                 }
                 zipIn.closeEntry()
@@ -536,7 +574,7 @@ internal suspend fun OmniBackupManager.inspectBackupImpl(
             )
         }
 
-        val manifest = json.decodeFromString<OmniBackupManifest>(String(manifestBytes!!, StandardCharsets.UTF_8))
+        val manifest = parsedManifest ?: json.decodeFromString<OmniBackupManifest>(String(manifestBytes!!, StandardCharsets.UTF_8))
         val prefsDump = if (prefsBytes != null) {
             runCatching {
                 json.decodeFromString<OmniPreferencesDump>(String(prefsBytes!!, StandardCharsets.UTF_8))
@@ -573,7 +611,8 @@ internal suspend fun OmniBackupManager.inspectBackupImpl(
             val fromTyped = p.typedEntries.count { isSensitiveCredentialKey(it.key) }
             if (fromTyped > 0) fromTyped else p.entries.keys.count { isSensitiveCredentialKey(it) }
         } ?: 0
-        val requiresPw = tokensDump?.formatVersion == 2 && !tokensDump.encryptedPayload.isNullOrBlank()
+        val requiresPw = manifest.credentialsRequirePassword
+            ?: (tokensDump?.formatVersion == 2 && !tokensDump.encryptedPayload.isNullOrBlank())
         val totalCredCount = (tokensDump?.encryptedTokens?.size ?: 0) + legacyCredCount
 
         val resolvedCustomCount = if (fastManifestExit) manifest.customArtworkCount else maxOf(customCount, manifest.customArtworkCount)

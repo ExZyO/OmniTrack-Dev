@@ -320,8 +320,10 @@ internal fun DetailViewModel.buildUiStateFlow(): StateFlow<DetailUiState> = comb
             } else {
                 latestFanficChaptersCache[effectiveItem.id] ?: emptyList()
             }.toList()
-            val siblings = _stableSiblingIds.value.ifEmpty {
-                ActiveSiblingHolder.activeSiblingIds.ifEmpty { listOf(effectiveItem.id) }
+            val siblings = if (!room.isPreview && effectiveItem.id > 0L && effectiveItem.id in _stableSiblingIds.value) {
+                _stableSiblingIds.value
+            } else {
+                listOf(effectiveItem.id)
             }
             val watchedSet = progressList.filter { it.isWatched }
                 .map { it.seasonNumber to it.episodeNumber }.toSet() + aux.siblingSeasonWatched

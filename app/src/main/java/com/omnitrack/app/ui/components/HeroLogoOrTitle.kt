@@ -51,9 +51,12 @@ fun HeroLogoOrTitle(
     }
 
     val showLogo = activeLogoUrl != null && !logoFailed
+    val waitingForLogo = showLogoArt && activeLogoUrl == null && isResolvingLogo && !waitTimedOut
 
     Box(
-        modifier = modifier,
+        modifier = modifier.animateContentSize(
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+        ),
         contentAlignment = alignment
     ) {
         when {
@@ -92,6 +95,13 @@ fun HeroLogoOrTitle(
                     modifier = Modifier
                         .fillMaxWidth(maxLogoWidthFraction)
                         .heightIn(max = maxLogoHeight)
+                )
+            }
+            waitingForLogo -> {
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth(maxLogoWidthFraction)
+                        .height(maxLogoHeight.coerceAtMost(56.dp))
                 )
             }
             else -> {

@@ -36,8 +36,12 @@ class CoverCache(private val context: Context) {
     init {
         kotlin.concurrent.thread(name = "CoverCacheIndexInit", isDaemon = true) {
             try {
-                cacheDir.list()?.forEach { name ->
-                    knownCoverHashes.add(name)
+                cacheDir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.length() > 0L) {
+                        knownCoverHashes.add(file.name)
+                    } else if (file.isFile && file.length() == 0L) {
+                        runCatching { file.delete() }
+                    }
                 }
             } catch (_: Exception) {
             } finally {
@@ -53,8 +57,12 @@ class CoverCache(private val context: Context) {
     fun refreshIndex() {
         val fresh = HashSet<String>()
         try {
-            cacheDir.list()?.forEach { name ->
-                fresh.add(name)
+            cacheDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.length() > 0L) {
+                    fresh.add(file.name)
+                } else if (file.isFile && file.length() == 0L) {
+                    runCatching { file.delete() }
+                }
             }
         } catch (_: Exception) {
         }
@@ -89,8 +97,16 @@ class CoverCache(private val context: Context) {
         if (thumbnailUrl.isNullOrBlank()) return null
         val key = hashKey(thumbnailUrl)
         if (indexInitialized) {
-            // Pure O(1) RAM lookup — zero disk stat() syscalls on the UI thread.
-            return if (key in knownCoverHashes) File(cacheDir, key) else null
+            if (key !in knownCoverHashes) return null
+            val file = File(cacheDir, key)
+            if (android.os.Looper.getMainLooper().thread !== Thread.currentThread()) {
+                if (!file.isFile || file.length() <= 0L) {
+                    knownCoverHashes.remove(key)
+                    runCatching { if (file.exists()) file.delete() }
+                    return null
+                }
+            }
+            return file
         }
         if (android.os.Looper.getMainLooper().thread === Thread.currentThread()) return null
         val file = File(cacheDir, key)
@@ -333,6 +349,11 @@ class CoverCache(private val context: Context) {
                     input.copyTo(output)
                 }
             }
+            if (!targetFile.isFile || targetFile.length() <= 0L) {
+                targetFile.delete()
+                knownCoverHashes.remove(targetFile.name)
+                return null
+            }
             knownCoverHashes.add(targetFile.name)
             targetFile
         } catch (_: Exception) {
@@ -351,6 +372,11 @@ class CoverCache(private val context: Context) {
             file.parentFile?.mkdirs()
             file.outputStream().use { out ->
                 inputStream.copyTo(out)
+            }
+            if (!file.isFile || file.length() <= 0L) {
+                file.delete()
+                knownCoverHashes.remove(file.name)
+                return null
             }
             knownCoverHashes.add(file.name)
             file

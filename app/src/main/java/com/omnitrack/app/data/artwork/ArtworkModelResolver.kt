@@ -2,6 +2,10 @@ package com.omnitrack.app.data.artwork
 
 import com.omnitrack.app.data.db.dto.MediaCardSummary
 import com.omnitrack.app.data.model.MediaType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -17,10 +21,13 @@ object ArtworkModelResolver {
     )
 
     private val localPathUsableCache = ConcurrentHashMap<String, Boolean>()
+    private val inFlightPathChecks = ConcurrentHashMap.newKeySet<String>()
+    private val probeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun invalidateLocalPathCache(path: String? = null) {
         if (path == null) {
             localPathUsableCache.clear()
+            inFlightPathChecks.clear()
             return
         }
         val clean = path.trim()
@@ -31,6 +38,7 @@ object ArtworkModelResolver {
         }
         if (stripped.isNotBlank()) {
             localPathUsableCache.remove(stripped)
+            inFlightPathChecks.remove(stripped)
         }
     }
 
@@ -49,11 +57,24 @@ object ArtworkModelResolver {
         }
         if (filePath.isBlank()) return false
         localPathUsableCache[filePath]?.let { return it }
-        // Never block the Android UI thread with synchronous stat() syscalls during composition.
+        // Never block the Android UI thread with synchronous stat() syscalls during composition,
+        // but queue a single background IO check so missing/0-byte local files fall back cleanly.
         val isMainThread = runCatching {
             android.os.Looper.getMainLooper()?.thread === Thread.currentThread()
         }.getOrDefault(false)
-        if (isMainThread) return true
+        if (isMainThread) {
+            if (inFlightPathChecks.add(filePath)) {
+                probeScope.launch {
+                    try {
+                        val file = File(filePath)
+                        localPathUsableCache[filePath] = file.exists() && file.isFile && file.length() > 0L
+                    } finally {
+                        inFlightPathChecks.remove(filePath)
+                    }
+                }
+            }
+            return true
+        }
         val file = File(filePath)
         val usable = file.exists() && file.isFile && file.length() > 0L
         localPathUsableCache[filePath] = usable

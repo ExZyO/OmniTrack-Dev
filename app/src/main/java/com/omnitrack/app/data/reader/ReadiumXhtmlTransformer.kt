@@ -674,12 +674,13 @@ object ReadiumXhtmlTransformer {
             "if(stepPx<0&&curTop<=1)return 'edge:top';" +
             "if(stepPx>0&&curTop+vp.h>=sh-2)return 'edge:bot';" +
             "var s=window.getSelection();if(!s||s.rangeCount===0||s.isCollapsed)return 'none';" +
+            // Scroll only — never call setBaseAndExtent() mid-drag because Chromium aborts the
+            // user's active native selection handle drag whenever JS mutates the selection.
             "window.scrollBy(0,stepPx);" +
             "var afterTop=(el.scrollTop||window.scrollY||0);" +
             "if(Math.abs(afterTop-curTop)<0.5){el.scrollTop=curTop+stepPx;afterTop=(el.scrollTop||window.scrollY||0);}" +
-            "var ext=window.__otExtendSelectionAt(xFrac,yFrac,movedEnd,stepPx<0?-1:1);" +
             "if(Math.abs(afterTop-curTop)<0.5){return 'stuck:'+Math.round(curTop)+'|sh='+Math.round(sh)+'|vh='+Math.round(vp.h)+'|tag='+el.tagName;}" +
-            "return 'ok:'+Math.round(curTop)+'->'+Math.round(afterTop)+'|sh='+Math.round(sh)+'|ext='+ext;}" +
+            "return 'ok:'+Math.round(curTop)+'->'+Math.round(afterTop)+'|sh='+Math.round(sh);}" +
             "catch(e){return 'err';}};" +
             "function sendEdge(br,dir,prox,xf,yf,end,diag){" +
             "if(br.onSelectionDragEdgeDiag){br.onSelectionDragEdgeDiag(dir,prox,xf,yf,end,diag||'');}" +
@@ -706,7 +707,7 @@ object ReadiumXhtmlTransformer {
             "prevSN=r.startContainer;prevSO=r.startOffset;prevEN=r.endContainer;prevEO=r.endOffset;" +
             "if(startMoved||endMoved){" +
             "var er=otValidEndRect(r,movedEnd);" +
-            "var ez=Math.max(120,Math.min(180,vp.h*0.22));var dir=0,prox=0,ax=vp.w*0.5,ay=vp.h*0.5;" +
+            "var ez=Math.max(48,Math.min(84,vp.h*0.10));var dir=0,prox=0,ax=vp.w*0.5,ay=vp.h*0.5;" +
             "if(er&&er.height>0){" +
             "ax=(movedEnd==='start')?er.left:er.right;" +
             "if(er.top<ez){dir=-1;prox=Math.min(1,Math.max(0,(ez-er.top)/ez));ay=Math.max(12,er.top);}" +

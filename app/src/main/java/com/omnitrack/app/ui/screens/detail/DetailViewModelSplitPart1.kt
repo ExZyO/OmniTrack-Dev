@@ -303,11 +303,9 @@ fun DetailViewModel.loadDiscussionComments(anilistId: Long, tag: Int? = null, so
 }
 
 internal fun DetailViewModel.updateSiblings(currentId: Long) {
-    val siblings = _stableSiblingIds.value.ifEmpty {
-        ActiveSiblingHolder.activeSiblingIds
-    }
-    if (siblings.size > 1) {
-        val currentIndex = siblings.indexOf(currentId)
+    val siblings = _stableSiblingIds.value
+    val currentIndex = siblings.indexOf(currentId)
+    if (siblings.size > 1 && currentIndex >= 0) {
         val prevIndex = if (currentIndex > 0) currentIndex - 1 else siblings.size - 1
         val nextIndex = if (currentIndex in 0 until siblings.size - 1) currentIndex + 1 else 0
         val prevId = siblings[prevIndex]

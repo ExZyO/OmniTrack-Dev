@@ -230,6 +230,7 @@ fun DetailScreen(
     val isTransitionLoading by viewModel.isTransitionLoading.collectAsState()
     val isLoadingAuthorProfile by viewModel.isLoadingAuthorProfile.collectAsState()
     val revealGeneration by viewModel.revealGeneration.collectAsState()
+    val revealHoldMs by viewModel.revealHoldMs.collectAsState()
     val seasonMetaMap by viewModel.seasonMetaMap.collectAsState()
     val crossMediumEditions by viewModel.crossMediumEditions.collectAsState()
     val allLibraryMedia by viewModel.allLibraryMedia.collectAsState()
@@ -478,6 +479,8 @@ fun DetailScreen(
     val sectionsReady = deferredSectionsAllowed || revealGeneration > 0
 
     val lazyListState = rememberLazyListState()
+    var pendingRestoreScroll by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var scrollRestoreTick by remember { mutableStateOf(0) }
     val isAtTopOfList = {
         lazyListState.firstVisibleItemIndex == 0 && lazyListState.firstVisibleItemScrollOffset == 0
     }
@@ -518,7 +521,8 @@ fun DetailScreen(
                 is DetailNavStep.Sheet -> {
                     val restoredOffset = viewModel.popScrollOffset()
                     if (restoredOffset != null) {
-                        coroutineScope.launch { lazyListState.scrollToItem(restoredOffset.first, restoredOffset.second) }
+                        pendingRestoreScroll = restoredOffset
+                        scrollRestoreTick++
                     }
                     false
                 }
@@ -530,7 +534,8 @@ fun DetailScreen(
                     } else {
                         val restoredOffset = viewModel.popScrollOffset()
                         if (restoredOffset != null) {
-                            coroutineScope.launch { lazyListState.scrollToItem(restoredOffset.first, restoredOffset.second) }
+                            pendingRestoreScroll = restoredOffset
+                            scrollRestoreTick++
                         }
                         false
                     }
@@ -539,9 +544,11 @@ fun DetailScreen(
                     viewModel.switchToCrossMediumEdition(step.previousItem)
                     val restoredOffset = viewModel.popScrollOffset()
                     if (restoredOffset != null) {
-                        coroutineScope.launch { lazyListState.scrollToItem(restoredOffset.first, restoredOffset.second) }
+                        pendingRestoreScroll = restoredOffset
+                        scrollRestoreTick++
                     } else {
-                        coroutineScope.launch { lazyListState.scrollToItem(0) }
+                        pendingRestoreScroll = 0 to 0
+                        scrollRestoreTick++
                     }
                     false
                 }
@@ -554,7 +561,8 @@ fun DetailScreen(
             } else {
                 val restoredOffset = viewModel.popScrollOffset()
                 if (restoredOffset != null) {
-                    coroutineScope.launch { lazyListState.scrollToItem(restoredOffset.first, restoredOffset.second) }
+                    pendingRestoreScroll = restoredOffset
+                    scrollRestoreTick++
                 }
                 false
             }
@@ -722,14 +730,20 @@ fun DetailScreen(
         }
     }
 
-    LaunchedEffect(item?.id) {
+    LaunchedEffect(item?.id, uiState.isPreviewMode, scrollRestoreTick) {
         val switchedEntry = gestureBaseItemId != null && item?.id != gestureBaseItemId
         gestureBaseItemId = item?.id
         if (!isHorizontalDragging) {
             animatableOffsetX.snapTo(0f)
         }
         pullDownY.snapTo(0f)
-        if (switchedEntry && !isAtTopOfList()) {
+        val restoreTarget = pendingRestoreScroll
+        if (restoreTarget != null) {
+            pendingRestoreScroll = null
+            // Yield one composition frame so the restored entry's sections lay out before jumping back.
+            kotlinx.coroutines.yield()
+            lazyListState.scrollToItem(restoreTarget.first, restoreTarget.second)
+        } else if (switchedEntry && !isAtTopOfList()) {
             lazyListState.scrollToItem(0)
         }
         frozenPrevPreview = uiState.previousItem
@@ -921,8 +935,10 @@ fun DetailScreen(
         }
 
         // 3. CURRENT ACTIVE ENTRY
-        val latestHasPrev by rememberUpdatedState(uiState.hasPreviousEntry)
-        val latestHasNext by rememberUpdatedState(uiState.hasNextEntry)
+        val hasSheetOverlay = navHistory.lastOrNull() is DetailNavStep.Sheet
+        val latestHasSheetOverlay by rememberUpdatedState(hasSheetOverlay)
+        val latestHasPrev by rememberUpdatedState(uiState.hasPreviousEntry && !hasSheetOverlay && !uiState.isPreviewMode)
+        val latestHasNext by rememberUpdatedState(uiState.hasNextEntry && !hasSheetOverlay && !uiState.isPreviewMode)
         val horizontalFlickPx = remember(density) { with(density) { 340.dp.toPx() } }
         val backSwipeThresholdPx = remember(density) { with(density) { 96.dp.toPx() } }
         Box(
@@ -937,6 +953,7 @@ fun DetailScreen(
                             requireUnconsumed = false,
                             pass = PointerEventPass.Initial
                         )
+                        if (latestHasSheetOverlay) return@awaitEachGesture
                         val startPos = down.position
                         val startedAtTop = latestIsAtTop()
                         var lockMode = 0 // 0 = undecided, 1 = pull_down, 2 = passthrough
@@ -1058,6 +1075,7 @@ fun DetailScreen(
                     var rawDragX = 0f
                     detectHorizontalDragGestures(
                         onDragStart = {
+                            if (latestHasSheetOverlay) return@detectHorizontalDragGestures
                             activeSwipeJob?.cancel()
                             activeSwipeJob = null
                             if (pendingNavDir != 0) {
@@ -1076,6 +1094,10 @@ fun DetailScreen(
                             rawDragX = 0f
                         },
                         onDragEnd = {
+                            if (latestHasSheetOverlay || !isHorizontalDragging) {
+                                isHorizontalDragging = false
+                                return@detectHorizontalDragGestures
+                            }
                             isHorizontalDragging = false
                             val currentX = animatableOffsetX.value
                             val vx = velocityTracker.calculateVelocity().x
@@ -1172,6 +1194,7 @@ fun DetailScreen(
                             }
                         },
                         onHorizontalDrag = { change, dragAmount ->
+                            if (latestHasSheetOverlay || !isHorizontalDragging) return@detectHorizontalDragGestures
                             rawDragX += dragAmount
                             velocityTracker.addPosition(change.uptimeMillis, Offset(rawDragX, 0f))
                             val damped = if (animatableOffsetX.value + dragAmount < 0f && !latestHasNext) {
@@ -1301,7 +1324,8 @@ fun DetailScreen(
             Box(
                 Modifier.fillMaxSize().detailsContentReveal(
                     enabled = revealGeneration > 0,
-                    revealKey = revealGeneration
+                    revealKey = revealGeneration,
+                    holdMs = revealHoldMs
                 )
             ) {
             // Background presentation layer
@@ -1309,7 +1333,8 @@ fun DetailScreen(
                 FallbackBackgroundStyle.CINEMATIC_BLUR -> {
                     ArtworkBackdrop(
                         image = backdropBitmap,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        fadeInFirstImage = true
                     )
                 }
                 FallbackBackgroundStyle.DOMINANT_COLOR -> {
@@ -1545,7 +1570,9 @@ fun DetailScreen(
             )
         }
     }
-
+        }
+        // Render sheet overlays ABOVE and OUTSIDE DetailScreen's pull-down/sibling swipe container
+        // so touches and Android Back gestures on sheets never leak into the underlying entry.
         DetailNavSheetOverlay(
             navHistory = navHistory,
             item = item,
@@ -1568,7 +1595,6 @@ fun DetailScreen(
             onPushSheet = pushSheet,
             onPushPreview = pushPreview
         )
-        }
         if (modalState.showFullScreenCover && item != null) {
             // Neon snippet: pass canonical effective cover; viewer upgrades to
             // lossless/full-res and placeholderSourceKey guarantees slot-key hit

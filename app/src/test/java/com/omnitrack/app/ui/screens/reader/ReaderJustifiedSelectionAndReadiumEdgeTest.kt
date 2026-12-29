@@ -92,22 +92,28 @@ class ReaderJustifiedSelectionAndReadiumEdgeTest {
 
     @Test
     fun evaluateReadiumEdgeZone_detectsTopBottomAndCenterInCssPixels() {
-        val vh = 800f // 22% = 176 CSS px edge zone
+        val vh = 800f // 10% = 80 CSS px edge zone (clamped 48..84)
 
         // Middle of screen -> no auto-scroll
         val mid = evaluateReadiumEdgeZone(rectTopCss = 360f, rectBottomCss = 390f, viewportHeightCss = vh)
         assertEquals(0, mid.dir)
         assertEquals(0f, mid.proximity, 0.001f)
 
-        // Bottom edge (rectBottom = 756 -> 44px from bottom inside 176px zone -> prox = 0.75)
-        val bot = evaluateReadiumEdgeZone(rectTopCss = 726f, rectBottomCss = 756f, viewportHeightCss = vh)
+        // Normal paragraph 130px from top/bottom -> must NOT trigger edge scroll mid-paragraph
+        val upperPara = evaluateReadiumEdgeZone(rectTopCss = 130f, rectBottomCss = 160f, viewportHeightCss = vh)
+        assertEquals(0, upperPara.dir)
+        val lowerPara = evaluateReadiumEdgeZone(rectTopCss = 640f, rectBottomCss = 670f, viewportHeightCss = vh)
+        assertEquals(0, lowerPara.dir)
+
+        // Bottom edge (rectBottom = 780 -> 20px from bottom inside 80px zone -> prox = 0.75)
+        val bot = evaluateReadiumEdgeZone(rectTopCss = 750f, rectBottomCss = 780f, viewportHeightCss = vh)
         assertEquals(1, bot.dir)
         assertEquals(0.75f, bot.proximity, 0.01f)
         val botStep = computeReadiumEdgeScrollStep(bot.dir, bot.proximity, minStepPx = 4f, maxStepPx = 18f)
         assertEquals(14.5, botStep, 0.05)
 
-        // Top edge (rectTop = 44 -> 44px from top inside 176px zone -> prox = 0.75, negative step)
-        val top = evaluateReadiumEdgeZone(rectTopCss = 44f, rectBottomCss = 74f, viewportHeightCss = vh)
+        // Top edge (rectTop = 20 -> 20px from top inside 80px zone -> prox = 0.75, negative step)
+        val top = evaluateReadiumEdgeZone(rectTopCss = 20f, rectBottomCss = 50f, viewportHeightCss = vh)
         assertEquals(-1, top.dir)
         assertEquals(0.75f, top.proximity, 0.01f)
         val topStep = computeReadiumEdgeScrollStep(top.dir, top.proximity, minStepPx = 4f, maxStepPx = 18f)

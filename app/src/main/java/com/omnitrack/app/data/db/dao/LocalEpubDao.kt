@@ -93,4 +93,7 @@ interface LocalEpubDao {
 
     @Query("UPDATE local_epub_files SET mediaId = :newMediaId WHERE mediaId = :oldMediaId")
     suspend fun reassignMediaId(oldMediaId: Long, newMediaId: Long)
+
+    @Query("UPDATE local_epub_files SET mediaId = NULL")
+    suspend fun unlinkAllMediaIds()
 }

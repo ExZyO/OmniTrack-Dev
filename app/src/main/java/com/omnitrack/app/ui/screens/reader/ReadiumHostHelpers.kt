@@ -81,9 +81,9 @@ internal fun evaluateReadiumEdgeZone(
     rectTopCss: Float,
     rectBottomCss: Float,
     viewportHeightCss: Float,
-    edgeZoneMinCss: Float = 120f,
-    edgeZoneMaxCss: Float = 180f,
-    edgeZoneFraction: Float = 0.22f
+    edgeZoneMinCss: Float = 48f,
+    edgeZoneMaxCss: Float = 84f,
+    edgeZoneFraction: Float = 0.10f
 ): ReadiumEdgeZoneHit {
     if (viewportHeightCss <= 0f || rectBottomCss <= rectTopCss) {
         return ReadiumEdgeZoneHit(0, 0f, viewportHeightCss * 0.5f)

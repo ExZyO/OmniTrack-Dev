@@ -271,11 +271,11 @@ internal fun DetailNavSheetOverlay(
                 val epMdblistEnabled by remember(appInstance) {
                     appInstance?.preferenceManager?.mdblistTrackerEnabled ?: kotlinx.coroutines.flow.flowOf(false)
                 }.collectAsState(initial = false)
-                val connectedEpTrackers = remember(epTrackerTokens.traktToken, epMdblistKey, epMdblistEnabled, item.mediaType) {
+                val connectedEpTrackers = remember(epTrackerTokens.traktToken, epTrackerTokens.mdblistToken, epMdblistKey, epMdblistEnabled, item.mediaType) {
                     if (item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME) {
                         buildList {
                             if (!epTrackerTokens.traktToken.isNullOrBlank()) add("Trakt")
-                            if (epMdblistEnabled && epMdblistKey.isNotBlank()) add("MDBList")
+                            if (!epTrackerTokens.mdblistToken.isNullOrBlank() || (epMdblistEnabled && epMdblistKey.isNotBlank())) add("MDBList")
                         }
                     } else emptyList()
                 }

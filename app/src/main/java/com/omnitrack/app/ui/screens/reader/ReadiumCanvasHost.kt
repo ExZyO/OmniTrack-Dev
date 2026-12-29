@@ -2600,7 +2600,7 @@ fun ReadiumCanvasHost(
             }
             // Stop cleanly if finger is lifted straight off the edge without moving out of the zone.
             val idleMs = System.currentTimeMillis() - lastEdgeDragEventMs
-            if (idleMs > 1800L) {
+            if (idleMs > 1200L) {
                 AppLogger.d("ReadiumEdgeScroll", "stop reason=idle_watchdog(${idleMs}ms) ticks=$tick")
                 stopSelectionEdgeAutoScroll(emitSettled = true)
                 break
@@ -2626,7 +2626,6 @@ fun ReadiumCanvasHost(
                     val density = gestureFrameRef?.resources?.displayMetrics?.density ?: 3f
                     val nativeMoved = gestureFrameRef?.scrollActiveWebViewByPx((stepPx * density).roundToInt()) == true
                     if (nativeMoved) {
-                        controller.extendSelectionAtJs(edgeScrollXFrac, edgeScrollYFrac, edgeScrollMovedEnd, edgeScrollDir)
                         if (tick == 1) AppLogger.d("ReadiumEdgeScroll", "native WebView.scrollBy fallback moved")
                     } else {
                         AppLogger.d("ReadiumEdgeScroll", "stop reason=$res(native_stuck)")

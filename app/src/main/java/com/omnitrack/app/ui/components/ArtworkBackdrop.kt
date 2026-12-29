@@ -2,6 +2,8 @@ package com.omnitrack.app.ui.components
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -216,8 +218,25 @@ fun rememberArtworkBackdrop(imageUrl: String?, enabled: Boolean = true): ImageBi
 fun ArtworkBackdrop(
     image: ImageBitmap?,
     modifier: Modifier = Modifier,
-    alignment: Alignment = Alignment.Center
+    alignment: Alignment = Alignment.Center,
+    fadeInFirstImage: Boolean = false
 ) {
+    // First bitmap fades in instead of popping (white/grey wash on open when a
+    // light cover is the backdrop). Later bitmap swaps stay instant so sibling
+    // swipe handoff is unchanged.
+    val firstImageAlpha = remember { Animatable(if (fadeInFirstImage) 0f else 1f) }
+    var hasShownImage by remember { mutableStateOf(false) }
+    LaunchedEffect(image, fadeInFirstImage) {
+        if (image != null) {
+            if (fadeInFirstImage && !hasShownImage) {
+                hasShownImage = true
+                firstImageAlpha.animateTo(1f, tween(200))
+            } else {
+                hasShownImage = true
+                firstImageAlpha.snapTo(1f)
+            }
+        }
+    }
     Box(modifier = modifier.fillMaxSize().background(AmoledBlack)) {
         if (image != null) {
             Image(
@@ -225,7 +244,9 @@ fun ArtworkBackdrop(
                 contentDescription = null,
                 alignment = alignment,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    alpha = firstImageAlpha.value
+                }
             )
         }
         Box(Modifier.fillMaxSize().background(backdropScrim))

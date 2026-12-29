@@ -97,6 +97,8 @@ fun PosterCustomizationSheet(
     val currentCustomPosterPattern by preferenceManager.customPosterUrlPattern.collectAsState(initial = "")
     var editingPattern by remember(currentCustomPosterPattern) { mutableStateOf(currentCustomPosterPattern) }
 
+    var draftWidth by remember(style.widthDp) { mutableFloatStateOf(style.widthDp.toFloat()) }
+    var draftRadius by remember(style.cornerRadiusDp) { mutableFloatStateOf(style.cornerRadiusDp.toFloat()) }
     var draftEdge by remember(style.cardDepthEdgeStrength) { mutableFloatStateOf(style.cardDepthEdgeStrength.toFloat()) }
     var draftSheen by remember(style.cardDepthSheenStrength) { mutableFloatStateOf(style.cardDepthSheenStrength.toFloat()) }
     var draftCoverage by remember(style.cardDepthEdgeCoverage) { mutableFloatStateOf(style.cardDepthEdgeCoverage.toFloat()) }
@@ -203,7 +205,7 @@ fun PosterCustomizationSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "LIVE PREVIEW • ${style.widthDp}dp × ${if (style.isLandscape) "16:9" else "2:3"} • ${style.cornerRadiusDp}dp radius",
+                    text = "LIVE PREVIEW • ${draftWidth.roundToInt()}dp × ${if (style.isLandscape) "16:9" else "2:3"} • ${draftRadius.roundToInt()}dp radius",
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = AccentGold,
@@ -211,14 +213,14 @@ fun PosterCustomizationSheet(
                 )
 
                 val previewCornerRadius by animateDpAsState(
-                    targetValue = style.cornerRadiusDp.dp,
+                    targetValue = draftRadius.dp,
                     label = "previewCornerRadius"
                 )
 
                 val effectivePreviewWidth = if (style.isLandscape) {
-                    (style.widthDp * (180f / 110f)).dp
+                    (draftWidth * (180f / 110f)).dp
                 } else {
-                    style.widthDp.dp
+                    draftWidth.dp
                 }
 
                 Box(
@@ -280,6 +282,11 @@ fun PosterCustomizationSheet(
 
             // Section 1: Card Width / Grid Density
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Applies to Library & Discover grids. Home shelves use Home Customizer → Home Cover Size.",
+                    fontSize = 11.sp,
+                    color = TextSecondary
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -292,7 +299,7 @@ fun PosterCustomizationSheet(
                         color = TextPrimary
                     )
                     Text(
-                        text = "${style.widthDp} dp",
+                        text = "${draftWidth.roundToInt()} dp",
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = AccentGold
@@ -304,7 +311,7 @@ fun PosterCustomizationSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     widthPresets.forEach { preset ->
-                        val isSelected = style.widthDp == preset.value
+                        val isSelected = draftWidth.roundToInt() == preset.value
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -313,6 +320,7 @@ fun PosterCustomizationSheet(
                                     else Color.White.copy(alpha = 0.05f)
                                 )
                                 .clickable {
+                                    draftWidth = preset.value.toFloat()
                                     scope.launch { preferenceManager.updatePosterWidthDp(preset.value) }
                                 }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -328,8 +336,11 @@ fun PosterCustomizationSheet(
                 }
 
                 Slider(
-                    value = style.widthDp.toFloat(),
-                    onValueChange = { scope.launch { preferenceManager.updatePosterWidthDp(it.toInt()) } },
+                    value = draftWidth,
+                    onValueChange = { draftWidth = it },
+                    onValueChangeFinished = {
+                        scope.launch { preferenceManager.updatePosterWidthDp(draftWidth.roundToInt()) }
+                    },
                     valueRange = 90f..240f,
                     colors = SliderDefaults.colors(
                         thumbColor = AccentGold,
@@ -353,7 +364,7 @@ fun PosterCustomizationSheet(
                         color = TextPrimary
                     )
                     Text(
-                        text = "${style.cornerRadiusDp} dp",
+                        text = "${draftRadius.roundToInt()} dp",
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = AccentGold
@@ -365,7 +376,7 @@ fun PosterCustomizationSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     radiusPresets.forEach { preset ->
-                        val isSelected = style.cornerRadiusDp == preset.value
+                        val isSelected = draftRadius.roundToInt() == preset.value
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -374,6 +385,7 @@ fun PosterCustomizationSheet(
                                     else Color.White.copy(alpha = 0.05f)
                                 )
                                 .clickable {
+                                    draftRadius = preset.value.toFloat()
                                     scope.launch { preferenceManager.updatePosterCornerRadiusDp(preset.value) }
                                 }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -389,8 +401,11 @@ fun PosterCustomizationSheet(
                 }
 
                 Slider(
-                    value = style.cornerRadiusDp.toFloat(),
-                    onValueChange = { scope.launch { preferenceManager.updatePosterCornerRadiusDp(it.toInt()) } },
+                    value = draftRadius,
+                    onValueChange = { draftRadius = it },
+                    onValueChangeFinished = {
+                        scope.launch { preferenceManager.updatePosterCornerRadiusDp(draftRadius.roundToInt()) }
+                    },
                     valueRange = 0f..24f,
                     colors = SliderDefaults.colors(
                         thumbColor = AccentGold,

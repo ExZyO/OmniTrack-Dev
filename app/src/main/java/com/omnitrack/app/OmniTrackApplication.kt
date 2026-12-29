@@ -118,6 +118,11 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.hasCompletedOnboarding.collect { } }
             launch { preferenceManager.chimanewLibrarySettings.collect { } }
             launch { preferenceManager.audiobookSettings.collect { } }
+            // Hydrate tracker safety gates immediately so early startup/reconnect code sees real values
+            launch { preferenceManager.unboundTrackerKeys.collect { } }
+            launch { preferenceManager.trackerAutoBindEnabled.collect { } }
+            launch { preferenceManager.trackerAutoPullEnabled.collect { } }
+            launch { preferenceManager.trackerAutoPushEnabled.collect { } }
 
             // Defer secondary settings & API-key DataStore collectors past first drawn frame
             // to eliminate 40+ concurrent startup coroutine fan-outs during initial composition.
@@ -153,13 +158,9 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.perTabLibraryFilters.collect { } }
             launch { preferenceManager.hideUnratedPosterRatings.collect { } }
             launch { preferenceManager.hideUserPosterRatings.collect { } }
-            launch { preferenceManager.unboundTrackerKeys.collect { } }
             launch { preferenceManager.readerThemeSettings.collect { } }
             launch { preferenceManager.deletedReaderAnnotationKeys.collect { } }
             launch { preferenceManager.pinnedSubfolderGroups.collect { } }
-            launch { preferenceManager.trackerAutoBindEnabled.collect { } }
-            launch { preferenceManager.trackerAutoPullEnabled.collect { } }
-            launch { preferenceManager.trackerAutoPushEnabled.collect { } }
             launch { preferenceManager.mediaCategoryPrefs.collect { } }
             launch { preferenceManager.localBooksSettings.collect { } }
             launch {
@@ -225,7 +226,9 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
                         reconnectDrainJob = appScope.launch {
                             delay(2_500L)
                             runCatching {
-                                if (database.syncQueueDao().getPendingTasksSnapshot().isNotEmpty()) {
+                                if (PreferenceManager.cachedTrackerAutoPushEnabled &&
+                                    database.syncQueueDao().getPendingTasksSnapshot().isNotEmpty()
+                                ) {
                                     trackerSyncEngine.drainQueue()
                                 }
                             }

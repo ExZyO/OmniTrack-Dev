@@ -521,8 +521,7 @@ fun ReaderSelectionToolbar(
             onDismiss = { showCustomColorPicker = false },
             onConfirm = { picked ->
                 activeColorArgb = picked
-                onStyleColorChange(activeStyle, picked)
-                // Immediately save & apply the custom highlight color
+                // Save & apply the custom highlight color once (avoid double-upsert with onStyleColorChange).
                 onHighlight(selection.startOffset, selection.endOffset, selectedSlice, activeStyle, picked)
                 showCustomColorPicker = false
                 onDismiss()

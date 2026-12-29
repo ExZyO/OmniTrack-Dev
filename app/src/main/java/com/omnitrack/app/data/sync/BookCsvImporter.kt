@@ -5,6 +5,8 @@ import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.model.TrackingStatus
 import com.omnitrack.app.data.repository.MediaRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class BookImportSummary(
@@ -15,10 +17,12 @@ data class BookImportSummary(
 
 object BookCsvImporter {
 
+    private val importMutex = Mutex()
+
     suspend fun importCsv(
         content: String,
         mediaRepository: MediaRepository
-    ): BookImportSummary = withContext(Dispatchers.IO) {
+    ): BookImportSummary = importMutex.withLock { withContext(Dispatchers.IO) {
         val cleaned = content.removePrefix("\uFEFF")
         val rows = parseRfc4180Csv(cleaned)
         if (rows.size < 2) {
@@ -129,12 +133,12 @@ object BookCsvImporter {
         }
 
         BookImportSummary(imported = imported, updated = updated)
-    }
+    } }
 
     suspend fun importLetterboxdCsv(
         content: String,
         mediaRepository: MediaRepository
-    ): BookImportSummary = withContext(Dispatchers.IO) {
+    ): BookImportSummary = importMutex.withLock { withContext(Dispatchers.IO) {
         val cleaned = content.removePrefix("\uFEFF")
         val rows = parseRfc4180Csv(cleaned)
         if (rows.size < 2) {
@@ -197,12 +201,12 @@ object BookCsvImporter {
             }
         }
         BookImportSummary(imported = imported, updated = updated)
-    }
+    } }
 
     suspend fun importMalXml(
         content: String,
         mediaRepository: MediaRepository
-    ): BookImportSummary = withContext(Dispatchers.IO) {
+    ): BookImportSummary = importMutex.withLock { withContext(Dispatchers.IO) {
         val isManga = "<manga>" in content && "<anime>" !in content
         val blockRegex = Regex("""<(anime|manga)>(.*?)</\1>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
         val matches = blockRegex.findAll(content).toList()
@@ -271,7 +275,7 @@ object BookCsvImporter {
             }
         }
         BookImportSummary(imported = imported, updated = updated)
-    }
+    } }
 
     private fun cleanIsbn(raw: String?): String? {
         if (raw.isNullOrBlank()) return null

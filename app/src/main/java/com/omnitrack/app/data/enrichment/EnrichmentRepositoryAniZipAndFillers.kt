@@ -131,13 +131,13 @@ internal suspend fun EnrichmentRepository.fetchAniListSeasonIdImpl(
 
 private suspend fun EnrichmentRepository.fetchAniZipRoot(anilistId: Long): JsonObject? = withContext(Dispatchers.IO) {
     EnrichmentRepository.aniZipRootCache[anilistId]?.let { return@withContext it }
-    val missAt = aniZipMissTimestamps[anilistId]
+    val missAt = EnrichmentRepository.aniZipMissTimestamps[anilistId]
     if (missAt != null && (System.currentTimeMillis() - missAt) < 10 * 60_000L) {
         return@withContext null
     }
     NetworkPacer.coalesce("anizip_root_$anilistId") {
         EnrichmentRepository.aniZipRootCache[anilistId]?.let { return@coalesce it }
-        val innerMissAt = aniZipMissTimestamps[anilistId]
+        val innerMissAt = EnrichmentRepository.aniZipMissTimestamps[anilistId]
         if (innerMissAt != null && (System.currentTimeMillis() - innerMissAt) < 10 * 60_000L) {
             return@coalesce null
         }
@@ -150,21 +150,21 @@ private suspend fun EnrichmentRepository.fetchAniZipRoot(anilistId: Long): JsonO
                     .build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        aniZipMissTimestamps[anilistId] = System.currentTimeMillis()
+                        EnrichmentRepository.aniZipMissTimestamps[anilistId] = System.currentTimeMillis()
                         return@withAniZipPacing null
                     }
                     val body = resp.body?.string() ?: run {
-                        aniZipMissTimestamps[anilistId] = System.currentTimeMillis()
+                        EnrichmentRepository.aniZipMissTimestamps[anilistId] = System.currentTimeMillis()
                         return@withAniZipPacing null
                     }
                     val root = json.parseToJsonElement(body).jsonObject
                     EnrichmentRepository.aniZipRootCache[anilistId] = root
-                    aniZipMissTimestamps.remove(anilistId)
+                    EnrichmentRepository.aniZipMissTimestamps.remove(anilistId)
                     root
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                aniZipMissTimestamps[anilistId] = System.currentTimeMillis()
+                EnrichmentRepository.aniZipMissTimestamps[anilistId] = System.currentTimeMillis()
                 null
             }
         }

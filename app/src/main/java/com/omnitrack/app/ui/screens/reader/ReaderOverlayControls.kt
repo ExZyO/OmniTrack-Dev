@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -431,6 +432,11 @@ fun ReaderBottomStatusFooter(
     backgroundColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val footerTextColor = if (backgroundColor.alpha >= 0.5f && backgroundColor.luminance() > 0.45f) {
+        Color(0xFF2B2418)
+    } else {
+        Color(0xFFEAEAEA)
+    }
     val chMinLabel = if (chMinsLeft == 1) "1 min left in chapter" else "$chMinsLeft mins left in chapter"
     val bookLeftLabel = if (bookMinsLeft >= 60) {
         val hrs = bookMinsLeft / 60
@@ -455,12 +461,12 @@ fun ReaderBottomStatusFooter(
         ) {
             Text(
                 text = chMinLabel,
-                color = Color.White,
+                color = footerTextColor,
                 fontSize = 9.5.sp
             )
             Text(
                 text = bookLeftLabel,
-                color = Color.White,
+                color = footerTextColor,
                 fontSize = 9.5.sp
             )
         }
@@ -472,7 +478,7 @@ fun ReaderBottomStatusFooter(
         ) {
             Text(
                 text = "$chapterTitle ($curChPage/$chPages)",
-                color = Color.White,
+                color = footerTextColor,
                 fontSize = 9.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -481,7 +487,7 @@ fun ReaderBottomStatusFooter(
             Spacer(Modifier.width(8.dp))
             Text(
                 text = "$currentPage/$totalPages",
-                color = Color.White,
+                color = footerTextColor,
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.Medium
             )

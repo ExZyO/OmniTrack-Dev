@@ -215,6 +215,7 @@ class HomeViewModel(
     val discoverGridState = androidx.compose.foundation.lazy.grid.LazyGridState()
     val historyListState = androidx.compose.foundation.lazy.LazyListState()
     val settingsScrollState = androidx.compose.foundation.ScrollState(initial = 0)
+    val releaseCalendarUiState = com.omnitrack.app.ui.screens.home.views.ReleaseCalendarUiState()
     val tabGridStates = mutableMapOf<String, androidx.compose.foundation.lazy.grid.LazyGridState>()
     val tabListStates = mutableMapOf<String, androidx.compose.foundation.lazy.LazyListState>()
     var cachedLibraryUnsearchedKey: Any? = null

@@ -554,11 +554,24 @@ object ChimanewBridgeManager {
 
         // Clear stale chimanewMangaId links on entries that were removed from Chimanew's library
         // so "Open in Chimanew" never launches a dead ID (keeps the OmniTrack entry & progress safe).
+        // Guard against partial/truncated library reads: never mass-unlink when a read looks incomplete.
         if (parsed.isNotEmpty()) {
             val liveChimanewIds = parsed.mapNotNullTo(HashSet()) { it.chimanewMangaId.takeIf { id -> id > 0L } }
-            for (existing in allManga) {
-                val linkedId = existing.chimanewMangaId ?: continue
-                if (existing.id !in matchedGroups && linkedId !in liveChimanewIds) {
+            val currentlyLinked = allManga.filter { it.chimanewMangaId != null }
+            val candidatesToUnlink = currentlyLinked.filter { existing ->
+                val linkedId = existing.chimanewMangaId!!
+                existing.id !in matchedGroups && linkedId !in liveChimanewIds
+            }
+            val looksLikePartialRead = currentlyLinked.size >= 5 &&
+                candidatesToUnlink.size > (currentlyLinked.size / 2) &&
+                (matchedGroups.isEmpty() || parsed.size < currentlyLinked.size / 2)
+            if (looksLikePartialRead) {
+                com.omnitrack.app.util.AppLogger.w(
+                    "ChimanewBridge",
+                    "Skipped mass-unlinking ${candidatesToUnlink.size}/${currentlyLinked.size} manga links (parsed=${parsed.size} looks like a partial read)"
+                )
+            } else {
+                for (existing in candidatesToUnlink) {
                     repository.updateMedia(existing.copy(chimanewMangaId = null))
                 }
             }

@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -130,6 +132,8 @@ fun TrackerAccountsSheet(
         ?: lastGlobalResults["tracker_sync_all"]?.message
     var showApiKeyConfigSheet by remember { mutableStateOf(false) }
     var showBackupRestoreSheet by remember { mutableStateOf(false) }
+    var pendingDisconnectService by remember { mutableStateOf<TrackerServiceId?>(null) }
+    var pendingDisconnectQueuedCount by remember { mutableStateOf(0) }
 
     // SIMKL PIN Code State
     var showSimklPinDialog by remember { mutableStateOf(false) }
@@ -361,7 +365,7 @@ fun TrackerAccountsSheet(
                                     com.omnitrack.app.data.sync.GlobalSyncResult(
                                         taskId = "tracker_sync_all",
                                         message = summaryText,
-                                        isError = false
+                                        isError = drain.failed > 0 || drain.expiredAuth
                                     )
                                 }
                             },
@@ -768,17 +772,15 @@ fun TrackerAccountsSheet(
                     },
                     onDisconnect = {
                         val svc = activeService
-                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.cancelTask("tracker_import_${svc.name}")
-                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.cancelTask("tracker_push_${svc.name}")
                         scope.launch {
-                            if (svc == TrackerServiceId.MDBLIST) {
-                                tokenManager.saveMdblistTokens(null, null)
-                                app.preferenceManager.setMdblistTrackerEnabled(false)
-                            } else {
-                                tokenManager.clearTrackerToken(svc.name)
-                            }
-                            runCatching { app.repository.deleteAllSyncTasksForTracker(svc.name) }
-                            Toast.makeText(context, "${svc.title} disconnected", Toast.LENGTH_SHORT).show()
+                            val pendingCount = runCatching {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    app.database.syncQueueDao().getPendingTasksSnapshot()
+                                        .count { it.trackerType.equals(svc.name, ignoreCase = true) }
+                                }
+                            }.getOrDefault(0)
+                            pendingDisconnectQueuedCount = pendingCount
+                            pendingDisconnectService = svc
                         }
                     },
                     onTmdbSignIn = {
@@ -971,6 +973,59 @@ fun TrackerAccountsSheet(
     if (showBackupRestoreSheet) {
         BackupRestoreSheet(
             onDismiss = { showBackupRestoreSheet = false }
+        )
+    }
+
+    pendingDisconnectService?.let { svc ->
+        AlertDialog(
+            onDismissRequest = { pendingDisconnectService = null },
+            containerColor = DarkSurfaceElevated,
+            title = {
+                Text(
+                    text = "Sign out of ${svc.title}?",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                val queueNote = if (pendingDisconnectQueuedCount > 0) {
+                    "You have $pendingDisconnectQueuedCount unsynced change(s) queued for ${svc.title}. Signing out will cancel active syncs and clear those queued pushes. Your local library entries stay untouched."
+                } else {
+                    "This disconnects ${svc.title} on this device. Your local library entries and ratings will stay untouched."
+                }
+                Text(
+                    text = queueNote,
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDisconnectService = null
+                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.cancelTask("tracker_import_${svc.name}")
+                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.cancelTask("tracker_push_${svc.name}")
+                        scope.launch {
+                            if (svc == TrackerServiceId.MDBLIST) {
+                                tokenManager.saveMdblistTokens(null, null)
+                                app.preferenceManager.setMdblistTrackerEnabled(false)
+                            } else {
+                                tokenManager.clearTrackerToken(svc.name)
+                            }
+                            runCatching { app.repository.deleteAllSyncTasksForTracker(svc.name) }
+                            Toast.makeText(context, "${svc.title} disconnected", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("Sign Out", color = androidx.compose.ui.graphics.Color(0xFFFCA5A5), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDisconnectService = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
         )
     }
 }

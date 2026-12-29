@@ -495,9 +495,9 @@ internal fun LibraryTabScaffoldContent(
             val memberMediaIds = remember(allLibraryGroupMemberships) {
                 allLibraryGroupMemberships.map { it.mediaId }.toSet()
             }
-            val looseItemIdsInTab = remember(activeTabFilteredItems, memberMediaIds, modalState.debouncedSearchQuery, libSettings.filterGroupsOnly) {
+            val looseItemIdsInTab = remember(activeTabFilteredItems, memberMediaIds, modalState.debouncedSearchQuery, activeTabEffectiveSettings.filterGroupsOnly) {
                 when {
-                    libSettings.filterGroupsOnly -> emptySet()
+                    activeTabEffectiveSettings.filterGroupsOnly -> emptySet()
                     modalState.debouncedSearchQuery.isNotBlank() -> activeTabFilteredItems.map { it.id }.toSet()
                     else -> activeTabFilteredItems.filter { it.id !in memberMediaIds }.map { it.id }.toSet()
                 }

@@ -181,11 +181,14 @@ internal fun LibraryGroupBodyContent(
         }
 
         effectiveDisplayMode != LibraryDisplayMode.LIST -> {
-            val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-            val cols = if (isLandscape) {
-                effectiveSettings.landscapeColumns.coerceIn(4, 8)
-            } else {
-                effectiveSettings.portraitColumns.coerceIn(2, 6)
+            val configuration = LocalConfiguration.current
+            val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val cols = when {
+                posterStyle.isLandscape -> if (isLandscape) 2 else 1
+                isLandscape -> effectiveSettings.landscapeColumns.coerceIn(4, 8)
+                effectiveSettings.portraitColumns > 0 -> effectiveSettings.portraitColumns.coerceIn(2, 6)
+                // Auto (0): derive from Card Width like the main library grid.
+                else -> (configuration.screenWidthDp / posterStyle.widthDp).coerceAtLeast(2)
             }
             val isDense = cols >= 5
             LazyVerticalGrid(

@@ -72,6 +72,18 @@ object OmniBackupManager {
         allRestoredMappedUris = allRestoredMappedUris
     )
 
+    internal fun mergeMediaItemForRestore(
+        existing: MediaItemEntity,
+        incoming: MediaItemEntity,
+        includeCustomArtwork: Boolean,
+        mappedEpubUri: String?
+    ): MediaItemEntity = mergeMediaItemForRestoreImpl(
+        existing = existing,
+        incoming = incoming,
+        includeCustomArtwork = includeCustomArtwork,
+        mappedEpubUri = mappedEpubUri
+    )
+
     internal fun isSensitiveCredentialKey(key: String): Boolean {
         val k = key.lowercase(Locale.US)
         return k.startsWith("token_") ||

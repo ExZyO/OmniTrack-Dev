@@ -233,6 +233,20 @@ private fun BackupCreateTabContent(
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
+            if (createCredentialsPassword.isBlank()) {
+                Text(
+                    text = "No password set — tracker tokens and API keys will be stored unencrypted inside this backup file. Set a password if you plan to store or share it in cloud storage.",
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = AccentGold,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(AccentGold.copy(alpha = 0.08f))
+                        .border(0.75.dp, AccentGold.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
         }
     }
 
@@ -285,12 +299,12 @@ fun BackupRestoreSheet(
     var isScanningRepair by remember { mutableStateOf(false) }
     var readerCounts by remember { mutableStateOf<com.omnitrack.app.data.repository.MediaRepository.ReaderDataCounts?>(null) }
     var noteImageCount by remember { mutableIntStateOf(0) }
-    var clearHighlights by remember { mutableStateOf(true) }
-    var clearBookmarks by remember { mutableStateOf(true) }
-    var clearSessions by remember { mutableStateOf(true) }
-    var clearRules by remember { mutableStateOf(true) }
-    var clearPending by remember { mutableStateOf(true) }
-    var clearNoteImages by remember { mutableStateOf(true) }
+    var clearHighlights by remember { mutableStateOf(false) }
+    var clearBookmarks by remember { mutableStateOf(false) }
+    var clearSessions by remember { mutableStateOf(false) }
+    var clearRules by remember { mutableStateOf(false) }
+    var clearPending by remember { mutableStateOf(false) }
+    var clearNoteImages by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var isClearingReaderData by remember { mutableStateOf(false) }
     val initialRestoreCompletedAtMs = remember { taskState.lastRestoreCompletedAtMs }

@@ -385,7 +385,7 @@ internal suspend fun TrackerSyncEngine.drainQueueDetailedImpl(targetTrackerKey: 
             expiredAuth = true,
             lastError = "Not signed in"
         )
-        val refreshableServices = setOf("MAL", "TRAKT", "SIMKL", "BANGUMI", "COMICK")
+        val refreshableServices = setOf("MAL", "TRAKT", "SIMKL", "BANGUMI", "COMICK", "MDBLIST")
         val expiredTrackers = mutableSetOf<String>()
         var pushedCount = 0
         var failedCount = 0
@@ -400,10 +400,9 @@ internal suspend fun TrackerSyncEngine.drainQueueDetailedImpl(targetTrackerKey: 
 
             if (key == "TMDB" && activeTokens.tmdbSessionId.isNullOrBlank()) {
                 expiredTrackers.add(key)
-                syncQueueDao.deleteAllForTracker(key)
                 failedCount++
-                lastError = "TMDb write session inactive"
-                AppLogger.w("TrackerSync", "TMDb write session inactive — cleared stale queued TMDB tasks")
+                lastError = "TMDb write session inactive — queued edits preserved"
+                AppLogger.w("TrackerSync", "TMDb write session inactive — preserving queued TMDB tasks until reconnected")
                 continue
             }
 
@@ -425,7 +424,12 @@ internal suspend fun TrackerSyncEngine.drainQueueDetailedImpl(targetTrackerKey: 
                 else -> true
             }
             if (!hasTokenForKey) {
-                syncQueueDao.deleteAllForTracker(key)
+                // Never drop queued tasks when a token looks blank (can happen before DataStore
+                // finishes hydrating or while a session is temporarily disconnected).
+                expiredTrackers.add(key)
+                failedCount++
+                lastError = "$key not signed in — queued edits preserved"
+                AppLogger.w("TrackerSync", "No active token for $key — preserving queued tasks until signed in")
                 continue
             }
 
@@ -458,10 +462,9 @@ internal suspend fun TrackerSyncEngine.drainQueueDetailedImpl(targetTrackerKey: 
                 }
                 outcome.httpCode == 401 || outcome.httpCode == 403 -> {
                     expiredTrackers.add(key)
-                    syncQueueDao.deleteAllForTracker(key)
                     failedCount++
-                    lastError = "$key session expired (HTTP ${outcome.httpCode})"
-                    AppLogger.w("TrackerSync", "Auth expired for $key — reconnect in Tracker Accounts")
+                    lastError = "$key session expired (HTTP ${outcome.httpCode}) — queued edits preserved"
+                    AppLogger.w("TrackerSync", "Auth expired for $key — preserving queued edits until reconnected in Tracker Accounts")
                 }
                 task.retryCount >= 4 -> {
                     syncQueueDao.deleteTask(task.id)
@@ -525,7 +528,7 @@ internal suspend fun TrackerSyncEngine.pushItemToTrackersImpl(
             return@withLock listOf(TrackerSyncOutcome("NONE", false, null, "No signed-in & bound trackers selected"))
         }
 
-        val refreshableServices = setOf("MAL", "TRAKT", "SIMKL", "BANGUMI", "COMICK")
+        val refreshableServices = setOf("MAL", "TRAKT", "SIMKL", "BANGUMI", "COMICK", "MDBLIST")
         val outcomes = coroutineScope {
             targets.map { key ->
                 async {

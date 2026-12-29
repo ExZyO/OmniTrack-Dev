@@ -109,7 +109,8 @@ data class RemoteTrackerEntrySnapshot(
 data class TrackerOverrideConfig(
     val useCustomNote: Boolean = false,
     val customNote: String? = null,
-    val episodeOffset: Int = 0
+    val episodeOffset: Int = 0,
+    val isPrivate: Boolean? = null
 )
 
 object TrackerMetadataCodec {
@@ -133,7 +134,9 @@ object TrackerMetadataCodec {
     }
 
     fun encodeOverrides(map: Map<String, TrackerOverrideConfig>): String? {
-        val pruned = map.filterValues { it.useCustomNote || !it.customNote.isNullOrBlank() || it.episodeOffset != 0 }
+        val pruned = map.filterValues {
+            it.useCustomNote || !it.customNote.isNullOrBlank() || it.episodeOffset != 0 || it.isPrivate != null
+        }
         if (pruned.isEmpty()) return null
         return runCatching { codecJson.encodeToString(pruned) }.getOrNull()
     }

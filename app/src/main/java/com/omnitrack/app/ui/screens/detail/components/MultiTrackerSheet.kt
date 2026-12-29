@@ -278,7 +278,7 @@ fun MultiTrackerSheet(
             noteCap = 0,
             supportsStatusLock = false,
             supportsPush = true,
-            isSignedIn = mdblistTrackerEnabled && mdblistApiKey.isNotBlank(),
+            isSignedIn = !tokens.mdblistToken.isNullOrBlank() || (mdblistTrackerEnabled && mdblistApiKey.isNotBlank()),
             browserUrlTemplate = { id ->
                 val seg = if (src.mediaType == MediaType.MOVIE) "movie" else "show"
                 "https://mdblist.com/$seg/$id"

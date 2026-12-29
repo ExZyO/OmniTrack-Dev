@@ -94,4 +94,10 @@ interface LocalAudiobookDao {
 
     @Query("DELETE FROM local_audiobooks WHERE folderId = :folderId")
     suspend fun deleteByFolder(folderId: String)
+
+    @Query("DELETE FROM local_audiobooks")
+    suspend fun deleteAll()
+
+    @Query("UPDATE local_audiobooks SET mediaId = NULL, epubUri = NULL")
+    suspend fun unlinkAll()
 }

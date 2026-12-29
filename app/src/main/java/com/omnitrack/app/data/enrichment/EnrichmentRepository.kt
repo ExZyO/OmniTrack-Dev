@@ -104,6 +104,7 @@ class EnrichmentRepository(
         internal val clearartMemoryCache = java.util.concurrent.ConcurrentHashMap<String, String>()
         internal val aniZipLogoMemoryCache = java.util.concurrent.ConcurrentHashMap<Long, String>()
         internal val aniZipRootCache = java.util.concurrent.ConcurrentHashMap<Long, JsonObject>()
+        internal val aniZipMissTimestamps = java.util.concurrent.ConcurrentHashMap<Long, Long>()
         internal val episodeFillerMemoryCache = java.util.concurrent.ConcurrentHashMap<Long, Map<Int, com.omnitrack.app.data.model.EpisodeFillerInfo>>()
         internal val seriesGraphSeasonCache = java.util.concurrent.ConcurrentHashMap<Long, List<ExternalEpisodeRating>>()
         @Volatile internal var jikanCircuitBreakerUntil = 0L
@@ -138,6 +139,7 @@ class EnrichmentRepository(
             clearartMemoryCache.clear()
             aniZipLogoMemoryCache.clear()
             aniZipRootCache.clear()
+            aniZipMissTimestamps.clear()
             episodeFillerMemoryCache.clear()
             seriesGraphSeasonCache.clear()
         }
@@ -151,6 +153,7 @@ class EnrichmentRepository(
                 clearartMemoryCache.remove("anilist_${item.mediaType}_$id")
                 aniZipLogoMemoryCache.remove(id)
                 aniZipRootCache.remove(id)
+                aniZipMissTimestamps.remove(id)
             }
             item.malId?.let { id ->
                 clearartMemoryCache.remove("mal_${item.mediaType}_$id")
@@ -391,8 +394,6 @@ class EnrichmentRepository(
     internal val characterDetailCache = java.util.concurrent.ConcurrentHashMap<Long, AnimeCharacterDetail>()
 
     internal val voiceActorDetailCache = java.util.concurrent.ConcurrentHashMap<Long, AnimeVoiceActorDetail>()
-
-    internal val aniZipMissTimestamps = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
     internal val aniZipEpisodesMemoryCache = java.util.concurrent.ConcurrentHashMap<Long, List<com.omnitrack.app.data.model.MediaEpisode>>()
 

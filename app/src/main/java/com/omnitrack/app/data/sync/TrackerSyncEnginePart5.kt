@@ -608,10 +608,8 @@ internal suspend fun TrackerSyncEngine.pullRemoteLibrariesImpl(onStatus: (String
         totalImported += res.imported + res.updated
     }
 
-    // 5b. MDBList Library & Episode Ratings Pull
-    if (com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled &&
-        com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.isNotBlank()
-    ) {
+    // 5b. MDBList Library & Episode Ratings Pull (supports both OAuth and API key)
+    if (isMdblistSyncReady(tokens)) {
         onStatus("Pulling MDBList history & episode ratings...")
         val res = importMdblistLibrary(onStatus)
         totalImported += res.imported + res.updated
@@ -659,6 +657,7 @@ internal suspend fun TrackerSyncEngine.pushHardcover(
     if (hcId.isBlank()) return TrackerSyncOutcome("HARDCOVER", false, null, "Hardcover ID not bound")
     val hcClient = HardcoverApiClient(client)
     val effNote = TrackerMetadataCodec.resolveEffectiveNote(item, "HARDCOVER", 0)
+    val hcPrivate = TrackerMetadataCodec.decodeOverrides(item.trackerOverridesJson)["HARDCOVER"]?.isPrivate ?: false
     val (ok, code) = hcClient.syncBookStatusDetailed(
         token = cleanToken,
         hardcoverId = hcId,
@@ -666,7 +665,7 @@ internal suspend fun TrackerSyncEngine.pushHardcover(
         rating10 = item.userRating,
         currentPage = item.currentProgress.toInt().takeIf { it > 0 },
         reviewNote = effNote,
-        isPrivate = item.anilistPrivate,
+        isPrivate = hcPrivate,
         totalPages = item.totalProgress?.toInt()?.takeIf { it > 0 },
         isbn13 = item.isbn?.trim()?.takeIf { it.isNotBlank() }
     )
