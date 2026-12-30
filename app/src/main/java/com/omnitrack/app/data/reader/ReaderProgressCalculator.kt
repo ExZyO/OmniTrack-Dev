@@ -70,9 +70,10 @@ object ReaderProgressCalculator {
             return 1 to 1
         }
         val safePad = verticalPaddingPx.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        // Single-screen chapters (cover, title page, short epigraph) that fit inside the viewport stay 1/1.
+        if (chapterHeightPx <= viewportHeightPx * 1.06) return 1 to 1
         val effectivePageHeightPx = (viewportHeightPx - safePad).coerceAtLeast(viewportHeightPx * 0.55).coerceAtLeast(1.0)
         val rawPages = chapterHeightPx / effectivePageHeightPx
-        // Single-screen chapters with a few pixels of trailing margin stay 1/1.
         if (rawPages <= 1.06) return 1 to 1
         // Moon+ BaseEBook.getTxtViewPageCount: adds (pageCount * oneLineTagHeight / 3) for bottom line wraps.
         val safeLineH = lineHeightPx.takeIf { it.isFinite() && it > 0.0 } ?: (effectivePageHeightPx / 24.0)
