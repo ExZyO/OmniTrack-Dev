@@ -608,7 +608,7 @@ fun HomeScreen(
             return@LaunchedEffect
         }
         isNestedTabScrolling = true
-        delay(180L)
+        delay(55L)
         isNestedTabScrolling = false
     }
     val isAnyTabScrolling by remember(

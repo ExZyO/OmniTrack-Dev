@@ -133,7 +133,7 @@ class OmniNavBarScrollState {
 
     val nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (available != Offset.Zero) {
+            if (abs(available.x) > 0.5f || abs(available.y) > 0.5f) {
                 lastScrollEventNanos = System.nanoTime()
             }
             val deltaY = available.y
@@ -162,7 +162,7 @@ class OmniNavBarScrollState {
             available: Offset,
             source: NestedScrollSource
         ): Offset {
-            if (consumed != Offset.Zero) {
+            if (abs(consumed.x) > 0.5f || abs(consumed.y) > 0.5f) {
                 lastScrollEventNanos = System.nanoTime()
             }
             return Offset.Zero

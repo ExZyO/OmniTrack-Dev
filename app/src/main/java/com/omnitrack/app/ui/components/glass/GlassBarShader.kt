@@ -11,6 +11,7 @@ uniform float2 resolution;
 uniform float density;
 uniform float outset;
 uniform float refractionStrength;
+uniform float surfaceMix;
 
 half3 sampleLight(float2 position, float2 tangent) {
     float2 spread = tangent * density * 10.0;
@@ -33,12 +34,12 @@ half4 main(float2 position) {
         / max(distanceToCenter, 0.001);
     float2 tangent = float2(-normal.y, normal.x);
     float depth = max(-distanceToEdge, 0.0) / density;
-    half3 surface = mix(backdrop.eval(position).rgb, half3(24.0, 24.0, 26.0) / 255.0, 0.55);
-    if (depth >= 16.0 || refractionStrength <= 0.0) return half4(surface * coverage, coverage);
+    half3 surface = mix(backdrop.eval(position).rgb, half3(24.0, 24.0, 26.0) / 255.0, surfaceMix);
+    if (depth >= 16.0 || refractionStrength <= 0.001) return half4(surface * coverage, coverage);
 
     float rim = exp(-0.0565 * depth - 0.0322 * depth * depth);
     float upperLight = 0.22 + 0.78 * pow(max(-normal.y, 0.0), 0.65);
-    float bend = pow(rim, 0.18);
+    float bend = pow(rim, 0.18) * refractionStrength;
 
     half3 redLight = sampleLight(position - normal * density * 18.0 * bend, tangent);
     half3 greenLight = sampleLight(position - normal * density * 46.0 * bend, tangent);

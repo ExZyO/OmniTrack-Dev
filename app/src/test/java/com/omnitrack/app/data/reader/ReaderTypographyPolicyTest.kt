@@ -262,7 +262,7 @@ class ReaderTypographyPolicyTest {
     @Test
     fun cssCascadeEngine_inheritsLineHeightAndParsesHyphens() {
         val css = "body { line-height: 1.75; hyphens: auto; } p { text-indent: 1.8em; }"
-        val sheet = EpubCssCascadeEngine.parseStylesheet(css)
+        val sheet = EpubCssCascadeEngine.parse(listOf(css))
         val doc = Jsoup.parse("<html><body><p>Hello world</p></body></html>")
         val bodyStyle = EpubCssCascadeEngine.resolveElementStyle(doc.body(), sheet)
         val pStyle = EpubCssCascadeEngine.resolveElementStyle(doc.selectFirst("p")!!, sheet, bodyStyle)
