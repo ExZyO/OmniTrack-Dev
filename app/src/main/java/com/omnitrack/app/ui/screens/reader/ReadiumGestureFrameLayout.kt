@@ -49,6 +49,7 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
     var onJsSelectionChanged: ((String) -> Unit)? = null
     var onJsSelectionDragEdge: ((Int, Float, Float, Float, String, String) -> Unit)? = null
     var onJsScrollProgress: ((Double, Boolean, Boolean) -> Unit)? = null
+    var onJsScrollMetrics: ((Double, Double, Double) -> Unit)? = null
     var isSelectionHandleDragging: () -> Boolean = { false }
     var jsAtTopSnapshot: () -> Boolean = { false }
     var jsAtBottomSnapshot: () -> Boolean = { false }
@@ -89,6 +90,9 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
         onScrollProg = { prog, atTop, atBottom -> onJsScrollProgress?.invoke(prog, atTop, atBottom) },
         onDragEdge = { dir, prox, xf, yf, movedEnd, diag ->
             onJsSelectionDragEdge?.invoke(dir, prox, xf, yf, movedEnd, diag)
+        },
+        onScrollMetrics = { st, sh, ih ->
+            onJsScrollMetrics?.invoke(st, sh, ih)
         }
     )
 

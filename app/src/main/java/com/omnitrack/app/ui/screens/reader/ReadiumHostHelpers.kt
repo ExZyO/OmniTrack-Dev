@@ -181,20 +181,29 @@ internal fun teardownReadiumHost(refs: ReadiumHostRefs, controller: ReadiumReade
 internal suspend fun refreshJsScrollEdges(
     controller: ReadiumReaderController,
     refs: ReadiumHostRefs
-) {
+): Triple<Double, Double, Double>? {
     val raw = controller.evaluateJs(
         "(function(){if(document.readyState==='loading'||!document.body)return '';" +
         "var el=document.scrollingElement||document.documentElement;" +
         "if(!el)return '';" +
         "var t=el.scrollTop<=2?1:0;" +
         "var b=(el.scrollTop+window.innerHeight>=el.scrollHeight-4)?1:0;" +
-        "return t+'|'+b;})()"
+        "return t+'|'+b+'|'+el.scrollTop+'|'+el.scrollHeight+'|'+window.innerHeight;})()"
     )?.trim()?.removeSurrounding("\"").orEmpty()
     val parts = raw.split("|")
-    if (parts.size == 2) {
+    if (parts.size >= 2) {
         refs.jsAtTop = parts[0] == "1"
         refs.jsAtBottom = parts[1] == "1"
     }
+    if (parts.size >= 5) {
+        val st = parts[2].toDoubleOrNull()
+        val sh = parts[3].toDoubleOrNull()
+        val ih = parts[4].toDoubleOrNull()
+        if (st != null && sh != null && ih != null && sh > 1.0 && ih > 1.0) {
+            return Triple(st.coerceAtLeast(0.0), sh, ih)
+        }
+    }
+    return null
 }
 
 internal fun normalizeHrefPath(raw: String): String {

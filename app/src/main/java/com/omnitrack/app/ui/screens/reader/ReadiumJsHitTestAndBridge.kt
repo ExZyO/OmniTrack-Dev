@@ -175,7 +175,8 @@ internal class OmniTrackSelectionBridge(
     private val onChanging: () -> Unit,
     private val onChanged: (String) -> Unit,
     private val onScrollProg: (Double, Boolean, Boolean) -> Unit,
-    private val onDragEdge: (dir: Int, prox: Float, xFrac: Float, yFrac: Float, movedEnd: String, diag: String) -> Unit = { _, _, _, _, _, _ -> }
+    private val onDragEdge: (dir: Int, prox: Float, xFrac: Float, yFrac: Float, movedEnd: String, diag: String) -> Unit = { _, _, _, _, _, _ -> },
+    private val onScrollMetrics: (scrollTop: Double, scrollHeight: Double, innerHeight: Double) -> Unit = { _, _, _ -> }
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -222,6 +223,11 @@ internal class OmniTrackSelectionBridge(
         val prog = (scrollTop / maxScroll).coerceIn(0.0, 1.0)
         val atTop = scrollTop <= 2.0
         val atBottom = (scrollTop + innerHeight) >= (scrollHeight - 6.0)
-        mainHandler.post { onScrollProg(prog, atTop, atBottom) }
+        mainHandler.post {
+            onScrollProg(prog, atTop, atBottom)
+            if (scrollHeight.isFinite() && innerHeight.isFinite() && scrollHeight > 1.0 && innerHeight > 1.0) {
+                onScrollMetrics(scrollTop.coerceAtLeast(0.0), scrollHeight, innerHeight)
+            }
+        }
     }
 }

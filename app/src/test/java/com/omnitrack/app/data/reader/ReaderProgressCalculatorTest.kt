@@ -7,20 +7,39 @@ import org.junit.Test
 class ReaderProgressCalculatorTest {
 
     @Test
-    fun omnibusWordWeightedBookProgress_matchesAcrossNativeAndReadium() {
-        // Simulate an omnibus: short front matter (cover/title/TOC/epigraphs) + huge chapters
+    fun moonStyleScreenPages_matchesRealScreenCountAndCurrentPage() {
+        // Simulate Malazan Chapter One (~98 screen heights tall on a 700px viewport)
+        val viewportH = 700.0
+        val chapterH = viewportH * 98.0
+        // Top of chapter -> 1/98
+        assertEquals(1 to 98, ReaderProgressCalculator.computeMoonStyleChapterPages(chapterH, viewportH, 0.0))
+        // ~70% through -> 69/98 (matching Moon+ Reader Pro's formula)
+        val scrollAt69 = chapterH * 0.694 - viewportH * 0.20
+        assertEquals(69 to 98, ReaderProgressCalculator.computeMoonStyleChapterPages(chapterH, viewportH, scrollAt69))
+        // Bottom of chapter -> 98/98
+        assertEquals(98 to 98, ReaderProgressCalculator.computeMoonStyleChapterPages(chapterH, viewportH, chapterH - viewportH))
+    }
+
+    @Test
+    fun omnibusScreenPageStats_matchAcrossNativeAndReadiumAndIgnoreCoverSpike() {
         val chapterWords = intArrayOf(
             20, 40, 150, 300, 11_500, 12_000, 14_000, 15_000, 18_000, 20_000
         )
-        // Reader is 60% through Chapter One (index 4, 11,500 words)
-        val chFrac = 0.60f
+        val viewportH = 700.0
+        val chapterH = viewportH * 98.0
+        val scrollTop = chapterH * 0.694 - viewportH * 0.20
+        val chFrac = (scrollTop / (chapterH - viewportH)).toFloat()
+
         val nativeStats = ReaderProgressCalculator.computeFooterStats(
             chapterIndex = 4,
             chapterFraction = chFrac,
             chapterWordCount = 11_500,
             chapterWordCounts = chapterWords,
             totalWordsOverride = chapterWords.sum(),
-            totalChapters = chapterWords.size
+            totalChapters = chapterWords.size,
+            chapterHeightPx = chapterH,
+            viewportHeightPx = viewportH,
+            scrollTopPx = scrollTop
         )
         val readiumStats = ReaderProgressCalculator.computeFooterStats(
             chapterIndex = 4,
@@ -29,15 +48,65 @@ class ReaderProgressCalculatorTest {
             chapterWordCounts = chapterWords,
             totalWordsOverride = chapterWords.sum(),
             totalChapters = chapterWords.size,
-            fallbackBookFraction = 0.99f // must be ignored when chapterWordCounts is present
+            fallbackBookFraction = 0.99f,
+            chapterHeightPx = chapterH,
+            viewportHeightPx = viewportH,
+            scrollTopPx = scrollTop
         )
 
         assertEquals(nativeStats, readiumStats)
-        // Equal chapter weighting would have falsely reported (4.6 / 10) = 46%!
-        // Word-weighted truth: (20+40+150+300 + 0.60*11500) / 91010 = 7410 / 91010 = ~8.14%
-        assertEquals(7410.0 / 91010.0, nativeStats.bookFraction.toDouble(), 0.002)
-        assertEquals(46, nativeStats.chPages)
-        assertEquals(28, nativeStats.curChPage)
+        assertEquals(98, nativeStats.chPages)
+        assertEquals(69, nativeStats.curChPage)
+        assertTrue("Expected measuredWordsPerScreen ~117, got ${nativeStats.measuredWordsPerScreen}", nativeStats.measuredWordsPerScreen in 110.0..125.0)
+
+        // Cover page (20 words, 1 screen) must use calibrated/fallback words-per-screen so
+        // total book pages never spike wildly when viewing a short cover or title page.
+        val coverStats = ReaderProgressCalculator.computeFooterStats(
+            chapterIndex = 0,
+            chapterFraction = 0f,
+            chapterWordCount = 20,
+            chapterWordCounts = chapterWords,
+            totalWordsOverride = chapterWords.sum(),
+            totalChapters = chapterWords.size,
+            chapterHeightPx = viewportH,
+            viewportHeightPx = viewportH,
+            scrollTopPx = 0.0,
+            calibratedWordsPerScreen = nativeStats.measuredWordsPerScreen
+        )
+        assertEquals(1, coverStats.chPages)
+        assertEquals(1, coverStats.curChPage)
+        assertEquals(nativeStats.totalPages, coverStats.totalPages)
+    }
+
+    @Test
+    fun largerFontUpdatesScreenPagesWithoutDistortingReadingTime() {
+        val chapterWords = intArrayOf(11_500, 12_000)
+        val smallFont = ReaderProgressCalculator.computeFooterStats(
+            chapterIndex = 0,
+            chapterFraction = 0.5f,
+            chapterWordCount = 11_500,
+            chapterWordCounts = chapterWords,
+            totalWordsOverride = chapterWords.sum(),
+            totalChapters = chapterWords.size,
+            chapterHeightPx = 700.0 * 75.0,
+            viewportHeightPx = 700.0,
+            scrollTopPx = 700.0 * 37.0
+        )
+        val largeFont = ReaderProgressCalculator.computeFooterStats(
+            chapterIndex = 0,
+            chapterFraction = 0.5f,
+            chapterWordCount = 11_500,
+            chapterWordCounts = chapterWords,
+            totalWordsOverride = chapterWords.sum(),
+            totalChapters = chapterWords.size,
+            chapterHeightPx = 700.0 * 120.0,
+            viewportHeightPx = 700.0,
+            scrollTopPx = 700.0 * 59.5
+        )
+        assertTrue("Larger font should produce more screen pages", largeFont.chPages > smallFont.chPages)
+        assertTrue("Larger font should produce more total book pages", largeFont.totalPages > smallFont.totalPages)
+        assertEquals("Reading time left must stay honest regardless of font size", smallFont.chMinsLeft, largeFont.chMinsLeft)
+        assertEquals("Book time left must stay honest regardless of font size", smallFont.bookMinsLeft, largeFont.bookMinsLeft)
     }
 
     @Test
@@ -70,11 +139,7 @@ class ReaderProgressCalculatorTest {
 
     @Test
     fun nativeChapterFraction_weightsByBlockLengthNotBlockCount() {
-        // 5 short dialogue lines (20 chars each) followed by 1 long narrative block (1000 chars)
         val weights = intArrayOf(20, 20, 20, 20, 20, 1000)
-        // Sitting right at the start of block 5 (after the 5 short lines):
-        // Old block-count math falsely said 5/6 = 83% through the chapter!
-        // True text progress: only 100 / 1100 (~9-15% depending on viewport).
         val frac = ReaderProgressCalculator.computeNativeChapterFraction(
             blockWeights = weights,
             firstVisibleBlockIndex = 5,

@@ -334,6 +334,80 @@ internal fun BoxScope.OmniReaderLoadErrorState(
     }
 }
 
+internal data class NativeScreenMetrics(
+    val chapterFraction: Float,
+    val scrollTopPx: Double,
+    val chapterHeightPx: Double,
+    val viewportHeightPx: Double
+)
+
+internal fun computeNativeLazyListScreenMetrics(
+    listState: LazyListState,
+    leadingOffset: Int,
+    blockWeights: IntArray,
+    measuredItemHeights: IntArray
+): NativeScreenMetrics {
+    if (blockWeights.isEmpty()) {
+        return NativeScreenMetrics(0f, 0.0, 0.0, 0.0)
+    }
+    val layoutInfo = listState.layoutInfo
+    val visibleItems = layoutInfo.visibleItemsInfo
+    val endExclusive = leadingOffset + blockWeights.size
+    var firstItem: androidx.compose.foundation.lazy.LazyListItemInfo? = null
+    var lastItem: androidx.compose.foundation.lazy.LazyListItemInfo? = null
+    for (i in visibleItems.indices) {
+        val item = visibleItems[i]
+        if (item.index in leadingOffset until endExclusive) {
+            val blk = item.index - leadingOffset
+            if (blk in measuredItemHeights.indices && item.size > 0) {
+                measuredItemHeights[blk] = item.size
+            }
+            if (firstItem == null) firstItem = item
+            lastItem = item
+        }
+    }
+    val viewportHeightPx = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).coerceAtLeast(0).toDouble()
+    val chFrac = computeNativeLazyListChapterFraction(listState, leadingOffset, blockWeights)
+    if (viewportHeightPx <= 1.0 || firstItem == null || lastItem == null) {
+        return NativeScreenMetrics(chFrac, 0.0, 0.0, viewportHeightPx)
+    }
+    // Compute average pixels-per-weight across all measured blocks in this chapter so unmeasured
+    // off-screen paragraphs project onto the exact same rendered screen density as visible ones.
+    var measuredPxSum = 0L
+    var measuredWeightSum = 0L
+    for (i in blockWeights.indices) {
+        val h = if (i in measuredItemHeights.indices) measuredItemHeights[i] else 0
+        if (h > 0) {
+            measuredPxSum += h.toLong()
+            measuredWeightSum += blockWeights[i].coerceAtLeast(1).toLong()
+        }
+    }
+    if (measuredPxSum <= 0L || measuredWeightSum <= 0L) {
+        return NativeScreenMetrics(chFrac, 0.0, 0.0, viewportHeightPx)
+    }
+    val avgPxPerWeight = measuredPxSum.toDouble() / measuredWeightSum.toDouble()
+    val firstBlk = (firstItem.index - leadingOffset).coerceIn(0, blockWeights.lastIndex)
+    val firstScrolledPx = (layoutInfo.viewportStartOffset - firstItem.offset).coerceIn(0, firstItem.size.coerceAtLeast(0))
+    var totalHeightPx = 0.0
+    var heightBeforeFirst = 0.0
+    for (i in blockWeights.indices) {
+        val h = if (i in measuredItemHeights.indices && measuredItemHeights[i] > 0) {
+            measuredItemHeights[i].toDouble()
+        } else {
+            (blockWeights[i].coerceAtLeast(1).toDouble() * avgPxPerWeight).coerceAtLeast(12.0)
+        }
+        if (i < firstBlk) heightBeforeFirst += h
+        totalHeightPx += h
+    }
+    val scrollTopPx = (heightBeforeFirst + firstScrolledPx.toDouble()).coerceIn(0.0, (totalHeightPx - viewportHeightPx).coerceAtLeast(0.0))
+    return NativeScreenMetrics(
+        chapterFraction = chFrac,
+        scrollTopPx = scrollTopPx,
+        chapterHeightPx = totalHeightPx,
+        viewportHeightPx = viewportHeightPx
+    )
+}
+
 internal fun computeNativeLazyListChapterFraction(
     listState: LazyListState,
     leadingOffset: Int,

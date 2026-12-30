@@ -1124,20 +1124,67 @@ fun ReaderCanvasHost(
         val displayBlockWeights = remember(displayChapter) {
             com.omnitrack.app.data.reader.ReaderProgressCalculator.computeBlockWeights(displayChapter.blocks)
         }
-        val chFrac = computeNativeLazyListChapterFraction(
+        val measuredBlockHeights = remember(
+            displayChapter.chapterIndex,
+            displayChapter.blocks.size,
+            liveReaderSettings.fontSizeSp,
+            liveReaderSettings.lineHeightMultiplier,
+            liveReaderSettings.horizontalMarginDp,
+            liveReaderSettings.paragraphSpacingDp,
+            liveReaderSettings.overrideFontName,
+            localCanvasWidthPx.roundToInt()
+        ) {
+            IntArray(displayChapter.blocks.size)
+        }
+        var calibratedWordsPerScreen by remember(
+            liveReaderSettings.fontSizeSp,
+            liveReaderSettings.lineHeightMultiplier,
+            liveReaderSettings.horizontalMarginDp,
+            liveReaderSettings.paragraphSpacingDp,
+            liveReaderSettings.overrideFontName,
+            localCanvasWidthPx.roundToInt(),
+            localCanvasHeightPx.roundToInt()
+        ) {
+            mutableStateOf(0.0)
+        }
+        val screenMetrics = computeNativeLazyListScreenMetrics(
             listState = listState,
             leadingOffset = displayLeadingOffset,
-            blockWeights = displayBlockWeights
+            blockWeights = displayBlockWeights,
+            measuredItemHeights = measuredBlockHeights
+        )
+        val viewportWidthDp = with(densityLocal) { localCanvasWidthPx.toDp().value }
+        val viewportHeightDp = with(densityLocal) {
+            (screenMetrics.viewportHeightPx.takeIf { it > 1.0 }?.toFloat() ?: localCanvasHeightPx).toDp().value
+        }
+        val fallbackWordsPerScreen = com.omnitrack.app.data.reader.ReaderProgressCalculator.estimateWordsPerScreen(
+            viewportWidthDp = viewportWidthDp,
+            viewportHeightDp = viewportHeightDp,
+            fontSizeSp = liveReaderSettings.fontSizeSp,
+            lineHeightMultiplier = liveReaderSettings.lineHeightMultiplier,
+            horizontalMarginDp = liveReaderSettings.horizontalMarginDp.toFloat()
         )
         val progressStats = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeFooterStats(
             chapterIndex = displayChapter.chapterIndex,
-            chapterFraction = chFrac,
+            chapterFraction = screenMetrics.chapterFraction,
             chapterWordCount = displayChapter.wordCount,
             chapterWordCounts = bookIndex?.chapterWordCounts,
             totalWordsOverride = bookIndex?.totalWords ?: 0,
             totalChapters = activeSession.chapters.size.coerceAtLeast(1),
-            fallbackBookFraction = overallProgressFraction
+            fallbackBookFraction = overallProgressFraction,
+            chapterHeightPx = screenMetrics.chapterHeightPx,
+            viewportHeightPx = screenMetrics.viewportHeightPx,
+            scrollTopPx = screenMetrics.scrollTopPx,
+            calibratedWordsPerScreen = calibratedWordsPerScreen,
+            fallbackWordsPerScreen = fallbackWordsPerScreen
         )
+        LaunchedEffect(progressStats.measuredWordsPerScreen) {
+            if (progressStats.measuredWordsPerScreen > 0.0 &&
+                kotlin.math.abs(progressStats.measuredWordsPerScreen - calibratedWordsPerScreen) > 0.5
+            ) {
+                calibratedWordsPerScreen = progressStats.measuredWordsPerScreen
+            }
+        }
 
         if (!(ttsState.isActive && showTtsControls) && !isTtsScreenLocked) {
             ReaderBottomStatusFooter(

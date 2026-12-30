@@ -1690,6 +1690,9 @@ fun ReadiumCanvasHost(
     val bridgeOnScrollProgRef = remember {
         java.util.concurrent.atomic.AtomicReference<(Double, Boolean, Boolean) -> Unit>({ _, _, _ -> })
     }
+    val bridgeOnScrollMetricsRef = remember {
+        java.util.concurrent.atomic.AtomicReference<(Double, Double, Double) -> Unit>({ _, _, _ -> })
+    }
     val bridgeOnDragEdgeRef = remember {
         java.util.concurrent.atomic.AtomicReference<(Int, Float, Float, Float, String, String) -> Unit>({ _, _, _, _, _, _ -> })
     }
@@ -1700,8 +1703,20 @@ fun ReadiumCanvasHost(
             onScrollProg = { prog, atTop, atBottom -> bridgeOnScrollProgRef.get().invoke(prog, atTop, atBottom) },
             onDragEdge = { dir, prox, xf, yf, movedEnd, diag ->
                 bridgeOnDragEdgeRef.get().invoke(dir, prox, xf, yf, movedEnd, diag)
-            }
+            },
+            onScrollMetrics = { st, sh, ih -> bridgeOnScrollMetricsRef.get().invoke(st, sh, ih) }
         )
+    }
+    var liveScrollTopPx by remember { mutableStateOf(0.0) }
+    var liveScrollHeightPx by remember { mutableStateOf(0.0) }
+    var liveViewportHeightPx by remember { mutableStateOf(0.0) }
+    var calibratedWordsPerScreen by remember(
+        settings.fontSizeSp,
+        settings.lineHeightMultiplier,
+        settings.horizontalMarginDp,
+        settings.overrideFontName
+    ) {
+        mutableStateOf(0.0)
     }
     val swipeOffsetX = remember { Animatable(0f) }
     val swipeAlpha = remember { Animatable(1f) }
@@ -2320,16 +2335,37 @@ fun ReadiumCanvasHost(
         }
     }
 
-    LaunchedEffect(navigatorState, hasFirstLocator, scrollEdgeRefreshTick) {
+    LaunchedEffect(
+        navigatorState,
+        hasFirstLocator,
+        scrollEdgeRefreshTick,
+        chapterIndexState,
+        settings.fontSizeSp,
+        settings.lineHeightMultiplier,
+        settings.horizontalMarginDp,
+        settings.overrideFontName
+    ) {
         if (navigatorState == null || !hasFirstLocator) return@LaunchedEffect
         delay(40L)
-        refreshJsScrollEdges(controller, refs)
-        // Follow-up checks after fast flings settle: newer ticks cancel
+        refreshJsScrollEdges(controller, refs)?.let { (st, sh, ih) ->
+            liveScrollTopPx = st
+            liveScrollHeightPx = sh
+            liveViewportHeightPx = ih
+        }
+        // Follow-up checks after fast flings / CSS font resizes settle: newer ticks cancel
         // and restart this effect automatically.
         delay(140L)
-        refreshJsScrollEdges(controller, refs)
+        refreshJsScrollEdges(controller, refs)?.let { (st, sh, ih) ->
+            liveScrollTopPx = st
+            liveScrollHeightPx = sh
+            liveViewportHeightPx = ih
+        }
         delay(220L)
-        refreshJsScrollEdges(controller, refs)
+        refreshJsScrollEdges(controller, refs)?.let { (st, sh, ih) ->
+            liveScrollTopPx = st
+            liveScrollHeightPx = sh
+            liveViewportHeightPx = ih
+        }
     }
 
     // Landing enforcement (scroll mode): a progression locator alone
@@ -2657,14 +2693,21 @@ fun ReadiumCanvasHost(
                 onLiveChapterProgressionState.value(liveProg)
             }
         }
+        val handleScrollMetrics: (Double, Double, Double) -> Unit = { st, sh, ih ->
+            liveScrollTopPx = st
+            liveScrollHeightPx = sh
+            liveViewportHeightPx = ih
+        }
         bridgeOnChangingRef.set(handleChanging)
         bridgeOnDragEdgeRef.set(handleDragEdge)
         bridgeOnChangedRef.set(handleChanged)
         bridgeOnScrollProgRef.set(handleScrollProg)
+        bridgeOnScrollMetricsRef.set(handleScrollMetrics)
         gestureFrameRef?.onJsSelectionChanging = handleChanging
         gestureFrameRef?.onJsSelectionDragEdge = handleDragEdge
         gestureFrameRef?.onJsSelectionChanged = handleChanged
         gestureFrameRef?.onJsScrollProgress = handleScrollProg
+        gestureFrameRef?.onJsScrollMetrics = handleScrollMetrics
     }
 
     // Smooth edge auto-scroll while dragging a Readium selection handle near viewport top/bottom.
@@ -3204,6 +3247,16 @@ fun ReadiumCanvasHost(
                 val fallbackChWords = chapterWordCounts
                     .getOrNull(chapterIndexState)?.takeIf { it > 0 }
                     ?: (if (totalWords > 0) totalWords / chapterCount else 250).coerceAtLeast(1)
+                val footerDensity = androidx.compose.ui.platform.LocalDensity.current
+                val hostWdp = gestureFrameRef?.width?.takeIf { it > 0 }?.let { with(footerDensity) { it.toDp().value } } ?: 360f
+                val hostHdp = gestureFrameRef?.height?.takeIf { it > 0 }?.let { with(footerDensity) { it.toDp().value } } ?: 700f
+                val fallbackWordsPerScreen = com.omnitrack.app.data.reader.ReaderProgressCalculator.estimateWordsPerScreen(
+                    viewportWidthDp = hostWdp,
+                    viewportHeightDp = hostHdp,
+                    fontSizeSp = settings.fontSizeSp,
+                    lineHeightMultiplier = settings.lineHeightMultiplier,
+                    horizontalMarginDp = settings.horizontalMarginDp.toFloat()
+                )
                 val progressStats = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeFooterStats(
                     chapterIndex = chapterIndexState,
                     chapterFraction = chapterProgression,
@@ -3211,9 +3264,20 @@ fun ReadiumCanvasHost(
                     chapterWordCounts = chapterWordCountsArray,
                     totalWordsOverride = totalWords,
                     totalChapters = chapterCount,
-                    fallbackBookFraction = progression
+                    fallbackBookFraction = progression,
+                    chapterHeightPx = liveScrollHeightPx,
+                    viewportHeightPx = liveViewportHeightPx,
+                    scrollTopPx = liveScrollTopPx,
+                    calibratedWordsPerScreen = calibratedWordsPerScreen,
+                    fallbackWordsPerScreen = fallbackWordsPerScreen
                 )
-                val footerDensity = androidx.compose.ui.platform.LocalDensity.current
+                LaunchedEffect(progressStats.measuredWordsPerScreen) {
+                    if (progressStats.measuredWordsPerScreen > 0.0 &&
+                        kotlin.math.abs(progressStats.measuredWordsPerScreen - calibratedWordsPerScreen) > 0.5
+                    ) {
+                        calibratedWordsPerScreen = progressStats.measuredWordsPerScreen
+                    }
+                }
                 ReaderBottomStatusFooter(
                     chapterTitle = chapterTitles.getOrNull(chapterIndexState)
                         ?: "Chapter ${chapterIndexState + 1}",

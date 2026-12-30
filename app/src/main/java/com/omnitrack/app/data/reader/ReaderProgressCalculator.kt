@@ -1,12 +1,14 @@
 package com.omnitrack.app.data.reader
 
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
- * Unified, honest word-weighted reading position snapshot shared by BOTH Native and Readium
- * renderers so chapter page, book page, progress bar, and time-left agree closely at the same
- * reading position regardless of chapter length variance (e.g., short prologues/epigraphs vs
- * long main chapters in omnibuses).
+ * Unified, honest reading position snapshot shared by BOTH Native and Readium renderers:
+ * - Page numbers use Moon+ Reader style real screen pages (how many screens the chapter and
+ *   book take at the current font size, line spacing, margins, and screen dimensions).
+ * - Book progress percentage & remaining reading time stay strictly word-weighted so changing
+ *   font size never distorts progress % or hours/minutes left.
  */
 data class ReaderProgressSnapshot(
     val chapterFraction: Float,
@@ -16,13 +18,66 @@ data class ReaderProgressSnapshot(
     val currentPage: Int,
     val totalPages: Int,
     val chMinsLeft: Int,
-    val bookMinsLeft: Int
+    val bookMinsLeft: Int,
+    val measuredWordsPerScreen: Double = 0.0
 )
 
 object ReaderProgressCalculator {
 
-    private const val WORDS_PER_STANDARD_PAGE = 250.0
     private const val WORDS_PER_MINUTE = 260.0
+    private const val MIN_WORDS_PER_SCREEN = 45.0
+    private const val MAX_WORDS_PER_SCREEN = 650.0
+    private const val DEFAULT_WORDS_PER_SCREEN = 135.0
+
+    /**
+     * Typography-based starting estimate of words per screen before a prose chapter has been
+     * measured, matching real rendered screen density across phone/tablet widths and font sizes.
+     */
+    fun estimateWordsPerScreen(
+        viewportWidthDp: Float,
+        viewportHeightDp: Float,
+        fontSizeSp: Float,
+        lineHeightMultiplier: Float,
+        horizontalMarginDp: Float
+    ): Double {
+        if (viewportWidthDp <= 0f || viewportHeightDp <= 0f || fontSizeSp <= 0f) {
+            return DEFAULT_WORDS_PER_SCREEN
+        }
+        val contentWidthDp = (viewportWidthDp - horizontalMarginDp * 2f).coerceAtLeast(120f)
+        val safeFont = fontSizeSp.coerceIn(10f, 48f)
+        val safeLineMul = lineHeightMultiplier.coerceIn(1.0f, 2.6f)
+        val charsPerLine = contentWidthDp / (safeFont * 0.48)
+        val linesPerScreen = viewportHeightDp / (safeFont * safeLineMul)
+        val charsPerScreen = charsPerLine * linesPerScreen * 0.86
+        return (charsPerScreen / 5.7).coerceIn(MIN_WORDS_PER_SCREEN, MAX_WORDS_PER_SCREEN)
+    }
+
+    /**
+     * Moon+ Reader style real screen-page calculation (`BaseEBook.getTxtViewPageCount` +
+     * `getEbookCurPageInChapter`) from exact rendered chapter pixel height, viewport height,
+     * and live scroll offset.
+     */
+    fun computeMoonStyleChapterPages(
+        chapterHeightPx: Double,
+        viewportHeightPx: Double,
+        scrollTopPx: Double
+    ): Pair<Int, Int> {
+        if (!chapterHeightPx.isFinite() || !viewportHeightPx.isFinite() ||
+            chapterHeightPx <= 1.0 || viewportHeightPx <= 1.0
+        ) {
+            return 1 to 1
+        }
+        val rawPages = chapterHeightPx / viewportHeightPx
+        // Single-screen chapters with a few pixels of trailing margin stay 1/1.
+        val chPages = if (rawPages <= 1.06) 1 else ceil(rawPages - 0.04).toInt().coerceAtLeast(1)
+        if (chPages <= 1) return 1 to 1
+        val safeScroll = scrollTopPx.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+        if (safeScroll <= 2.0) return 1 to chPages
+        if (safeScroll + viewportHeightPx >= chapterHeightPx - 4.0) return chPages to chPages
+        val curPage = ((((safeScroll + viewportHeightPx * 0.20) * chPages.toDouble()) / chapterHeightPx).toInt() + 1)
+            .coerceIn(1, chPages)
+        return curPage to chPages
+    }
 
     /**
      * Computes visual/text progression weights for each block in a chapter so Native scroll
@@ -165,8 +220,8 @@ object ReaderProgressCalculator {
     }
 
     /**
-     * Computes identical footer stats (standard 250-word chapter/book pages and 260 wpm time left)
-     * for BOTH Native and Readium.
+     * Computes identical Moon+ Reader style real screen-page counts and word-weighted reading
+     * time left for BOTH Native and Readium.
      */
     fun computeFooterStats(
         chapterIndex: Int,
@@ -175,7 +230,12 @@ object ReaderProgressCalculator {
         chapterWordCounts: IntArray?,
         totalWordsOverride: Int,
         totalChapters: Int,
-        fallbackBookFraction: Float? = null
+        fallbackBookFraction: Float? = null,
+        chapterHeightPx: Double = 0.0,
+        viewportHeightPx: Double = 0.0,
+        scrollTopPx: Double = 0.0,
+        calibratedWordsPerScreen: Double = 0.0,
+        fallbackWordsPerScreen: Double = DEFAULT_WORDS_PER_SCREEN
     ): ReaderProgressSnapshot {
         val chFrac = chapterFraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
         val bookFrac = computeBookProgressFraction(
@@ -199,10 +259,62 @@ object ReaderProgressCalculator {
             ?.takeIf { it > 0 }
             ?: chapterWordCount.coerceAtLeast(1)
 
-        val totalPages = (effectiveTotalWords / WORDS_PER_STANDARD_PAGE).roundToInt().coerceAtLeast(1)
-        val chPages = (effectiveChWords / WORDS_PER_STANDARD_PAGE).roundToInt().coerceAtLeast(1)
-        val currentPage = (1.0 + (totalPages - 1) * bookFrac.toDouble()).roundToInt().coerceIn(1, totalPages)
-        val curChPage = (1.0 + (chPages - 1) * chFrac.toDouble()).roundToInt().coerceIn(1, chPages)
+        val safeFallbackWps = fallbackWordsPerScreen.takeIf { it.isFinite() && it > 0.0 }
+            ?.coerceIn(MIN_WORDS_PER_SCREEN, MAX_WORDS_PER_SCREEN)
+            ?: DEFAULT_WORDS_PER_SCREEN
+        val safeCalibratedWps = calibratedWordsPerScreen.takeIf { it.isFinite() && it > 0.0 }
+            ?.coerceIn(MIN_WORDS_PER_SCREEN, MAX_WORDS_PER_SCREEN)
+            ?: 0.0
+
+        val curChPage: Int
+        val chPages: Int
+        var newlyMeasuredWps = 0.0
+        val effectiveWps: Double
+
+        if (chapterHeightPx > 1.0 && viewportHeightPx > 1.0) {
+            val (curP, totalChP) = computeMoonStyleChapterPages(
+                chapterHeightPx = chapterHeightPx,
+                viewportHeightPx = viewportHeightPx,
+                scrollTopPx = scrollTopPx
+            )
+            curChPage = curP
+            chPages = totalChP
+            if (effectiveChWords >= 250 && chPages >= 2) {
+                newlyMeasuredWps = (effectiveChWords.toDouble() / chPages.toDouble())
+                    .coerceIn(MIN_WORDS_PER_SCREEN, MAX_WORDS_PER_SCREEN)
+                effectiveWps = newlyMeasuredWps
+            } else {
+                effectiveWps = if (safeCalibratedWps > 0.0) safeCalibratedWps else safeFallbackWps
+            }
+        } else {
+            effectiveWps = if (safeCalibratedWps > 0.0) safeCalibratedWps else safeFallbackWps
+            chPages = ceil(effectiveChWords.toDouble() / effectiveWps).toInt().coerceAtLeast(1)
+            curChPage = (1.0 + (chPages - 1) * chFrac.toDouble()).roundToInt().coerceIn(1, chPages)
+        }
+
+        val currentPage: Int
+        val totalPages: Int
+        if (chapterWordCounts != null && chapterWordCounts.isNotEmpty()) {
+            val clampedCh = chapterIndex.coerceIn(0, chapterWordCounts.lastIndex)
+            var pagesBefore = 0
+            var totalBookPages = 0
+            for (i in chapterWordCounts.indices) {
+                val p = if (i == clampedCh) {
+                    chPages
+                } else {
+                    val w = chapterWordCounts[i].coerceAtLeast(1).toDouble()
+                    if (w <= 40.0) 1 else ceil(w / effectiveWps).toInt().coerceAtLeast(1)
+                }
+                if (i < clampedCh) pagesBefore += p
+                totalBookPages += p
+            }
+            totalPages = totalBookPages.coerceAtLeast(chPages)
+            currentPage = (pagesBefore + curChPage).coerceIn(1, totalPages)
+        } else {
+            totalPages = ceil(effectiveTotalWords.toDouble() / effectiveWps).toInt().coerceAtLeast(chPages)
+            currentPage = (1.0 + (totalPages - 1) * bookFrac.toDouble()).roundToInt().coerceIn(1, totalPages)
+        }
+
         val chMinsLeft = ((effectiveChWords * (1.0 - chFrac.toDouble())) / WORDS_PER_MINUTE).roundToInt().coerceAtLeast(1)
         val bookMinsLeft = ((effectiveTotalWords * (1.0 - bookFrac.toDouble())) / WORDS_PER_MINUTE).roundToInt().coerceAtLeast(1)
 
@@ -214,7 +326,8 @@ object ReaderProgressCalculator {
             currentPage = currentPage,
             totalPages = totalPages,
             chMinsLeft = chMinsLeft,
-            bookMinsLeft = bookMinsLeft
+            bookMinsLeft = bookMinsLeft,
+            measuredWordsPerScreen = newlyMeasuredWps
         )
     }
 
