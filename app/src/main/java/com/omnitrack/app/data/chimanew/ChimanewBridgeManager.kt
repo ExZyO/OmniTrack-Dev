@@ -721,20 +721,7 @@ object ChimanewBridgeManager {
         saveDuplicateMap(context, duplicateMap)
         saveUntrackedEntries(context, remainingUntracked)
 
-        val summary = buildString {
-            append("${parsed.size} in Chimanew")
-            append(" \u00B7 ${matchedGroups.size} synced")
-            if (autoImportedCount > 0) append(" \u00B7 $autoImportedCount added")
-            if (remainingUntracked.isNotEmpty()) append(" \u00B7 ${remainingUntracked.size} unlinked")
-            if (duplicateSourcesMerged > 0) append(" \u00B7 $duplicateSourcesMerged dupes merged")
-            if (updatedChapters > 0) append(" ($updatedChapters ch updated)")
-        }
-        preferenceManager.updateChimanewBridgeSettings {
-            it.copy(lastSyncedMs = System.currentTimeMillis(), lastSyncSummary = summary)
-        }
-        com.omnitrack.app.util.AppLogger.i("ChimanewBridge", "Sync ($sourceLabel): $summary")
-
-        return ChimanewSyncReport(
+        val report = ChimanewSyncReport(
             syncedManga = matchedGroups.size,
             updatedChapters = updatedChapters,
             syncedCategories = syncedCategories,
@@ -746,6 +733,28 @@ object ChimanewBridgeManager {
             duplicateSourcesMerged = duplicateSourcesMerged,
             dismissedCount = dismissedCount
         )
+        val summary = formatSyncSummary(report, sourceWord = "Chimanew")
+        preferenceManager.updateChimanewBridgeSettings {
+            it.copy(lastSyncedMs = System.currentTimeMillis(), lastSyncSummary = summary)
+        }
+        com.omnitrack.app.util.AppLogger.i("ChimanewBridge", "Sync ($sourceLabel): $summary")
+
+        return report
+    }
+
+    internal fun formatSyncSummary(
+        report: ChimanewSyncReport,
+        sourceWord: String = "Chimanew"
+    ): String = buildString {
+        if (report.totalInChimanew > 0) {
+            append("${report.totalInChimanew} in $sourceWord \u00B7 ")
+        }
+        append("${report.syncedManga} synced")
+        if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} added")
+        if (report.untrackedCount > 0) append(" \u00B7 ${report.untrackedCount} unlinked")
+        if (report.dismissedCount > 0) append(" \u00B7 ${report.dismissedCount} skipped")
+        if (report.duplicateSourcesMerged > 0) append(" \u00B7 ${report.duplicateSourcesMerged} dupes merged")
+        if (report.updatedChapters > 0) append(" (${report.updatedChapters} ch updated)")
     }
 
     private class MangaLookupIndex(libraryManga: List<MediaItemEntity>) {

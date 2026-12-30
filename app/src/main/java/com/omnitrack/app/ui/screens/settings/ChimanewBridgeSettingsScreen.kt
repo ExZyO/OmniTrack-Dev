@@ -83,6 +83,7 @@ fun ChimanewBridgeSettingsScreen(
     val scope = rememberCoroutineScope()
 
     val settings by prefManager.chimanewBridgeSettings.collectAsState(initial = ChimanewBridgeSettings())
+    val dismissedChimanewIds by prefManager.dismissedChimanewMangaIds.collectAsState(initial = emptySet())
     val isInstalled = remember(context) { ExternalAppLauncher.findInstalledChimanewPackage(context) != null }
     val globalTasks by GlobalSyncStatusManager.activeTasks.collectAsState()
     val globalResults by GlobalSyncStatusManager.lastResults.collectAsState()
@@ -93,7 +94,12 @@ fun ChimanewBridgeSettingsScreen(
         ?: globalResults["chimanew_tachibk"]?.message
     var statusMessage by remember(liveStatusMessage) { mutableStateOf(liveStatusMessage) }
     var untrackedEntries by remember { mutableStateOf<List<UntrackedChimanewEntry>>(emptyList()) }
-    LaunchedEffect(isSyncing, globalResults["chimanew_sync"]?.finishedAtMs, globalResults["chimanew_tachibk"]?.finishedAtMs) {
+    LaunchedEffect(
+        isSyncing,
+        settings.lastSyncedMs,
+        globalResults["chimanew_sync"]?.finishedAtMs,
+        globalResults["chimanew_tachibk"]?.finishedAtMs
+    ) {
         if (!isSyncing) {
             untrackedEntries = withContext(Dispatchers.IO) { ChimanewBridgeManager.loadUntrackedEntries(context) }
         }
@@ -126,14 +132,7 @@ fun ChimanewBridgeSettingsScreen(
             val res = ChimanewBridgeManager.importTachibkBackup(appCtx, uri, repository, prefManager)
             res.fold(
                 onSuccess = { report ->
-                    val msg = buildString {
-                        if (report.totalInChimanew > 0) append("${report.totalInChimanew} in backup \u00B7 ")
-                        append("${report.syncedManga} synced")
-                        if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} added")
-                        if (report.untrackedCount > 0) append(" \u00B7 ${report.untrackedCount} unlinked")
-                        if (report.duplicateSourcesMerged > 0) append(" \u00B7 ${report.duplicateSourcesMerged} dupes merged")
-                        if (report.updatedChapters > 0) append(" (${report.updatedChapters} ch updated)")
-                    }
+                    val msg = ChimanewBridgeManager.formatSyncSummary(report, sourceWord = "backup")
                     com.omnitrack.app.data.sync.GlobalSyncResult(
                         taskId = "chimanew_tachibk",
                         message = msg,
@@ -163,14 +162,7 @@ fun ChimanewBridgeSettingsScreen(
             val res = ChimanewBridgeManager.syncFromInstalledChimanew(appCtx, repository, prefManager)
             res.fold(
                 onSuccess = { report ->
-                    val msg = buildString {
-                        if (report.totalInChimanew > 0) append("${report.totalInChimanew} in Chimanew \u00B7 ")
-                        append("${report.syncedManga} synced")
-                        if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} added")
-                        if (report.untrackedCount > 0) append(" \u00B7 ${report.untrackedCount} unlinked")
-                        if (report.duplicateSourcesMerged > 0) append(" \u00B7 ${report.duplicateSourcesMerged} dupes merged")
-                        if (report.updatedChapters > 0) append(" (${report.updatedChapters} ch updated)")
-                    }
+                    val msg = ChimanewBridgeManager.formatSyncSummary(report, sourceWord = "Chimanew")
                     com.omnitrack.app.data.sync.GlobalSyncResult(
                         taskId = "chimanew_sync",
                         message = msg,
@@ -341,6 +333,81 @@ fun ChimanewBridgeSettingsScreen(
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
+            // Prominent Unlinked & Skipped Review rows right below Connection so they are never hidden at the bottom
+            if (untrackedEntries.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showUntrackedSheet = true }
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Unlinked in OmniTrack (${untrackedEntries.size})",
+                            color = TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Titles in Chimanew waiting for manual linking, adding, or skipping",
+                            color = AccentGold,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AccentGold.copy(alpha = 0.16f))
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Text("Review", color = AccentGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+            }
+
+            if (dismissedChimanewIds.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !isSyncing) {
+                            scope.launch {
+                                prefManager.clearDismissedChimanewMangaIds()
+                                Toast.makeText(context, "Restored skipped Chimanew titles — re-syncing...", Toast.LENGTH_SHORT).show()
+                                triggerBackgroundChimanewSync()
+                            }
+                        }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Skipped Chimanew Titles (${dismissedChimanewIds.size})",
+                            color = TextPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Hidden from Unlinked review — tap Restore to show and link them",
+                            color = TextMuted,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Text("Restore", color = AccentGold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+            }
+
             // Sync Options
             Text(
                 text = "SYNC OPTIONS",
@@ -488,41 +555,6 @@ fun ChimanewBridgeSettingsScreen(
                 )
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-
-            // Untracked Entries Review (shown whenever unmatched Chimanew entries exist)
-            if (untrackedEntries.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showUntrackedSheet = true }
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Unlinked in OmniTrack (${untrackedEntries.size})",
-                            color = TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "Titles in Chimanew not yet matched to an entry in your OmniTrack library",
-                            color = AccentGold,
-                            fontSize = 12.sp
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
-                    ) {
-                        Text("Review", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-            }
 
             // Cross-device backup import
             Text(

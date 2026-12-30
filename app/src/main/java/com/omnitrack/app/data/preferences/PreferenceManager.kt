@@ -724,6 +724,7 @@ class PreferenceManager(internal val context: Context) {
     val pinnedGroupIds: Flow<Set<Long>> = buildPinnedGroupIdsFlow()
     val dismissedChimanewMangaIds: Flow<Set<Long>> = buildDismissedChimanewMangaIdsFlow()
     suspend fun addDismissedChimanewMangaId(chimanewMangaId: Long) = addDismissedChimanewMangaIdImpl(chimanewMangaId)
+    suspend fun clearDismissedChimanewMangaIds() = clearDismissedChimanewMangaIdsImpl()
     val deletedReaderAnnotationKeys: Flow<Set<String>> = buildDeletedReaderAnnotationKeysFlow()
     val audiobookSettings: Flow<com.omnitrack.app.data.audiobook.AudiobookSettings> = buildAudiobookSettingsFlow()
     suspend fun setAudiobookSettings(settings: com.omnitrack.app.data.audiobook.AudiobookSettings) = setAudiobookSettingsImpl(settings)

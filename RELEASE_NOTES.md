@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Fixed Chimanew Unlinked Entries Disappearing After Second Sync + Prominent Review & Restore Skipped Controls:**
+  - **Deleting Manga No Longer Permanently Hides Unlinked Chimanew Titles:** Fixed the bug where deleting manga from your OmniTrack library silently blacklisted their Chimanew IDs, causing all 47+ unlinked no-tracker titles to vanish when running Live Sync right after a backup import. Only explicitly tapping **Skip** inside the Unlinked review sheet hides a title now.
+  - **Prominent Unlinked Review & One-Tap Restore Skipped:** Moved **Unlinked in OmniTrack (N) -> Review** right below the **Connection** header on the Chimanew Live Bridge page so it is visible immediately without scrolling, added a **Skipped Chimanew Titles (N) -> Restore** row right underneath it (one tap restores all previously hidden titles and re-syncs them straight back into **Unlinked in OmniTrack**), and included skipped counts in every sync breakdown so every Chimanew entry is always accounted for.
+
 - **Custom Fonts Manager (Multi-File Import, Single/Multi Remove & Disconnect Folder):**
   - **Import One or Multiple Font Files Directly:** Added a dedicated **Custom Fonts** manager reachable from both **Reader Settings** and the in-reader **Typography & Reading** menu where you can pick one or many `.ttf` / `.otf` files straight from your phone (without needing to organize a dedicated folder) alongside linking or changing a Fonts Folder.
   - **Remove One, Remove Multiple, or Remove All:** Remove any single custom font family (removing all of its Regular/Bold/Italic styles together), tap **Select** (or long-press a font) to remove multiple fonts at once, **Remove All**, or **Disconnect** a linked folder with confirmation — without ever touching your original files in Downloads or device storage.
@@ -438,6 +442,10 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Fix Chimanew Unlinked Disappearance, Dismissed-ID Restore & Prominent Review Row (`MediaRepositoryMediaCrudAndCategories`, `PreferenceManager`, `PreferenceManagerBackupKeysPinsAndAudiobook`, `ChimanewBridgeManager`, `ChimanewBridgeSettingsScreen`, `ChimanewMatchingSafetyTest`):**
+  - Removed automatic `addDismissedChimanewMangaId` blacklisting from `MediaRepository.cleanupOrphanedDataForDeletedMediaImpl` so deleting library entries (or clearing a library before a fresh import/sync) never silently hides no-tracker Chimanew titles during subsequent live syncs; explicit **Skip** inside `UntrackedChimanewSheet` remains the sole persistence path.
+  - Added `PreferenceManager.clearDismissedChimanewMangaIds`, unified `ChimanewBridgeManager.formatSyncSummary` (always reporting `untrackedCount`, `dismissedCount`, and `duplicateSourcesMerged` across `lastSyncSummary` and toasts), moved **Unlinked in OmniTrack** prominently directly beneath **Connection** in `ChimanewBridgeSettingsScreen` (also keyed on `settings.lastSyncedMs`), added a one-tap **Skipped Chimanew Titles (N) -> Restore** row that clears dismissed IDs and re-syncs immediately, and added breakdown coverage in `ChimanewMatchingSafetyTest`.
 
 - **Unified Custom Fonts Manager — Multi-File Import, Batch Removal & Active-Font Fallback (`CustomFontFolderLoader`, `CustomFontsManagerSheet`, `CustomFontFolderLoaderTest`, `PreferenceManagerTypesLibraryAndReader`, `ReaderSettingsScreen`, `ReaderTypographySheet`, `OmniReaderScreen`, `ReadiumCanvasHost`, `MainActivity`):**
   - Extended `CustomFontFolderLoader` with direct app-internal font imports (`filesDir/custom_fonts/imported/`), SFNT/OTF magic-byte + extension validation, reactive `changeVersion: StateFlow<Long>`, `CustomFontFamilyInfo` grouping, batch `removeFontFamilies`, `disconnectFontFolderCache`, and `resolveActiveFontAfterRemoval`.

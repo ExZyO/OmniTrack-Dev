@@ -129,4 +129,26 @@ class ChimanewMatchingSafetyTest {
         assertTrue(out.contains("@font-face{font-family:\"OmniTrackUserFont\""))
         assertTrue(out.contains("font-family:\"OmniTrackUserFont\",serif !important"))
     }
+
+    @Test
+    fun syncSummaryAlwaysIncludesUnlinkedSkippedAndDupesCounts() {
+        val report = ChimanewSyncReport(
+            syncedManga = 527,
+            updatedChapters = 0,
+            syncedCategories = 0,
+            duplicateGroups = 80,
+            untrackedCount = 47,
+            sourceLabel = "Live Bridge",
+            autoImportedCount = 0,
+            totalInChimanew = 696,
+            duplicateSourcesMerged = 119,
+            dismissedCount = 3
+        )
+        val summary = ChimanewBridgeManager.formatSyncSummary(report, sourceWord = "Chimanew")
+        assertTrue(summary.contains("696 in Chimanew"))
+        assertTrue(summary.contains("527 synced"))
+        assertTrue(summary.contains("47 unlinked"))
+        assertTrue(summary.contains("3 skipped"))
+        assertTrue(summary.contains("119 dupes merged"))
+    }
 }

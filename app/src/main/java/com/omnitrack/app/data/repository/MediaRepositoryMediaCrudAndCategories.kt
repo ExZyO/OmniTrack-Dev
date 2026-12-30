@@ -53,14 +53,9 @@ import kotlinx.coroutines.flow.map
 // Split from MediaRepository.kt (pure move, no behaviour change).
 
 internal suspend fun MediaRepository.cleanupOrphanedDataForDeletedMediaImpl(mediaId: Long) {
-    val existingMedia = mediaDao.getMediaByIdOnce(mediaId)
-    val linkedChimanewId = existingMedia?.chimanewMangaId
-    if (linkedChimanewId != null && linkedChimanewId > 0L) {
-        runCatching {
-            com.omnitrack.app.OmniTrackApplication.instance.preferenceManager
-                .addDismissedChimanewMangaId(linkedChimanewId)
-        }
-    }
+    // Only explicit Skip actions inside UntrackedChimanewSheet should add to dismissedChimanewMangaIds;
+    // deleting entries from the library (or clearing the library to resync fresh) must not silently hide
+    // unlinked Chimanew entries on the next sync.
     val epubs = localEpubDao?.getForMediaOnce(mediaId).orEmpty()
     for (epub in epubs) {
         readerBookmarkDao?.deleteForEpub(epub.uri)

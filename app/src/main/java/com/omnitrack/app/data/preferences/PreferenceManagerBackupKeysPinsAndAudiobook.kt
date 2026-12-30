@@ -94,6 +94,12 @@ internal suspend fun PreferenceManager.addDismissedChimanewMangaIdImpl(chimanewM
     }
 }
 
+internal suspend fun PreferenceManager.clearDismissedChimanewMangaIdsImpl() {
+    context.dataStore.edit { prefs ->
+        prefs.remove(PreferencesKeys.DISMISSED_CHIMANEW_MANGA_IDS)
+    }
+}
+
 internal fun PreferenceManager.buildDeletedReaderAnnotationKeysFlow(): Flow<Set<String>> = context.dataStore.data
     .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
     .map { prefs -> prefs[PreferencesKeys.DELETED_READER_ANNOTATION_KEYS].orEmpty() }
