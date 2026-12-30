@@ -16,12 +16,21 @@ class ChimanewBridgeReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != ACTION_PROGRESS_UPDATE) return
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val sender = sentFromPackage
+            if (sender != null && sender !in ALLOWED_SENDER_PACKAGES) return
+        }
         val app = context.applicationContext as? OmniTrackApplication ?: return
         val title = intent.getStringExtra("title")?.trim().orEmpty()
-        if (title.isBlank()) return
+        if (title.isBlank() || title.length > 500) return
         val chimanewMangaId = intent.getLongExtra("chimanew_manga_id", 0L)
+        if (chimanewMangaId < 0L) return
         val chapterNumber = intent.getDoubleExtra("chapter_number", 0.0)
-        val categories = intent.getStringArrayExtra("categories")?.toList().orEmpty()
+        if (!chapterNumber.isFinite() || chapterNumber < 0.0 || chapterNumber > 100_000.0) return
+        val categories = intent.getStringArrayExtra("categories")
+            ?.take(50)
+            ?.mapNotNull { it?.trim()?.takeIf { c -> c.isNotEmpty() && c.length <= 120 } }
+            .orEmpty()
 
         val trackers = HashMap<Long, String>()
         intent.getLongExtra("mal_id", 0L).takeIf { it > 0L }?.let { trackers[1L] = it.toString() }
@@ -53,5 +62,12 @@ class ChimanewBridgeReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_PROGRESS_UPDATE = "com.omnitrack.app.ACTION_CHIMANEW_PROGRESS_UPDATE"
+        internal val ALLOWED_SENDER_PACKAGES = setOf(
+            "app.chimanew",
+            "app.chimanew.dev",
+            "app.chimanew.beta",
+            "app.chimanew.foss",
+            "app.chimanew.rt"
+        )
     }
 }

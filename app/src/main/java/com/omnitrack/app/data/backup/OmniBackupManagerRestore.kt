@@ -93,11 +93,23 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
 
         val dbFileToRestore = tempRestoreDbFile
         if (dbFileToRestore != null && dbFileToRestore.exists() && (options.includeLibrary || options.includeSubEntries)) {
+            if (dbFileToRestore.length() < 10L) {
+                return@withContext RestoreResult(
+                    success = false,
+                    errorMessage = "Restore aborted: backup database dump is empty or truncated"
+                )
+            }
             val calculatedChecksum = restoreDbSha256.orEmpty()
             if (manifest.databaseChecksumSha256.isNotBlank() && manifest.databaseChecksumSha256 != calculatedChecksum) {
                 return@withContext RestoreResult(
                     success = false,
                     errorMessage = "Integrity check failed: database checksum does not match manifest"
+                )
+            }
+            if (restoreMode == BackupRestoreMode.REPLACE && manifest.databaseChecksumSha256.isBlank()) {
+                return@withContext RestoreResult(
+                    success = false,
+                    errorMessage = "Full Replace requires a verified backup checksum — use Merge mode or create a new backup first"
                 )
             }
         }

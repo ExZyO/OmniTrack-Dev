@@ -7,8 +7,15 @@ package com.omnitrack.app.crash
 object CrashRedactor {
 
     private val QUERY_SECRET_REGEX = Regex(
-        """(?i)(api[_-]?key|apikey|token|access_token|refresh_token|client_secret|password|passwd|auth|authorization)=([^&\s'"\]]+)"""
+        """(?i)(api[_-]?key|apikey|token|access_token|refresh_token|client_secret|bot[_-]?token|session[_-]?id|webhook|cookie|code|state|password|passwd|auth|authorization)=([^&\s'"\]]+)"""
     )
+    private val JSON_SECRET_REGEX = Regex(
+        """(?i)("(?:api[_-]?key|access_token|refresh_token|client_secret|password|passwd|telegramBotToken|discordWebhookUrl|cookie|session_id|bot_token|authorization)"\s*:\s*")([^"]+)(")"""
+    )
+    private val COOKIE_HEADER_REGEX = Regex(
+        """(?i)\b(set-cookie|cookie)\s*:\s*[^\r\n]+"""
+    )
+    private val TELEGRAM_BOT_TOKEN_REGEX = Regex("""\bbot\d{6,}:[A-Za-z0-9_\-]{20,}""")
     private val BEARER_REGEX = Regex("""(?i)\bBearer\s+[A-Za-z0-9._\-+/=]+""")
     private val DISCORD_WEBHOOK_REGEX = Regex(
         """(?i)https?://(?:(?:canary|ptb)\.)?discord(?:app)?\.com/api(?:/v\d+)?/webhooks/[^/\s?#]+/[^/\s?#]+"""
@@ -26,6 +33,9 @@ object CrashRedactor {
         if (raw.isBlank()) return ""
         var out = raw
         out = redactWebhookUrls(out)
+        out = TELEGRAM_BOT_TOKEN_REGEX.replace(out, "bot[REDACTED_TELEGRAM_TOKEN]")
+        out = COOKIE_HEADER_REGEX.replace(out) { "${it.groupValues[1]}: [REDACTED]" }
+        out = JSON_SECRET_REGEX.replace(out) { "${it.groupValues[1]}[REDACTED]${it.groupValues[3]}" }
         out = QUERY_SECRET_REGEX.replace(out) { "${it.groupValues[1]}=[REDACTED]" }
         out = BEARER_REGEX.replace(out, "Bearer [REDACTED]")
         out = EMAIL_REGEX.replace(out, "[REDACTED_EMAIL]")

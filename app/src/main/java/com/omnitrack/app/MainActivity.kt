@@ -409,33 +409,13 @@ class MainActivity : FragmentActivity() {
     private fun handleAuthDeepLink(data: Uri?, app: OmniTrackApplication) {
         if (data == null) return
         val scheme = data.scheme?.lowercase() ?: return
-        val host = data.host?.lowercase() ?: ""
-        val isAllowedCallback = scheme == "omnitrack" || (scheme == "app.mihon" && host == "comick-auth")
-        if (!isAllowedCallback) return
-
-        val uriStr = data.toString().lowercase()
-        val service: String = when {
-            host.endsWith("-auth") -> host.removeSuffix("-auth")
-            host == "auth" || host == "oauth" -> data.pathSegments.firstOrNull()?.lowercase() ?: ""
-            uriStr.contains("anilist") -> "anilist"
-            uriStr.contains("simkl") -> "simkl"
-            uriStr.contains("bangumi") || uriStr.contains("bgm") -> "bangumi"
-            uriStr.contains("comick") -> "comick"
-            uriStr.contains("myanimelist") || uriStr.contains("mal") -> "mal"
-            uriStr.contains("trakt") -> "trakt"
-            uriStr.contains("vndb") -> "vndb"
-            uriStr.contains("tmdb") -> "tmdb"
-            else -> ""
-        }
-
-        if (service.isBlank()) return
-        if (service == "mdblist-done") return
+        val normalizedService = com.omnitrack.app.data.sync.OAuthCallbackPolicy.resolveService(
+            scheme = scheme,
+            host = data.host,
+            firstPathSegment = data.pathSegments.firstOrNull()
+        ) ?: return
+        val service = normalizedService
         val tokenManager = app.trackerTokenManager
-        val normalizedService = when (service) {
-            "myanimelist" -> "mal"
-            "bgm" -> "bangumi"
-            else -> service
-        }
         val effectiveRedirectUri = "omnitrack://auth/$normalizedService"
 
         var token: String? = null
@@ -490,15 +470,14 @@ class MainActivity : FragmentActivity() {
                 return@launch
             }
 
-            // OAuth2 CSRF state verification for authorization-code redirects
-            val authCodeServices = setOf("mal", "myanimelist", "trakt", "bangumi", "bgm", "comick", "mdblist")
-            if (!code.isNullOrBlank() && service in authCodeServices) {
+            // Fail-closed OAuth2 CSRF state verification for authorization-code redirects
+            if (!code.isNullOrBlank() && service in com.omnitrack.app.data.sync.OAuthCallbackPolicy.AUTH_CODE_SERVICES) {
                 val expectedState = TrackerAccountVerifier.pendingOAuthState?.takeIf { it.isNotBlank() }
                     ?: tokenManager.getOAuthState()
                 TrackerAccountVerifier.pendingOAuthState = null
                 tokenManager.saveOAuthState(null)
-                if (!expectedState.isNullOrBlank() && oauthState != expectedState) {
-                    AppLogger.w("OAuth", "Rejected callback for $service: state mismatch")
+                if (!com.omnitrack.app.data.sync.OAuthCallbackPolicy.isValidOAuthState(expectedState, oauthState)) {
+                    AppLogger.w("OAuth", "Rejected callback for $service: missing or mismatched state")
                     launch(Dispatchers.Main) {
                         Toast.makeText(this@MainActivity, "OAuth verification failed — please sign in again", Toast.LENGTH_LONG).show()
                     }
@@ -506,7 +485,11 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            val client = OkHttpClient()
+            val client = OkHttpClient.Builder()
+                .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                .writeTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
             var finalAccessToken: String? = token
             var finalRefreshToken: String? = fragmentRefresh ?: queryRefresh
 

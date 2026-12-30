@@ -93,9 +93,15 @@ object OmniBackupManager {
             k.contains("api_key") ||
             k.contains("client_secret") ||
             k.contains("client_id") ||
-            k.endsWith("_password") ||
+            k.contains("webhook") ||
+            k.contains("telegram_bot") ||
+            k.contains("telegram_chat") ||
+            k.contains("bot_token") ||
+            k.contains("cookie") ||
+            k.contains("session_id") ||
+            k.contains("refresh_token") ||
+            k.contains("auth_token") ||
             k.contains("_password") ||
-            k.endsWith("_username") ||
             k.contains("_username") ||
             k.endsWith("_token")
     }

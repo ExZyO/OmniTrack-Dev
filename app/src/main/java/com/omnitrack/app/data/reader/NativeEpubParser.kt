@@ -2101,12 +2101,27 @@ object NativeEpubParser {
         return null
     }
 
+    internal const val MAX_ZIP_TEXT_BYTES = 16 * 1024 * 1024
+
     internal fun readZipText(zip: ZipFile, path: String): String? {
         val entry = zip.getEntry(path)
             ?: zip.entries().asSequence().firstOrNull { it.name.equals(path, ignoreCase = true) }
             ?: return null
+        if (entry.size > MAX_ZIP_TEXT_BYTES.toLong()) return null
         return runCatching {
-            zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            zip.getInputStream(entry).use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > MAX_ZIP_TEXT_BYTES) return null
+                    out.write(buf, 0, n)
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
         }.getOrNull()
     }
 

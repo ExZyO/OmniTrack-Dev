@@ -82,6 +82,7 @@ class AudiobookPlayerController(
     private var trackStartOffsetsMs: List<Long> = emptyList()
     private var positionPollJob: Job? = null
     private var lastPausedAtMs: Long = 0L
+    private var openRequestSeq: Long = 0L
     private var lastSavedAtMs: Long = 0L
     private var lastReportedChapterIndex: Int = -1
     private var suppressAudioChapterEventsUntilMs: Long = 0L
@@ -149,6 +150,7 @@ class AudiobookPlayerController(
     }
 
     fun openAndPlay(entity: LocalAudiobookEntity, autoPlay: Boolean = true) {
+        val reqSeq = ++openRequestSeq
         mainScope.launch {
             val isSameBook = activeEntity?.uri == entity.uri && exoPlayerOrNull != null
             if (isSameBook) {
@@ -156,6 +158,7 @@ class AudiobookPlayerController(
                 return@launch
             }
             persistCurrentPosition(forceLibraryUpdate = true)
+            if (reqSeq != openRequestSeq) return@launch
             activeEntity = entity
             lastPausedAtMs = 0L
             lastReportedChapterIndex = entity.chapterIndex
@@ -180,6 +183,7 @@ class AudiobookPlayerController(
             val validatedCoverPath = withContext(Dispatchers.IO) {
                 entity.coverPath?.takeIf { it.isNotBlank() && File(it).exists() }
             }
+            if (reqSeq != openRequestSeq) return@launch
             _uiState.value = AudiobookPlayerUiState(
                 audiobookUri = entity.uri,
                 mediaId = entity.mediaId,
@@ -268,11 +272,13 @@ class AudiobookPlayerController(
     }
 
     fun stopAndClose() {
+        openRequestSeq++
         mainScope.launch {
             persistCurrentPosition(forceLibraryUpdate = true)
             sleepTimer.cancel()
             positionPollJob?.cancel()
             positionPollJob = null
+            lastPausedAtMs = 0L
             audioEffects.release()
             exoPlayerOrNull?.stop()
             exoPlayerOrNull?.clearMediaItems()

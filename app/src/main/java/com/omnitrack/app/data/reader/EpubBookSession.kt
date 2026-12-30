@@ -373,7 +373,8 @@ class EpubBookSession internal constructor(
         }
 
         val meta = chapters[safeIdx]
-        val html = readEntryText(meta.href).orEmpty()
+        val rawHtml = readEntryText(meta.href)
+        val html = rawHtml.orEmpty()
         val chapterDir = NativeEpubParser.parentDir(meta.href)
         val doc = Jsoup.parse(html)
 
@@ -447,12 +448,14 @@ class EpubBookSession internal constructor(
             preParsedDoc = doc
         )
 
-        synchronized(chapterCacheLock) {
-            if (extractImages) {
-                chapterCache[safeIdx] = parsed
-                textOnlyChapterCache.remove(safeIdx)
-            } else {
-                textOnlyChapterCache[safeIdx] = parsed
+        if (!rawHtml.isNullOrBlank()) {
+            synchronized(chapterCacheLock) {
+                if (extractImages) {
+                    chapterCache[safeIdx] = parsed
+                    textOnlyChapterCache.remove(safeIdx)
+                } else {
+                    textOnlyChapterCache[safeIdx] = parsed
+                }
             }
         }
         parsed
