@@ -4,6 +4,13 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Discover Scroll Memory & First-Open Smoothness, Select All Breakdown, Wikidata Timeout & Final Cleanup:**
+  - **Discover Remembers Your Scroll Position on Return:** Cached Discover's layout, poster style, and visible-category settings in memory so pressing Back from an entry lands at your exact scroll spot instead of flashing defaults and jumping back to the top.
+  - **Smoother First-Time Discover Tab Open:** Yields briefly so the tab transition draws immediately, caps concurrent Discover shelf fetches to 4 on background threads, and batches shelf updates instead of redrawing the whole Discover feed 10–12 times back-to-back.
+  - **Clear Library Select All Breakdown Header:** The selection header now shows a plain breakdown underneath the card count explaining loose items + groups, entries inside selected groups, total entries covered, any folded seasons included, and any hidden/filtered entries on the All tab.
+  - **Faster Recovery From Slow Wikidata Lookups:** Added a 5–6 second timeout and 60-second cooldown after timeouts or server errors on Wikidata award queries (fixing the 10.7-second stall seen in debug logging).
+  - **Final Off-Main Startup Cookie Check & Readium Fallback Text Bound:** Moved saved fanfiction cookie decryption onto a background thread (clearing the last 5 app-code main-thread disk checks) and added the 16 MB individual chapter-text safety cap to the fallback Readium reader text path (never affecting images or total book size).
+
 - **Sync Token Safety, Queued Edit Preservation, Audiobook Memory Protection, Debug Observability & Log/Network Reliability:**
   - **Stops Simultaneous Syncs From Burning Sign-In Tokens:** Every tracker refresh path now passes the exact failed token and saves access + refresh tokens together in one atomic step, preventing parallel syncs from accidentally logging you out.
   - **Preserves Queued Tracker Edits on Server Outages:** Temporary network or server failures no longer drop queued tracker updates after 5 retries — only permanent unrecoverable rejections are cleared.
@@ -502,6 +509,13 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Discover Scroll Memory & Smoothness, Selection Breakdown, Wikidata Cooldown & Final Off-Main Polish (`PreferenceManager`, `PreferenceManagerThemeSplashAndDiscover`, `DiscoverView`, `DiscoverBrowseFeed`, `HomeViewModelDiscoverShelvesAndBatchActions`, `MultiSelectBatchBar`, `HomeLibraryTabScaffold`, `ApiHostCooldown`, `WatchProvidersAndAwardsClient`, `TrackerTokenManager`, `ReadiumEpubEngine`):**
+  - Added `PreferenceManager.cachedDiscoverCustomizationSettings` (updated via `.onEach` and mirrored in `DiscoverView`) and switched `DiscoverView` initial states to cached values so returning from Detail never emits default `layoutStyle` and triggers `DiscoverBrowseFeed`'s reset-to-top effect.
+  - Yielded `160ms` on uncached first Discover open in `DiscoverView`, capped parallel shelf loads to `Semaphore(4)` on `Dispatchers.IO`, and batched `_discoverShelves` updates every `140ms` via `ConcurrentHashMap` flush in `HomeViewModelDiscoverShelvesAndBatchActions`.
+  - Added optional `subtitle: String?` to `MultiSelectTopBar` and computed transitive contained-group entry counts, folded-season expansions, and hidden/filtered counts in `HomeLibraryTabScaffold` alongside a `[OBS]` `select_all` breadcrumb.
+  - Added `HOST_WIKIDATA` and `fastClient(5s/6s)` to `ApiHostCooldown` and applied it across both SPARQL queries in `WatchProvidersAndAwardsClient` (keeping OMDb outside Wikidata cooldown).
+  - Wrapped `TrackerTokenManager.getFanficCookie` in `withContext(Dispatchers.IO)` and added a 16 MiB chapter-text safety bound to `ReadiumPublicationSource.readText`.
 
 - **Debug Observability Wave (`DebugBreadcrumbLog`, `DebugHealthTelemetry`, `DebugHealthWatchdog`, `NetworkClient`, `CrashHandler`, `DiagnosticsSheet`, `MainActivity`, `OmniReaderChromeHost`, `LocalBookPickerScreen`, `MediaRepositoryMediaCrudAndCategories`, `DiscoverBrowseFeed`, `AudiobookPlayerController`, `DebugObservabilityTest`):**
   - Added pure-JVM bounded ring buffer `DebugBreadcrumbLog` (last 200 privacy-safe `[OBS]` events) emitted to `AppLogger` in Debug builds and appended to `CrashHandler` crash reports and `DiagnosticsSheet` exports.
