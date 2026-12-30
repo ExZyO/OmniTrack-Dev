@@ -206,31 +206,54 @@ internal fun HomeViewModel.loadDiscoverCategoryShelvesImpl(
         _discoverShelves.value = _discoverShelves.value + loadingUpdates
 
         try {
-            coroutineScope {
-                pendingDefs.map { def ->
-                    async {
-                        try {
-                            val fetched = fetchShelfByDef(def, 1, effectiveTmdbKey)
-                                .distinctBy { "${it.mediaType}_${it.title.trim().lowercase()}" }
-                            _discoverShelves.value = _discoverShelves.value + (
-                                def.id to DiscoverShelfState(
-                                    items = fetched,
-                                    page = 1,
-                                    isLoading = false,
-                                    hasMore = fetched.size >= 8
-                                )
-                            )
-                        } catch (e: Exception) {
-                            if (e is CancellationException) throw e
-                            val prev = _discoverShelves.value[def.id] ?: DiscoverShelfState()
-                            _discoverShelves.value = _discoverShelves.value + (
-                                def.id to prev.copy(isLoading = false)
-                            )
-                        } finally {
-                            loadingDiscoverIds.remove(def.id)
+            val shelfSemaphore = Semaphore(4)
+            val pendingFlush = java.util.concurrent.ConcurrentHashMap<String, DiscoverShelfState>()
+            val flushJob = launch(Dispatchers.Default) {
+                while (true) {
+                    kotlinx.coroutines.delay(140L)
+                    if (pendingFlush.isNotEmpty()) {
+                        val batch = HashMap<String, DiscoverShelfState>()
+                        pendingFlush.keys.toList().forEach { k ->
+                            pendingFlush.remove(k)?.let { batch[k] = it }
+                        }
+                        if (batch.isNotEmpty()) {
+                            _discoverShelves.update { it + batch }
                         }
                     }
-                }.awaitAll()
+                }
+            }
+            try {
+                coroutineScope {
+                    pendingDefs.map { def ->
+                        async(Dispatchers.IO) {
+                            shelfSemaphore.withPermit {
+                                try {
+                                    val fetched = fetchShelfByDef(def, 1, effectiveTmdbKey)
+                                        .distinctBy { "${it.mediaType}_${it.title.trim().lowercase()}" }
+                                    pendingFlush[def.id] = DiscoverShelfState(
+                                        items = fetched,
+                                        page = 1,
+                                        isLoading = false,
+                                        hasMore = fetched.size >= 8
+                                    )
+                                } catch (e: Exception) {
+                                    if (e is CancellationException) throw e
+                                    val prev = _discoverShelves.value[def.id] ?: DiscoverShelfState()
+                                    pendingFlush[def.id] = prev.copy(isLoading = false)
+                                } finally {
+                                    loadingDiscoverIds.remove(def.id)
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            } finally {
+                flushJob.cancel()
+                if (pendingFlush.isNotEmpty()) {
+                    val remaining = HashMap(pendingFlush)
+                    pendingFlush.clear()
+                    _discoverShelves.update { it + remaining }
+                }
             }
         } catch (e: Exception) {
             if (e is CancellationException) {

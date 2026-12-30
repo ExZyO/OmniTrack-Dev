@@ -318,6 +318,11 @@ fun DiscoverView(
         watchRegionPref,
         preferredTitleLang
     ) {
+        // Yield briefly on first open so the tab transition paints Frame 1 before kicking off network/JSON work.
+        val hasAnyLoadedForFilter = discoverShelves.keys.any { it.startsWith("${selectedFilter.name}:") }
+        if (!hasAnyLoadedForFilter) {
+            delay(160L)
+        }
         homeViewModel?.loadDiscoverCategoryShelves(
             filter = selectedFilter,
             tmdbApiKey = tmdbKey,
