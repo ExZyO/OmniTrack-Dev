@@ -167,6 +167,7 @@ internal fun PreferenceManager.buildDiscoverCustomizationSettingsFlow(): Flow<Di
         )
     }
     .distinctUntilChanged()
+    .onEach { PreferenceManager.cachedDiscoverCustomizationSettings = it }
 
 internal suspend fun PreferenceManager.setDiscoverShowSpotlightImpl(enabled: Boolean) {
     context.dataStore.edit { it[PreferencesKeys.DISCOVER_SHOW_SPOTLIGHT] = enabled }

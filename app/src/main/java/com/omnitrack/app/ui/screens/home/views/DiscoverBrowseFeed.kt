@@ -112,8 +112,8 @@ internal fun DiscoverBrowseFeedSection(
                     category = "SCROLL",
                     screen = "Discover",
                     action = "reset_top",
-                    before = "filter=${prevFilter?.name}_idx=${browseListState.firstVisibleItemIndex}",
-                    after = "filter=${selectedFilter.name}_idx=0"
+                    before = "filter=${prevFilter?.name}_layout=${prevLayout}_idx=${browseListState.firstVisibleItemIndex}",
+                    after = "filter=${selectedFilter.name}_layout=${discoverSettings.layoutStyle}_idx=0"
                 )
                 browseListState.scrollToItem(0)
                 gridState.scrollToItem(0)

@@ -62,6 +62,9 @@ class PreferenceManager(internal val context: Context) {
         var cachedPosterCardStyle: PosterCardStyle = PosterCardStyle()
 
         @Volatile
+        var cachedDiscoverCustomizationSettings: DiscoverCustomizationSettings = DiscoverCustomizationSettings()
+
+        @Volatile
         var cachedCombineBooksAndNovels: Boolean = false
 
         @Volatile

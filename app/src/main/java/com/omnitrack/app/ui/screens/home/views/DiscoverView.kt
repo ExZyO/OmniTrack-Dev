@@ -173,12 +173,16 @@ fun DiscoverView(
     val openRouterKey by prefManager.openRouterApiKey.collectAsState(initial = "")
     val tmdbKey by prefManager.tmdbApiKey.collectAsState(initial = "")
     val aiSearchSetting by prefManager.aiSemanticSearchEnabled.collectAsState(initial = false)
-    val posterStyle by prefManager.posterCardStyle.collectAsState(initial = PosterCardStyle())
+    val posterStyle by prefManager.posterCardStyle.collectAsState(initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedPosterCardStyle)
     val discoverSettings by prefManager.discoverCustomizationSettings.collectAsState(
-        initial = DiscoverCustomizationSettings()
+        initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedDiscoverCustomizationSettings
     )
+    // Also mirror the live emitted value so the next return from Detail starts on the real saved layout on Frame 0.
+    LaunchedEffect(discoverSettings) {
+        com.omnitrack.app.data.preferences.PreferenceManager.cachedDiscoverCustomizationSettings = discoverSettings
+    }
     val mediaCategoryPrefs by prefManager.mediaCategoryPrefs.collectAsState(
-        initial = com.omnitrack.app.data.preferences.MediaCategoryPrefs()
+        initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedMediaCategoryPrefs
     )
     val fanfictionEnabled = !mediaCategoryPrefs.isHidden(MediaType.FANFICTION)
     val fanficNsfwMode by prefManager.fanficNsfwFilterMode.collectAsState(
@@ -276,8 +280,11 @@ fun DiscoverView(
     val visibleCategories = remember(allCategories, discoverSettings.disabledCategories) {
         allCategories.filter { it.name !in discoverSettings.disabledCategories }.ifEmpty { listOf(MediaType.ALL) }
     }
-    LaunchedEffect(visibleCategories, selectedFilter) {
-        if (selectedFilter !in visibleCategories) {
+    val activeCategoriesKey = remember(visibleCategories) { visibleCategories.joinToString(",") { it.name } }
+    LaunchedEffect(activeCategoriesKey, selectedFilter) {
+        if (visibleCategories.isNotEmpty() && selectedFilter !in visibleCategories &&
+            com.omnitrack.app.data.preferences.PreferenceManager.cachedMediaCategoryPrefs.visibleFilterTabs(includeAll = true).isNotEmpty()
+        ) {
             filterFlow.value = visibleCategories.first()
         }
     }
