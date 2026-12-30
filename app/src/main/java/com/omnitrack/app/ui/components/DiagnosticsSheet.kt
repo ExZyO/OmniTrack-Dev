@@ -232,6 +232,8 @@ fun DiagnosticsSheet(
         } else {
             ""
         }
+        val breadcrumbsHeader = com.omnitrack.app.util.DebugBreadcrumbLog.formatBreadcrumbs()
+            .takeIf { it.isNotBlank() }?.let { "$it\n\n" }.orEmpty()
         val body = if (activeTab == 0) {
             val logcatText = filteredLogcat.joinToString("\n") { AppLogger.sanitize(it.raw) }
             if (eventsText.isNotBlank()) {
@@ -244,9 +246,9 @@ fun DiagnosticsSheet(
         }
         val crash = lastCrashReport?.trim()?.takeIf { it.isNotBlank() }?.let { AppLogger.sanitize(it) }
         return if (crash != null) {
-            "=== PREVIOUS CRASH REPORT ===\n$crash\n\n$healthHeader$body"
+            "=== PREVIOUS CRASH REPORT ===\n$crash\n\n$healthHeader$breadcrumbsHeader$body"
         } else {
-            "$healthHeader$body"
+            "$healthHeader$breadcrumbsHeader$body"
         }
     }
 

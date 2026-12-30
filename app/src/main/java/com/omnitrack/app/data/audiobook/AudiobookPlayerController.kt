@@ -146,6 +146,12 @@ class AudiobookPlayerController(
                         )
                     }
                 }
+                com.omnitrack.app.util.DebugBreadcrumbLog.record(
+                    category = "AUDIO",
+                    screen = "AudiobookPlayer",
+                    action = if (isOom) "playback_oom" else "playback_error",
+                    detail = "code=${error.errorCodeName}"
+                )
                 AppLogger.e("AudiobookPlayer", "Playback error (oom=$isOom): ${error.message}", error)
                 val friendlyMessage = if (isOom) {
                     "Not enough free memory to open this large audiobook chapter table. Try closing other heavy books or retrying."

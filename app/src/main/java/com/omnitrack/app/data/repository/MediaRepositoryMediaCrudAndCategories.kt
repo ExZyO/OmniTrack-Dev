@@ -113,10 +113,23 @@ internal suspend fun MediaRepository.deleteMediaByIdsImpl(ids: Collection<Long>)
             localEpubDao?.deleteByMediaId(id)
         }
         val idList = allIds.toList()
+        com.omnitrack.app.util.DebugBreadcrumbLog.record(
+            category = "DELETE",
+            screen = "Library",
+            action = "batch_delete_start",
+            before = "requested=${ids.size}",
+            after = "expanded=${idList.size}"
+        )
         idList.chunked(250).forEach { chunk ->
             libraryGroupDao?.removeMediaIdsFromGroups(chunk)
             mediaDao.deleteMediaByIds(chunk)
         }
+        com.omnitrack.app.util.DebugBreadcrumbLog.record(
+            category = "DELETE",
+            screen = "Library",
+            action = "batch_delete_done",
+            after = "deleted=${idList.size}"
+        )
         if (stopActiveAudio) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 runCatching {

@@ -209,6 +209,20 @@ class MainActivity : FragmentActivity() {
                                 currentNavRoute != Routes.HOME &&
                                 currentNavRoute != Routes.ONBOARDING &&
                                 !currentNavRoute.startsWith("reader")
+                            var prevLoggedRoute by remember { mutableStateOf("") }
+                            LaunchedEffect(currentNavRoute, showSecondaryRouteAudioBar) {
+                                if (currentNavRoute.isNotBlank() && currentNavRoute != prevLoggedRoute) {
+                                    com.omnitrack.app.util.DebugBreadcrumbLog.record(
+                                        category = "NAV",
+                                        screen = currentNavRoute.substringBefore('?').substringBefore('/'),
+                                        action = "route_change",
+                                        before = prevLoggedRoute.substringBefore('?').substringBefore('/'),
+                                        after = currentNavRoute.substringBefore('?').substringBefore('/'),
+                                        detail = "audioDock=$showSecondaryRouteAudioBar"
+                                    )
+                                    prevLoggedRoute = currentNavRoute
+                                }
+                            }
                             Box(modifier = Modifier.fillMaxSize().background(AmoledBlack)) {
                                 Column(modifier = Modifier.fillMaxSize()) {
                                     com.omnitrack.app.ui.components.GlobalSyncBanner(

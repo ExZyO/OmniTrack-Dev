@@ -35,12 +35,18 @@ object CrashHandler : Thread.UncaughtExceptionHandler {
             return
         }
         runCatching {
-            val report = CrashRedactor.buildReport(
+            val baseReport = CrashRedactor.buildReport(
                 appVersion = BuildConfig.VERSION_NAME,
                 androidSdk = Build.VERSION.SDK_INT,
                 threadName = thread.name,
                 throwable = throwable
             )
+            val breadcrumbs = com.omnitrack.app.util.DebugBreadcrumbLog.formatBreadcrumbs()
+            val report = if (breadcrumbs.isNotBlank()) {
+                "$baseReport\n\n$breadcrumbs"
+            } else {
+                baseReport
+            }
             val intent = Intent(ctx, CrashRecoveryActivity::class.java).apply {
                 putExtra(CrashRecoveryActivity.EXTRA_CRASH_REPORT, report)
                 addFlags(

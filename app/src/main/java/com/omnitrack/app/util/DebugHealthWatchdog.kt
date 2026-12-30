@@ -30,6 +30,9 @@ object DebugHealthWatchdog {
                 else -> AppLogger.d(tag, message)
             }
         }
+        DebugBreadcrumbLog.logCallback = { line ->
+            AppLogger.d("Obs", line)
+        }
 
         StrictMode.setThreadPolicy(
             StrictMode.ThreadPolicy.Builder()

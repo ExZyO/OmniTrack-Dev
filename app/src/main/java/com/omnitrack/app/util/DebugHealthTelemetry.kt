@@ -32,8 +32,14 @@ object DebugHealthTelemetry {
         val totalHttpRequests: Long,
         val duplicateHttpRequests: Long,
         val silentErrors: Long,
+        val http429Count: Long = 0L,
+        val http5xxCount: Long = 0L,
+        val http404Count: Long = 0L,
+        val httpErrCount: Long = 0L,
+        val maxHttpDurationMs: Long = 0L,
         val topDuplicateUrls: List<Pair<String, Int>>,
-        val recentSilentErrors: List<String>
+        val recentSilentErrors: List<String>,
+        val budgetBreaches: List<String> = emptyList()
     ) {
         val totalArtworkSuccess: Long
             get() = memoryHits + diskHits + networkHits
@@ -54,8 +60,16 @@ object DebugHealthTelemetry {
     const val DUPLICATE_HTTP_WINDOW_MS: Long = 2_000L
     const val SLOW_ARTWORK_THRESHOLD_MS: Long = 350L
     const val AUTO_CHECKPOINT_ARTWORK_INTERVAL: Long = 25L
+    const val BUDGET_MAX_DUP_HTTP: Long = 10L
+    const val BUDGET_MAX_SLOW_ARTWORK: Long = 25L
+    const val BUDGET_MAX_ARTWORK_ERRORS: Long = 5L
+    const val BUDGET_MAX_AVG_ARTWORK_MS: Double = 200.0
+    const val BUDGET_MAX_HTTP_DURATION_MS: Long = 8_000L
     private const val MAX_TRACKED_URLS: Int = 128
     private const val MAX_RECENT_SILENT_ERRORS: Int = 12
+    private val numericSegmentRegex = Regex("/\\d+(?=/|$)")
+    private val uuidSegmentRegex = Regex("/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?=/|$)")
+    private val hexTokenSegmentRegex = Regex("/[0-9a-fA-F]{16,}(?=/|$)")
 
     @Volatile
     var logCallback: ((level: String, tag: String, message: String) -> Unit)? = null
@@ -70,6 +84,11 @@ object DebugHealthTelemetry {
     private val totalHttpRequests = AtomicLong(0L)
     private val duplicateHttpRequests = AtomicLong(0L)
     private val silentErrors = AtomicLong(0L)
+    private val http429Count = AtomicLong(0L)
+    private val http5xxCount = AtomicLong(0L)
+    private val http404Count = AtomicLong(0L)
+    private val httpErrCount = AtomicLong(0L)
+    private val maxHttpDurationMs = AtomicLong(0L)
     private val lastCheckpointMs = AtomicLong(0L)
 
     private val urlLock = Any()
@@ -159,7 +178,44 @@ object DebugHealthTelemetry {
     }
 
     /**
-     * Records an outgoing HTTP request and returns `true` if the exact same method + URL
+     * Converts a raw URL into a privacy-safe endpoint template (scheme://host/path with IDs/UUIDs/
+     * query values stripped) so duplicate groups never leak tokens, search terms, or usernames.
+     */
+    fun toEndpointTemplate(rawUrl: String): String {
+        val noQuery = rawUrl.substringBefore('?').substringBefore('#')
+        val normalized = noQuery
+            .replace(uuidSegmentRegex, "/{uuid}")
+            .replace(hexTokenSegmentRegex, "/{hex}")
+            .replace(numericSegmentRegex, "/{id}")
+        val querySuffix = if (rawUrl.contains('?')) {
+            val keys = rawUrl.substringAfter('?').substringBefore('#')
+                .split('&')
+                .mapNotNull { part -> part.substringBefore('=').trim().takeIf { it.isNotEmpty() } }
+                .distinct()
+                .sorted()
+            if (keys.isEmpty()) "" else "?${keys.joinToString("&") { "$it=*" }}"
+        } else {
+            ""
+        }
+        return (normalized + querySuffix).take(160)
+    }
+
+    fun recordHttpOutcome(statusCode: Int?, durationMs: Long) {
+        val clamped = durationMs.coerceAtLeast(0L)
+        while (true) {
+            val prev = maxHttpDurationMs.get()
+            if (clamped <= prev || maxHttpDurationMs.compareAndSet(prev, clamped)) break
+        }
+        when {
+            statusCode == null -> httpErrCount.incrementAndGet()
+            statusCode == 429 -> http429Count.incrementAndGet()
+            statusCode == 404 -> http404Count.incrementAndGet()
+            statusCode >= 500 -> http5xxCount.incrementAndGet()
+        }
+    }
+
+    /**
+     * Records an outgoing HTTP request and returns `true` if the exact same method + template
      * fired again within [DUPLICATE_HTTP_WINDOW_MS].
      */
     fun recordHttpRequest(
@@ -169,11 +225,12 @@ object DebugHealthTelemetry {
     ): Boolean {
         totalHttpRequests.incrementAndGet()
         val upperMethod = method.uppercase(Locale.US)
+        val template = toEndpointTemplate(sanitizedUrl)
         // GraphQL POST endpoints multiplex distinct queries/mutations onto one URL; skip URL-only dup warnings.
-        if (upperMethod == "POST" && sanitizedUrl.lowercase(Locale.US).contains("graphql")) {
+        if (upperMethod == "POST" && template.lowercase(Locale.US).contains("graphql")) {
             return false
         }
-        val key = "$upperMethod $sanitizedUrl"
+        val key = "$upperMethod $template"
         var deltaMs = -1L
         val isDuplicate: Boolean
         synchronized(urlLock) {
@@ -224,18 +281,41 @@ object DebugHealthTelemetry {
                 .map { it.key to it.value }
             recentErrs = recentSilentErrorList.toList()
         }
+        val dupTotal = duplicateHttpRequests.get()
+        val err429 = http429Count.get()
+        val err5xx = http5xxCount.get()
+        val artErr = artworkErrors.get()
+        val artSlow = slowArtworkLoads.get()
+        val maxMs = maxHttpDurationMs.get()
+        val totalArt = memoryHits.get() + diskHits.get() + networkHits.get() + artErr
+        val avgArt = if (totalArt == 0L) 0.0 else totalArtworkDurationMs.get().toDouble() / totalArt
+        val breaches = buildList {
+            if (dupTotal > BUDGET_MAX_DUP_HTTP) add("dupHttp=$dupTotal>$BUDGET_MAX_DUP_HTTP")
+            if (err429 > 0L) add("http429=$err429>0")
+            if (err5xx > 0L) add("http5xx=$err5xx>0")
+            if (artErr > BUDGET_MAX_ARTWORK_ERRORS) add("artErr=$artErr>$BUDGET_MAX_ARTWORK_ERRORS")
+            if (artSlow > BUDGET_MAX_SLOW_ARTWORK) add("artSlow=$artSlow>$BUDGET_MAX_SLOW_ARTWORK")
+            if (avgArt > BUDGET_MAX_AVG_ARTWORK_MS) add(String.format(Locale.US, "avgArtMs=%.1f>%.0f", avgArt, BUDGET_MAX_AVG_ARTWORK_MS))
+            if (maxMs > BUDGET_MAX_HTTP_DURATION_MS) add("maxHttpMs=$maxMs>$BUDGET_MAX_HTTP_DURATION_MS")
+        }
         return Snapshot(
             memoryHits = memoryHits.get(),
             diskHits = diskHits.get(),
             networkHits = networkHits.get(),
-            artworkErrors = artworkErrors.get(),
-            slowArtworkLoads = slowArtworkLoads.get(),
+            artworkErrors = artErr,
+            slowArtworkLoads = artSlow,
             totalArtworkDurationMs = totalArtworkDurationMs.get(),
             totalHttpRequests = totalHttpRequests.get(),
-            duplicateHttpRequests = duplicateHttpRequests.get(),
+            duplicateHttpRequests = dupTotal,
             silentErrors = silentErrors.get(),
+            http429Count = err429,
+            http5xxCount = err5xx,
+            http404Count = http404Count.get(),
+            httpErrCount = httpErrCount.get(),
+            maxHttpDurationMs = maxMs,
             topDuplicateUrls = topDups,
-            recentSilentErrors = recentErrs
+            recentSilentErrors = recentErrs,
+            budgetBreaches = breaches
         )
     }
 
@@ -269,7 +349,11 @@ object DebugHealthTelemetry {
             )
         )
         sb.appendLine(
-            "HTTP Activity: total=${s.totalHttpRequests} | Duplicates(<=${DUPLICATE_HTTP_WINDOW_MS}ms)=${s.duplicateHttpRequests} | SilentErrors=${s.silentErrors}"
+            "HTTP Activity: total=${s.totalHttpRequests} | Duplicates(<=${DUPLICATE_HTTP_WINDOW_MS}ms)=${s.duplicateHttpRequests} | 429=${s.http429Count} | 5xx=${s.http5xxCount} | 404=${s.http404Count} | NetErr=${s.httpErrCount} | MaxMs=${s.maxHttpDurationMs} | SilentErrors=${s.silentErrors}"
+        )
+        sb.appendLine(
+            if (s.budgetBreaches.isEmpty()) "BUDGETS: PASS"
+            else "BUDGETS: BREACH (${s.budgetBreaches.joinToString(", ")})"
         )
         if (s.topDuplicateUrls.isNotEmpty()) {
             sb.appendLine("Top Duplicate HTTP URLs:")
@@ -296,6 +380,11 @@ object DebugHealthTelemetry {
         totalHttpRequests.set(0L)
         duplicateHttpRequests.set(0L)
         silentErrors.set(0L)
+        http429Count.set(0L)
+        http5xxCount.set(0L)
+        http404Count.set(0L)
+        httpErrCount.set(0L)
+        maxHttpDurationMs.set(0L)
         lastCheckpointMs.set(0L)
         synchronized(urlLock) {
             recentHttpTimestamps.clear()

@@ -4,12 +4,13 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
-- **Sync Token Safety, Queued Edit Preservation, Audiobook Memory Protection & Log/Network Reliability:**
+- **Sync Token Safety, Queued Edit Preservation, Audiobook Memory Protection, Debug Observability & Log/Network Reliability:**
   - **Stops Simultaneous Syncs From Burning Sign-In Tokens:** Every tracker refresh path now passes the exact failed token and saves access + refresh tokens together in one atomic step, preventing parallel syncs from accidentally logging you out.
   - **Preserves Queued Tracker Edits on Server Outages:** Temporary network or server failures no longer drop queued tracker updates after 5 retries — only permanent unrecoverable rejections are cleared.
   - **Extra Audiobook Memory Protection:** Opening an audiobook now clears idle book memory caches first, and if a giant audiobook chapter table still hits a memory error, OmniTrack frees cached artwork memory and shows a clear recoverable message.
   - **Faster Recovery From Slow/Rate-Limited Sources:** Added a 5–6 second timeout and 60-second cooldown when Comick hangs or returns gateway timeouts (avoiding 40-second Detail screen stalls), and added Google Books rate-limit backoff respecting `Retry-After`.
-  - **Cleaner Background Checks & Honest Health Summary:** Moved the remaining main-thread disk checks (Moon+ shelf count, pending book relink count, book info cover check, backup folder lookup, and cover cache eviction) off the screen thread. Quieted repeated book-matching logs (removing raw filenames/titles from logs) and made the Debug Health Summary count HTTP 429s, 5xx errors, network failures, and audiobook out-of-memory errors instead of showing `0`.
+  - **Cleaner Background Checks & Honest Health Summary:** Moved the remaining main-thread disk checks (Moon+ shelf count, pending book relink count, book info cover check, backup folder lookup, note image checks, and cover cache eviction) off the screen thread. Quieted repeated book-matching logs (removing raw filenames/titles from logs) and made the Debug Health Summary count HTTP 429s, 5xx errors, 404s, network failures, max response time, and audiobook out-of-memory errors instead of showing `0`.
+  - **Structured Debug Breadcrumbs & Performance Budgets:** Added a lightweight ring buffer keeping the last 200 privacy-safe navigation, back-gesture, selection, scroll-reset, delete-count, and audiobook-dock/playback events — emitted in Debug logs and attached automatically to crash reports and Diagnostics exports. Network logs now group duplicates by anonymized endpoint template (stripping IDs, UUIDs, and query values), and the health summary reports `BUDGETS: PASS` or exact breaches.
 
 - **Navigation, Discover, Library Multi-Select/Delete, Audiobook Bar Clearance & Debug Log Stability Fixes:**
   - **Reader Settings → Global Name Replacement Back Navigation:** Pressing Android Back inside **Global Name Replacement** when opened from in-book **Reader Settings** now returns straight back to **Reader Settings** instead of jumping all the way out to the book.
@@ -501,6 +502,12 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Debug Observability Wave (`DebugBreadcrumbLog`, `DebugHealthTelemetry`, `DebugHealthWatchdog`, `NetworkClient`, `CrashHandler`, `DiagnosticsSheet`, `MainActivity`, `OmniReaderChromeHost`, `LocalBookPickerScreen`, `MediaRepositoryMediaCrudAndCategories`, `DiscoverBrowseFeed`, `AudiobookPlayerController`, `DebugObservabilityTest`):**
+  - Added pure-JVM bounded ring buffer `DebugBreadcrumbLog` (last 200 privacy-safe `[OBS]` events) emitted to `AppLogger` in Debug builds and appended to `CrashHandler` crash reports and `DiagnosticsSheet` exports.
+  - Upgraded `DebugHealthTelemetry` with `toEndpointTemplate` (strips numeric IDs, UUIDs, hex segments, and query values), HTTP status buckets (`429`, `5xx`, `404`, `NetErr`, `maxHttpDurationMs`), and explicit `BUDGETS: PASS / BREACH (...)` reporting; wired `recordHttpOutcome` and templated logging into `NetworkClient`.
+  - Added lightweight `[OBS]` markers for route/audio-dock changes, Reader Settings / Name Replacement Back transitions, Local Book Picker selection-clear Back, batch delete counts, Discover scroll resets, and audiobook errors/OOMs.
+  - Added JVM unit tests in `DebugObservabilityTest`.
 
 - **Wave 3 Hardening & Deep-Log Reliability Fixes (`TrackerTokenManager`, `TrackerAccountVerifier`, `TrackerSyncEngineQueueAndPush`, `TrackerSyncEngineAniListMalTraktPush`, `TrackerSyncEngineMdblist`, `TrackerSyncEngineMdblistImportAndTraktRatings`, `AudiobookPlayerController`, `EnrichmentRepositoryMangaInfoAndChapters`, `ArtworkWaterfallRepositorySteamGridVndbTmdbBookCovers`, `NetworkClient`, `ArtworkCacheInvalidator`, `ReaderBookInfoScreen`, `BackupRestoreSheet`, `LocalBooksSettingsScreen`, `MediaRepositoryPendingClaimAndHighlights`):**
   - Replaced separate `saveToken` calls in `TrackerTokenManager` with atomic `saveTokenPair` (`context.dataStore.edit`) across all 6 OAuth pair setters (`MAL`, `TRAKT`, `SIMKL`, `COMICK`, `BANGUMI`, `MDBLIST`).

@@ -415,18 +415,25 @@ internal fun BoxScope.OmniReaderChromeHost(
     // Mount ReaderSettingsScreen as an opaque full-screen overlay inside the reader so the open
     // EPUB session, LazyListState, and Readium WebView stay 100% alive (0ms return, zero reload).
     if (showInReaderSettings) {
-        BackHandler(enabled = !showInReaderNameReplacement) { showInReaderSettings = false }
+        BackHandler(enabled = !showInReaderNameReplacement) {
+            com.omnitrack.app.util.DebugBreadcrumbLog.record("BACK", "ReaderSettings", "close_settings", "open", "reader")
+            showInReaderSettings = false
+        }
         Surface(
             color = com.omnitrack.app.ui.theme.AmoledBlack,
             modifier = Modifier.fillMaxSize()
         ) {
             com.omnitrack.app.ui.screens.settings.ReaderSettingsScreen(
-                onBack = { showInReaderSettings = false },
+                onBack = {
+                    com.omnitrack.app.util.DebugBreadcrumbLog.record("BACK", "ReaderSettings", "close_settings", "open", "reader")
+                    showInReaderSettings = false
+                },
                 onOpenBackupImport = {
                     showInReaderSettings = false
                     onOpenBackupImport()
                 },
                 onOpenGlobalNameReplacement = {
+                    com.omnitrack.app.util.DebugBreadcrumbLog.record("NAV", "ReaderSettings", "open_name_replace", "settings", "name_replace")
                     showInReaderNameReplacement = true
                 },
                 onToggleReadiumEngine = onToggleReadiumEngine,
@@ -436,12 +443,18 @@ internal fun BoxScope.OmniReaderChromeHost(
     }
 
     if (showInReaderNameReplacement) {
-        BackHandler { showInReaderNameReplacement = false }
+        BackHandler {
+            com.omnitrack.app.util.DebugBreadcrumbLog.record("BACK", "NameReplacement", "close_to_settings", "name_replace", "settings")
+            showInReaderNameReplacement = false
+        }
         ReaderNameReplacementScreen(
             bookTitle = null,
             bookRuleKey = null,
             coverModel = null,
-            onDismiss = { showInReaderNameReplacement = false }
+            onDismiss = {
+                com.omnitrack.app.util.DebugBreadcrumbLog.record("BACK", "NameReplacement", "close_to_settings", "name_replace", "settings")
+                showInReaderNameReplacement = false
+            }
         )
     }
 

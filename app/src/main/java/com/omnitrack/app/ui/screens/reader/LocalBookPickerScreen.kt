@@ -213,6 +213,13 @@ fun LocalBookPickerScreen(
         Toast.makeText(context, "Adding books — please wait…", Toast.LENGTH_SHORT).show()
     }
     BackHandler(enabled = !isImporting && selectedUris.isNotEmpty()) {
+        com.omnitrack.app.util.DebugBreadcrumbLog.record(
+            category = "BACK",
+            screen = "LocalBookPicker",
+            action = "clear_selection",
+            before = "selected=${selectedUris.size}",
+            after = "selected=0"
+        )
         selectedUris = emptySet()
     }
 

@@ -108,6 +108,13 @@ internal fun DiscoverBrowseFeedSection(
             if ((prevFilter != null && prevFilter != selectedFilter) ||
                 (prevLayout != null && prevLayout != discoverSettings.layoutStyle)
             ) {
+                com.omnitrack.app.util.DebugBreadcrumbLog.record(
+                    category = "SCROLL",
+                    screen = "Discover",
+                    action = "reset_top",
+                    before = "filter=${prevFilter?.name}_idx=${browseListState.firstVisibleItemIndex}",
+                    after = "filter=${selectedFilter.name}_idx=0"
+                )
                 browseListState.scrollToItem(0)
                 gridState.scrollToItem(0)
             }

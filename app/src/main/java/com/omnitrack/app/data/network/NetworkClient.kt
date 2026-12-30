@@ -237,20 +237,24 @@ object NetworkClient {
                         try {
                             val resp = chain.proceed(req)
                             val ms = (System.nanoTime() - startNs) / 1_000_000L
-                            com.omnitrack.app.util.AppLogger.d("HTTP", "<-- ${resp.code} (${ms}ms) ${req.method} $safeUrl")
+                            com.omnitrack.app.util.DebugHealthTelemetry.recordHttpOutcome(resp.code, ms)
+                            val template = com.omnitrack.app.util.DebugHealthTelemetry.toEndpointTemplate(safeUrl)
+                            com.omnitrack.app.util.AppLogger.d("HTTP", "<-- ${resp.code} (${ms}ms) ${req.method} $template")
                             if (resp.code == 429 || resp.code >= 500) {
                                 com.omnitrack.app.util.DebugHealthTelemetry.recordSilentError(
                                     "HTTP-${resp.code}",
-                                    "${req.method} $safeUrl (${ms}ms)"
+                                    "${req.method} $template (${ms}ms)"
                                 )
                             }
                             resp
                         } catch (e: Exception) {
                             val ms = (System.nanoTime() - startNs) / 1_000_000L
-                            com.omnitrack.app.util.AppLogger.d("HTTP", "<-- ERR ${e.javaClass.simpleName} (${ms}ms) ${req.method} $safeUrl")
+                            com.omnitrack.app.util.DebugHealthTelemetry.recordHttpOutcome(null, ms)
+                            val template = com.omnitrack.app.util.DebugHealthTelemetry.toEndpointTemplate(safeUrl)
+                            com.omnitrack.app.util.AppLogger.d("HTTP", "<-- ERR ${e.javaClass.simpleName} (${ms}ms) ${req.method} $template")
                             com.omnitrack.app.util.DebugHealthTelemetry.recordSilentError(
                                 "HTTP-ERR",
-                                "${e.javaClass.simpleName} ${req.method} $safeUrl (${ms}ms)"
+                                "${e.javaClass.simpleName} ${req.method} $template (${ms}ms)"
                             )
                             throw e
                         }
