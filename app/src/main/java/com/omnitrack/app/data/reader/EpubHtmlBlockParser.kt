@@ -775,6 +775,8 @@ object EpubHtmlBlockParser {
                 darkTextColorArgb = darkColor,
                 explicitAlign = explicitAlign,
                 suppressIndent = suppressIndent,
+                textIndentEm = st.textIndentEm,
+                publisherHyphens = st.hyphens,
                 marginTopEm = st.marginTopEm,
                 marginBottomEm = st.marginBottomEm,
                 marginStartEm = st.marginLeftEm,

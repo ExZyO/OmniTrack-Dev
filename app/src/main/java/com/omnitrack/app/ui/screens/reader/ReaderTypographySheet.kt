@@ -49,6 +49,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
+import com.omnitrack.app.data.reader.ReaderAlignmentMode
+import com.omnitrack.app.data.reader.ReaderHyphenationMode
+import com.omnitrack.app.data.reader.ReaderIndentMode
+import com.omnitrack.app.data.reader.ReaderTypographyPolicy
 import com.omnitrack.app.ui.components.TappableSlider
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
@@ -158,7 +162,9 @@ fun ReaderTypographySheet(
                                 val updated = latestDraft[0].copy(
                                     fontSizeSp = def.fontSizeSp,
                                     lineHeightMultiplier = def.lineHeightMultiplier,
+                                    usePublisherLineHeight = def.usePublisherLineHeight,
                                     paragraphSpacingDp = def.paragraphSpacingDp,
+                                    usePublisherParagraphSpacing = def.usePublisherParagraphSpacing,
                                     horizontalMarginDp = def.horizontalMarginDp
                                 )
                                 latestDraft[0] = updated
@@ -294,29 +300,53 @@ fun ReaderTypographySheet(
                         }
                     }
 
-                    // Line Spacing & Side Margins (kept directly under Font Size for instant live preview)
+                    // Line Spacing, Paragraph Spacing & Side Margins (kept directly under Font Size for instant live preview)
                     Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = rowAlpha("line_spacing") }) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Line Spacing", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(
-                                text = String.format(Locale.US, "%.2fx", settings.lineHeightMultiplier),
-                                color = accent,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (settings.usePublisherLineHeight) "Book"
+                                    else String.format(Locale.US, "%.2fx", settings.lineHeightMultiplier),
+                                    color = accent,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                CompactPublisherToggleChip(
+                                    selected = settings.usePublisherLineHeight,
+                                    onClick = {
+                                        val updated = latestDraft[0].copy(
+                                            usePublisherLineHeight = !latestDraft[0].usePublisherLineHeight
+                                        )
+                                        latestDraft[0] = updated
+                                        onUpdateSettings(updated)
+                                        onCommitSettings(updated)
+                                    }
+                                )
+                            }
                         }
                         TappableSlider(
                             value = settings.lineHeightMultiplier,
                             onValueChange = {
-                                val updated = latestDraft[0].copy(lineHeightMultiplier = it)
+                                val updated = latestDraft[0].copy(
+                                    lineHeightMultiplier = it,
+                                    usePublisherLineHeight = false
+                                )
                                 latestDraft[0] = updated
                                 onUpdateSettings(updated)
                             },
                             onValueChangeFinished = { finalVal ->
-                                val updated = latestDraft[0].copy(lineHeightMultiplier = finalVal)
+                                val updated = latestDraft[0].copy(
+                                    lineHeightMultiplier = finalVal,
+                                    usePublisherLineHeight = false
+                                )
                                 latestDraft[0] = updated
                                 onCommitSettings(updated)
                             },
@@ -324,8 +354,67 @@ fun ReaderTypographySheet(
                                 activeDraggingSlider = if (dragging) "line_spacing" else null
                             },
                             valueRange = 1.1f..2.2f,
-                            thumbColor = TextPrimary,
-                            activeTrackColor = accent,
+                            thumbColor = if (settings.usePublisherLineHeight) TextSecondary else TextPrimary,
+                            activeTrackColor = if (settings.usePublisherLineHeight) accent.copy(alpha = 0.42f) else accent,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.14f)
+                        )
+                    }
+
+                    Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = rowAlpha("paragraph_spacing") }) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Paragraph Spacing", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (settings.usePublisherParagraphSpacing) "Book"
+                                    else "${settings.paragraphSpacingDp.roundToInt()} dp",
+                                    color = accent,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                CompactPublisherToggleChip(
+                                    selected = settings.usePublisherParagraphSpacing,
+                                    onClick = {
+                                        val updated = latestDraft[0].copy(
+                                            usePublisherParagraphSpacing = !latestDraft[0].usePublisherParagraphSpacing
+                                        )
+                                        latestDraft[0] = updated
+                                        onUpdateSettings(updated)
+                                        onCommitSettings(updated)
+                                    }
+                                )
+                            }
+                        }
+                        TappableSlider(
+                            value = settings.paragraphSpacingDp.coerceIn(0f, 32f),
+                            onValueChange = {
+                                val updated = latestDraft[0].copy(
+                                    paragraphSpacingDp = it.roundToInt().coerceIn(0, 32).toFloat(),
+                                    usePublisherParagraphSpacing = false
+                                )
+                                latestDraft[0] = updated
+                                onUpdateSettings(updated)
+                            },
+                            onValueChangeFinished = { finalVal ->
+                                val updated = latestDraft[0].copy(
+                                    paragraphSpacingDp = finalVal.roundToInt().coerceIn(0, 32).toFloat(),
+                                    usePublisherParagraphSpacing = false
+                                )
+                                latestDraft[0] = updated
+                                onCommitSettings(updated)
+                            },
+                            onDragStateChange = { dragging ->
+                                activeDraggingSlider = if (dragging) "paragraph_spacing" else null
+                            },
+                            valueRange = 0f..32f,
+                            thumbColor = if (settings.usePublisherParagraphSpacing) TextSecondary else TextPrimary,
+                            activeTrackColor = if (settings.usePublisherParagraphSpacing) accent.copy(alpha = 0.42f) else accent,
                             inactiveTrackColor = Color.White.copy(alpha = 0.14f)
                         )
                     }
@@ -382,56 +471,91 @@ fun ReaderTypographySheet(
                             letterSpacing = 0.8.sp
                         )
 
+                        Text(
+                            text = "TEXT ALIGNMENT",
+                            color = TextSecondary.copy(alpha = 0.55f),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.6.sp
+                        )
+                        val activeAlign = ReaderTypographyPolicy.alignmentMode(settings)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            TypographyOptionChip(
-                                label = "Align Left",
-                                selected = !settings.textJustified,
-                                onClick = {
-                                    val updated = settings.copy(textJustified = false)
-                                    onUpdateSettings(updated)
-                                    onCommitSettings(updated)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            TypographyOptionChip(
-                                label = "Justify Text",
-                                selected = settings.textJustified,
-                                onClick = {
-                                    val updated = settings.copy(textJustified = true)
-                                    onUpdateSettings(updated)
-                                    onCommitSettings(updated)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
+                            ReaderAlignmentMode.entries.forEach { mode ->
+                                TypographyOptionChip(
+                                    label = mode.label,
+                                    selected = activeAlign == mode,
+                                    onClick = {
+                                        val updated = settings.copy(
+                                            textAlignMode = mode.key,
+                                            textJustified = mode == ReaderAlignmentMode.JUSTIFY
+                                        )
+                                        onUpdateSettings(updated)
+                                        onCommitSettings(updated)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
 
+                        Text(
+                            text = "FIRST-LINE INDENT",
+                            color = TextSecondary.copy(alpha = 0.55f),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.6.sp
+                        )
+                        val activeIndent = ReaderTypographyPolicy.indentMode(settings)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            TypographyOptionChip(
-                                label = "Wrap Whole Words",
-                                selected = !settings.hyphenateWords,
-                                onClick = {
-                                    val updated = settings.copy(hyphenateWords = false)
-                                    onUpdateSettings(updated)
-                                    onCommitSettings(updated)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            TypographyOptionChip(
-                                label = "Hyphenate Words",
-                                selected = settings.hyphenateWords,
-                                onClick = {
-                                    val updated = settings.copy(hyphenateWords = true)
-                                    onUpdateSettings(updated)
-                                    onCommitSettings(updated)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
+                            ReaderIndentMode.entries.forEach { mode ->
+                                TypographyOptionChip(
+                                    label = mode.label,
+                                    selected = activeIndent == mode,
+                                    onClick = {
+                                        val updated = settings.copy(
+                                            paragraphIndentMode = mode.key,
+                                            paragraphIndent = mode != ReaderIndentMode.NEVER
+                                        )
+                                        onUpdateSettings(updated)
+                                        onCommitSettings(updated)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "WORD HYPHENATION",
+                            color = TextSecondary.copy(alpha = 0.55f),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.6.sp
+                        )
+                        val activeHyphen = ReaderTypographyPolicy.hyphenationMode(settings)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ReaderHyphenationMode.entries.forEach { mode ->
+                                TypographyOptionChip(
+                                    label = mode.label,
+                                    selected = activeHyphen == mode,
+                                    onClick = {
+                                        val updated = settings.copy(
+                                            hyphenationMode = mode.key,
+                                            hyphenateWords = mode == ReaderHyphenationMode.ON
+                                        )
+                                        onUpdateSettings(updated)
+                                        onCommitSettings(updated)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
 
                         Text(
@@ -601,15 +725,6 @@ fun ReaderTypographySheet(
                             }
                         )
                         TypographyToggleRow(
-                            label = "First-Line Paragraph Indent",
-                            checked = settings.paragraphIndent,
-                            onCheckedChange = {
-                                val updated = settings.copy(paragraphIndent = it)
-                                onUpdateSettings(updated)
-                                onCommitSettings(updated)
-                            }
-                        )
-                        TypographyToggleRow(
                             label = "Italic Body Text",
                             checked = settings.italicBody,
                             onCheckedChange = {
@@ -688,6 +803,29 @@ fun ReaderTypographySheet(
                 onDismiss = { showCustomFontsManager = false }
             )
         }
+    }
+}
+
+@Composable
+private fun CompactPublisherToggleChip(
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) AccentGold else Color.White.copy(alpha = 0.09f))
+            .clickable { onClick() }
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "Publisher",
+            color = if (selected) OnAccentColor else TextSecondary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
     }
 }
 

@@ -642,12 +642,12 @@ internal fun PreferenceManager.buildReaderThemeSettingsFlow(): Flow<ReaderThemeS
     .map { prefs ->
         val raw = prefs[PreferencesKeys.READER_THEME_SETTINGS_JSON]
         val rawParsed = if (raw.isNullOrBlank()) {
-            ReaderThemeSettings()
+            ReaderThemeSettings(typographyPublisherMigratedV1 = true)
         } else {
             runCatching { prefJson.decodeFromString<ReaderThemeSettings>(raw) }
-                .getOrDefault(ReaderThemeSettings())
+                .getOrDefault(ReaderThemeSettings(typographyPublisherMigratedV1 = true))
         }
-        val parsed = if (!rawParsed.ttsVoiceMigratedV2 &&
+        val voiceMigrated = if (!rawParsed.ttsVoiceMigratedV2 &&
             rawParsed.ttsEdgeVoiceName == "en-US-AndrewMultilingualNeural"
         ) {
             rawParsed.copy(
@@ -664,25 +664,27 @@ internal fun PreferenceManager.buildReaderThemeSettingsFlow(): Flow<ReaderThemeS
         } else {
             rawParsed
         }
+        val parsed = com.omnitrack.app.data.reader.ReaderTypographyPolicy.migrateTypographySettings(voiceMigrated)
         PreferenceManager.cachedReaderThemeSettings = parsed
         parsed
     }
 
 internal suspend fun PreferenceManager.updateReaderThemeSettingsImpl(transform: (ReaderThemeSettings) -> ReaderThemeSettings) {
-    val nextMem = transform(PreferenceManager.cachedReaderThemeSettings)
+    val nextMem = transform(PreferenceManager.cachedReaderThemeSettings).copy(typographyPublisherMigratedV1 = true)
     PreferenceManager.cachedReaderThemeSettings = nextMem
     context.dataStore.edit { prefs ->
         val current = prefs[PreferencesKeys.READER_THEME_SETTINGS_JSON]?.let { raw ->
             runCatching { prefJson.decodeFromString<ReaderThemeSettings>(raw) }.getOrNull()
-        } ?: ReaderThemeSettings()
-        val updated = transform(current)
+        }?.let { com.omnitrack.app.data.reader.ReaderTypographyPolicy.migrateTypographySettings(it) }
+            ?: ReaderThemeSettings(typographyPublisherMigratedV1 = true)
+        val updated = transform(current).copy(typographyPublisherMigratedV1 = true)
         PreferenceManager.cachedReaderThemeSettings = updated
         prefs[PreferencesKeys.READER_THEME_SETTINGS_JSON] = prefJson.encodeToString(updated)
     }
 }
 
 internal suspend fun PreferenceManager.setReaderThemeSettingsImpl(next: ReaderThemeSettings) {
-    updateReaderThemeSettings { next.copy(ttsVoiceMigratedV2 = true) }
+    updateReaderThemeSettings { next.copy(ttsVoiceMigratedV2 = true, typographyPublisherMigratedV1 = true) }
 }
 
 internal fun PreferenceManager.buildCombineBooksAndNovelsFlow(): Flow<Boolean> = context.dataStore.data

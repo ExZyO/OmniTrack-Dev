@@ -15,14 +15,16 @@ package com.omnitrack.app.data.reader
 data class ReadiumTransformConfig(
     val replaceRules: List<CompiledReplaceRule> = emptyList(),
     val lineHeight: Double = 1.6,
-    val textJustified: Boolean = false,
-    val hyphenateWords: Boolean = false,
-    val paragraphIndent: Boolean = false,
+    val usePublisherLineHeight: Boolean = true,
+    val textAlignMode: ReaderAlignmentMode = ReaderAlignmentMode.PUBLISHER,
+    val hyphenationMode: ReaderHyphenationMode = ReaderHyphenationMode.PUBLISHER,
+    val paragraphIndentMode: ReaderIndentMode = ReaderIndentMode.PUBLISHER,
     val darkTheme: Boolean = false,
     val scrollMode: Boolean = false,
     val bgColorHex: String = "#121212",
     val textColorHex: String = "#E8E8E8",
     val paragraphSpacingDp: Float = 18f,
+    val usePublisherParagraphSpacing: Boolean = true,
     val fontSizeSp: Float = 21f,
     val italicBody: Boolean = false,
     // SERIF / SANS / MONOSPACE override only; null keeps publisher fonts.
@@ -85,7 +87,7 @@ object ReadiumXhtmlTransformer {
             result = repairMalformedXmlWithJsoup(result)
         }
         result = injectStyle(result, config)
-        result = injectScript(result)
+        result = injectScript(result, config)
         return result
     }
 
@@ -427,33 +429,58 @@ object ReadiumXhtmlTransformer {
     }
 
     private fun buildCss(config: ReadiumTransformConfig): String {
-        val lineHeight = config.lineHeight.coerceIn(1.0, 2.5)
-        val lineHeightText = if (lineHeight % 1.0 == 0.0) {
-            lineHeight.toInt().toString()
-        } else {
-            // Locale-independent, trailing zeros trimmed (1.60 -> 1.6).
-            "%.2f".format(java.util.Locale.US, lineHeight).trimEnd('0').trimEnd('.')
-        }
-        val align = if (config.textJustified) "justify" else "left"
         val proseP = "body p:not([class*=\"center\"]):not([class*=\"title\"])" +
             ":not([class*=\"heading\"]):not([class*=\"caption\"]):not([align=\"center\"])" +
+            ":not([align=\"right\"]):not([style*=\"text-align:center\"]):not([style*=\"text-align: center\"])" +
+            ":not([style*=\"text-align:right\"]):not([style*=\"text-align: right\"])" +
             ":not([class*=\"copyright\"]):not([class*=\"toc\"])" +
             ":not([class*=\"dedicat\"]):not([class*=\"credit\"])" +
-            ":not([class*=\"right\"]):not([class*=\"noindent\"])" +
-            ":not([class*=\"no-indent\"])"
+            ":not([class*=\"right\"]):not([class*=\"epigraph\"])" +
+            ":not([class*=\"scene\"]):not([class*=\"divider\"])" +
+            ":not([class*=\"footnote\"]):not([class*=\"dropcap\"])"
         val css = StringBuilder()
-        css.append(proseP)
-            .append(",body li,body blockquote{line-height:").append(lineHeightText)
-            .append(" !important;}")
-        css.append(proseP).append("{text-align:").append(align).append(" !important;}")
-        if (config.hyphenateWords) {
-            css.append(proseP).append(",body li,body blockquote{hyphens:auto !important;-webkit-hyphens:auto !important;}")
-        } else {
-            css.append("body,body p,body li,body blockquote,body h1,body h2,body h3,body h4,body div,body span")
-                .append("{hyphens:none !important;-webkit-hyphens:none !important;word-break:normal !important;overflow-wrap:break-word !important;}")
+        if (!config.usePublisherLineHeight) {
+            val lineHeight = config.lineHeight.coerceIn(1.0, 2.5)
+            val lineHeightText = if (lineHeight % 1.0 == 0.0) {
+                lineHeight.toInt().toString()
+            } else {
+                // Locale-independent, trailing zeros trimmed (1.60 -> 1.6).
+                "%.2f".format(java.util.Locale.US, lineHeight).trimEnd('0').trimEnd('.')
+            }
+            css.append(proseP)
+                .append(",body li,body blockquote{line-height:").append(lineHeightText)
+                .append(" !important;}")
         }
-        if (config.paragraphIndent) {
-            css.append(proseP).append(":not(:first-of-type){text-indent:1.2em !important;}")
+        when (config.textAlignMode) {
+            ReaderAlignmentMode.PUBLISHER -> Unit
+            ReaderAlignmentMode.LEFT ->
+                css.append(proseP).append("{text-align:left !important;}")
+            ReaderAlignmentMode.JUSTIFY ->
+                css.append(proseP).append("{text-align:justify !important;}")
+        }
+        when (config.hyphenationMode) {
+            ReaderHyphenationMode.PUBLISHER ->
+                css.append("body,body p,body li,body blockquote,body div{overflow-wrap:break-word;}")
+            ReaderHyphenationMode.ON ->
+                css.append(proseP).append(",body li,body blockquote{hyphens:auto !important;-webkit-hyphens:auto !important;}")
+            ReaderHyphenationMode.OFF ->
+                css.append("body,body p,body li,body blockquote,body h1,body h2,body h3,body h4,body div,body span")
+                    .append("{hyphens:none !important;-webkit-hyphens:none !important;word-break:normal !important;overflow-wrap:break-word !important;}")
+        }
+        when (config.paragraphIndentMode) {
+            ReaderIndentMode.PUBLISHER -> Unit
+            ReaderIndentMode.ALWAYS -> {
+                val indentEmText = "%.2f".format(java.util.Locale.US, ReaderTypographyPolicy.DEFAULT_CUSTOM_INDENT_EM)
+                    .trimEnd('0').trimEnd('.')
+                val proseIndentP = proseP +
+                    ":not([class*=\"noindent\"]):not([class*=\"no-indent\"])" +
+                    ":not([class*=\"first\"]):not(:first-child):not(:first-of-type)" +
+                    ":not(h1+p):not(h2+p):not(h3+p):not(h4+p):not(h5+p):not(h6+p):not(hr+p)"
+                css.append(proseIndentP).append("{text-indent:").append(indentEmText).append("em !important;}")
+                css.append("body blockquote p,body li p{text-indent:0 !important;}")
+            }
+            ReaderIndentMode.NEVER ->
+                css.append("body p,body blockquote p,body li p{text-indent:0 !important;}")
         }
         if (config.scrollMode) {
             css.append("body img{max-width:100% !important;height:auto;}")
@@ -472,14 +499,16 @@ object ReadiumXhtmlTransformer {
                     "min-height:0 !important;height:auto !important;text-indent:0 !important;}"
             )
         }
-        val spacingEm = ReadiumParityLogic.paragraphSpacingEm(
-            config.paragraphSpacingDp, config.fontSizeSp
-        )
-        val spacingText = "%.3f".format(java.util.Locale.US, spacingEm)
-            .trimEnd('0').trimEnd('.')
-        css.append(proseP)
-            .append(",body li:not(nav li):not([class*=\"toc\"]),body blockquote{margin-bottom:")
-            .append(spacingText).append("em !important;}")
+        if (!config.usePublisherParagraphSpacing) {
+            val spacingEm = ReadiumParityLogic.paragraphSpacingEm(
+                config.paragraphSpacingDp, config.fontSizeSp
+            )
+            val spacingText = "%.3f".format(java.util.Locale.US, spacingEm)
+                .trimEnd('0').trimEnd('.')
+            css.append(proseP)
+                .append(",body li:not(nav li):not([class*=\"toc\"]),body blockquote{margin-bottom:")
+                .append(spacingText).append("em !important;}")
+        }
         if (config.italicBody) {
             css.append(proseP).append(",body li,body blockquote{font-style:italic !important;}")
         }
@@ -527,15 +556,11 @@ object ReadiumXhtmlTransformer {
                 .append(text).append(" !important;}")
             // Clear opaque chapter-wrapper backgrounds so the blurred cinematic cover shows through.
             css.append("body>div,body>section,body>article,body>main{background:transparent !important;background-color:transparent !important;}")
-            css.append("body h1,body h2,body h3,body h4,body h5,body h6{color:")
-                .append(text).append(" !important;}")
+            // Inherit theme color on unstyled headings without flattening explicit publisher heading colors.
+            css.append("body h1,body h2,body h3,body h4,body h5,body h6{color:inherit;}")
             if (config.darkTheme) {
                 css.append("body a{color:#6cb2f5 !important;}")
-                css.append("body h1 a,body h2 a,body h3 a,body h4 a{color:")
-                    .append(text).append(" !important;}")
-                // Neutralize publisher navy/slate dark-mode blockquote fills so boxes stay crisp OLED/glass
-                css.append("body blockquote:not([class*=\"author-note\"]){background-color:rgba(255,255,255,0.05) !important;")
-                    .append("color:").append(text).append(" !important;border-left-color:rgba(255,255,255,0.28) !important;}")
+                css.append("body h1 a,body h2 a,body h3 a,body h4 a{color:inherit !important;}")
             }
         } else {
             val bg = config.bgColorHex.takeIf { HEX_COLOR.matches(it) }
@@ -552,26 +577,33 @@ object ReadiumXhtmlTransformer {
                 .append(" !important;background:").append(bg)
                 .append(" !important;background-color:").append(bg)
                 .append(" !important;color:").append(text).append(" !important;}")
-            css.append("body h1,body h2,body h3,body h4,body h5,body h6{color:")
-                .append(text).append(" !important;}")
+            // Inherit theme color on unstyled headings without flattening explicit publisher heading colors.
+            css.append("body h1,body h2,body h3,body h4,body h5,body h6{color:inherit;}")
             css.append("body a{color:")
                 .append(if (config.darkTheme) "#6cb2f5" else "#0645ad")
                 .append(" !important;}")
-            css.append("body h1 a,body h2 a,body h3 a,body h4 a{color:")
-                .append(text).append(" !important;}")
-            if (config.darkTheme) {
-                css.append("body blockquote:not([class*=\"author-note\"]){background-color:rgba(255,255,255,0.05) !important;")
-                    .append("color:").append(text).append(" !important;border-left-color:rgba(255,255,255,0.28) !important;}")
-            }
+            css.append("body h1 a,body h2 a,body h3 a,body h4 a{color:inherit !important;}")
         }
         return css.toString()
     }
 
     // --------------------------------------------------------------- script
 
-    private fun injectScript(xhtml: String): String {
+    private fun injectScript(xhtml: String, config: ReadiumTransformConfig): String {
+        val safeTextHex = config.textColorHex.takeIf { HEX_COLOR.matches(it) }
+            ?: if (config.darkTheme) "#E8E8E8" else "#111111"
+        val darkContrastGuardJs = if (config.darkTheme) {
+            "try{var fg='$safeTextHex';function liftDark(){var els=document.querySelectorAll('h1,h2,h3,h4,h5,h6,blockquote');" +
+                "for(var i=0;i<els.length;i++){var c=getComputedStyle(els[i]).color||'';" +
+                "var m=c.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);" +
+                "if(!m)continue;var r=+m[1]/255,g=+m[2]/255,b=+m[3]/255;" +
+                "var lum=0.299*r+0.587*g+0.114*b,sat=Math.max(r,g,b)-Math.min(r,g,b);" +
+                "if(lum<0.18&&sat<0.16){els[i].style.setProperty('color',fg,'important');}}}" +
+                "if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',liftDark,{once:true});}else{liftDark();}}catch(e){}"
+        } else ""
         val script = "<script type=\"text/javascript\">//<![CDATA[\n" +
             "(function(){" +
+            darkContrastGuardJs +
             "var timer=null,held=false,sx=0,sy=0;" +
             "function imgOf(t){if(!t||!t.closest)return null;" +
             "var i=t.closest('img');if(i)return i;" +

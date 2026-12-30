@@ -360,7 +360,7 @@ internal fun ReaderStyledBoxBlock(
             style = TextStyle(
                 color = boxBaseTextColor,
                 fontSize = boxFontSizeSp.sp,
-                lineHeight = (boxFontSizeSp * settings.lineHeightMultiplier).sp,
+                lineHeight = (boxFontSizeSp * com.omnitrack.app.data.reader.ReaderTypographyPolicy.effectiveLineHeightForMetrics(settings)).sp,
                 fontFamily = boxFontFamily,
                 fontStyle = if (block.isItalic) FontStyle.Italic else FontStyle.Normal,
                 textAlign = if (block.isCentered) TextAlign.Center else TextAlign.Start,

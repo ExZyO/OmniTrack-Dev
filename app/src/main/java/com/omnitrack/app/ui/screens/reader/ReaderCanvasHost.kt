@@ -192,7 +192,10 @@ fun ReaderCanvasHost(
 ) {
     val blocks = activeChapter.blocks
     var measuredFooterHeightDp by remember { mutableStateOf(44.dp) }
-    val textAlign = if (liveReaderSettings.textJustified) TextAlign.Justify else TextAlign.Start
+    val textAlign = when (com.omnitrack.app.data.reader.ReaderTypographyPolicy.alignmentMode(liveReaderSettings)) {
+        com.omnitrack.app.data.reader.ReaderAlignmentMode.JUSTIFY -> TextAlign.Justify
+        else -> TextAlign.Start
+    }
     val baseFontStyle = if (liveReaderSettings.italicBody) FontStyle.Italic else FontStyle.Normal
     // Real print first-line indentation is applied via Compose ParagraphStyle(textIndent)
     // inside ReaderChapterBlockItem (respecting CSS text-indent: 0 without synthetic em-spaces).
@@ -894,7 +897,7 @@ fun ReaderCanvasHost(
                         val nextIsImg = nextBlock is EpubBlock.Illustration
                         val suppressAutoIndentAfter = prevBlock is EpubBlock.Heading || prevBlock is EpubBlock.Divider ||
                             (prevBlock is EpubBlock.Paragraph && prevBlock.isSceneDivider)
-                        val gapAfter = if (isImg && nextIsImg) 0.dp else liveReaderSettings.paragraphSpacingDp.dp
+                        val gapAfter = if ((isImg && nextIsImg) || liveReaderSettings.usePublisherParagraphSpacing) 0.dp else liveReaderSettings.paragraphSpacingDp.dp
                         val blockHls = chHlIndex?.blockHighlightsByBlock?.get(idx).orEmpty()
                         val projectedHls = chHlIndex?.projectedByBlock?.get(idx)
                         Box(modifier = Modifier.fillMaxWidth().padding(bottom = gapAfter)) {
@@ -1124,13 +1127,17 @@ fun ReaderCanvasHost(
         val displayBlockWeights = remember(displayChapter) {
             com.omnitrack.app.data.reader.ReaderProgressCalculator.computeBlockWeights(displayChapter.blocks)
         }
+        val effectiveMetricLineHeight = com.omnitrack.app.data.reader.ReaderTypographyPolicy.effectiveLineHeightForMetrics(liveReaderSettings)
         val measuredBlockHeights = remember(
             displayChapter.chapterIndex,
             displayChapter.blocks.size,
             liveReaderSettings.fontSizeSp,
-            liveReaderSettings.lineHeightMultiplier,
+            effectiveMetricLineHeight,
             liveReaderSettings.horizontalMarginDp,
+            liveReaderSettings.usePublisherParagraphSpacing,
             liveReaderSettings.paragraphSpacingDp,
+            liveReaderSettings.paragraphIndentMode,
+            liveReaderSettings.textAlignMode,
             liveReaderSettings.overrideFontName,
             localCanvasWidthPx.roundToInt()
         ) {
@@ -1138,8 +1145,9 @@ fun ReaderCanvasHost(
         }
         var calibratedWordsPerScreen by remember(
             liveReaderSettings.fontSizeSp,
-            liveReaderSettings.lineHeightMultiplier,
+            effectiveMetricLineHeight,
             liveReaderSettings.horizontalMarginDp,
+            liveReaderSettings.usePublisherParagraphSpacing,
             liveReaderSettings.paragraphSpacingDp,
             liveReaderSettings.overrideFontName,
             localCanvasWidthPx.roundToInt(),
@@ -1161,12 +1169,12 @@ fun ReaderCanvasHost(
             viewportWidthDp = viewportWidthDp,
             viewportHeightDp = viewportHeightDp,
             fontSizeSp = liveReaderSettings.fontSizeSp,
-            lineHeightMultiplier = liveReaderSettings.lineHeightMultiplier,
+            lineHeightMultiplier = effectiveMetricLineHeight,
             horizontalMarginDp = liveReaderSettings.horizontalMarginDp.toFloat()
         )
         val nativeVertPadPx = with(densityLocal) { (18.dp + 36.dp).toPx().toDouble() }
         val nativeLineHeightPx = with(densityLocal) {
-            (liveReaderSettings.fontSizeSp * liveReaderSettings.lineHeightMultiplier).sp.toPx().toDouble()
+            (liveReaderSettings.fontSizeSp * effectiveMetricLineHeight).sp.toPx().toDouble()
         }
         val progressStats = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeFooterStats(
             chapterIndex = displayChapter.chapterIndex,

@@ -143,10 +143,14 @@ fun ReaderChapterBlockItem(
                 "left" -> TextAlign.Start
                 else -> if (block.isCentered) TextAlign.Center else TextAlign.Start
             }
-            val headingTopPad = emToClampedDp(block.marginTopEm, settings.fontSizeSp, 34f).takeIf { it > 0f } ?: 14f
-            // Collapse CSS heading bottom margin against ReaderCanvasHost's paragraphSpacingDp so it never double-stacks
-            val rawHeadingBottomDp = emToClampedDp(block.marginBottomEm, settings.fontSizeSp, 24f).takeIf { it > 0f } ?: 8f
-            val headingBottomPad = (rawHeadingBottomDp - settings.paragraphSpacingDp).coerceAtLeast(0f)
+            val headingTopPad = emToClampedDp(block.marginTopEm, settings.fontSizeSp, 42f).takeIf { it > 0f } ?: 14f
+            val rawHeadingBottomDp = emToClampedDp(block.marginBottomEm, settings.fontSizeSp, 40f).takeIf { it > 0f } ?: 8f
+            // In Custom spacing mode, collapse CSS heading bottom margin against ReaderCanvasHost's paragraphSpacingDp so it never double-stacks.
+            val headingBottomPad = if (settings.usePublisherParagraphSpacing) {
+                rawHeadingBottomDp
+            } else {
+                (rawHeadingBottomDp - settings.paragraphSpacingDp).coerceAtLeast(0f)
+            }
             val hasHeadingBottomBorder = block.borderBottomWidthDp > 0.05f
             val headingBorderColor = if (hasHeadingBottomBorder) {
                 ReaderPublisherColorAdapter.resolveBorderColor(
@@ -544,17 +548,20 @@ fun ReaderChapterBlockItem(
                 else -> indentPrefix
             }
             val offsetShift = effectivePrefix.length
-            val usePrintFirstLineIndent = settings.paragraphIndent &&
-                effectiveBlock.listPrefix == null &&
-                !effectiveBlock.suppressIndent &&
-                !suppressAutoIndentAfter &&
-                !effectiveBlock.isCentered &&
-                !effectiveBlock.isRightAligned &&
-                !effectiveBlock.isFootnote &&
-                !effectiveBlock.isBlockquote &&
-                !effectiveBlock.preserveWhitespace &&
-                !effectiveBlock.isSceneDivider &&
-                !effectiveBlock.isDropCap
+            val indentMode = com.omnitrack.app.data.reader.ReaderTypographyPolicy.indentMode(settings)
+            val resolvedIndentEm = com.omnitrack.app.data.reader.ReaderTypographyPolicy.resolveNativeFirstLineIndentEm(
+                mode = indentMode,
+                publisherTextIndentEm = effectiveBlock.textIndentEm,
+                suppressAutoIndentAfter = suppressAutoIndentAfter,
+                isStructuralNonIndentBlock = effectiveBlock.listPrefix != null ||
+                    effectiveBlock.isFootnote ||
+                    effectiveBlock.isBlockquote ||
+                    effectiveBlock.preserveWhitespace,
+                isCenteredOrRightOrDividerOrDropCap = effectiveBlock.isCentered ||
+                    effectiveBlock.isRightAligned ||
+                    effectiveBlock.isSceneDivider ||
+                    effectiveBlock.isDropCap
+            )
 
             // Combine exact + multi-paragraph projected block highlights + book-wide word highlights
             val resolvedHighlights = remember(effectiveBlock.text, blockHighlights, projectedBlockHighlights, bookWideHighlights) {
@@ -567,19 +574,28 @@ fun ReaderChapterBlockItem(
                     else -> fontRegistry.resolveFont(effectiveBlock.fontFamily, bodyFontFamily)
                 }
             }
-            val resolvedTextAlign = when {
-                effectiveBlock.isSceneDivider -> TextAlign.Center
-                effectiveBlock.explicitAlign == "center" || effectiveBlock.isCentered -> TextAlign.Center
-                effectiveBlock.explicitAlign == "right" || effectiveBlock.isRightAligned -> TextAlign.End
-                effectiveBlock.explicitAlign == "left" || effectiveBlock.preserveWhitespace -> TextAlign.Start
-                else -> textAlign
+            val alignMode = com.omnitrack.app.data.reader.ReaderTypographyPolicy.alignmentMode(settings)
+            val resolvedTextAlign = when (
+                com.omnitrack.app.data.reader.ReaderTypographyPolicy.resolveNativeCanonicalAlign(
+                    mode = alignMode,
+                    explicitAlign = effectiveBlock.explicitAlign,
+                    isSceneDivider = effectiveBlock.isSceneDivider,
+                    isCentered = effectiveBlock.isCentered,
+                    isRightAligned = effectiveBlock.isRightAligned,
+                    preserveWhitespace = effectiveBlock.preserveWhitespace
+                )
+            ) {
+                "center" -> TextAlign.Center
+                "right" -> TextAlign.End
+                "justify" -> TextAlign.Justify
+                else -> TextAlign.Start
             }
-            val effFontSize = when {
-                effectiveBlock.isFootnote -> (settings.fontSizeSp - 2.5f).coerceAtLeast(13f)
-                effectiveBlock.isSceneDivider -> (settings.fontSizeSp * 0.90f).coerceAtLeast(13f)
-                effectiveBlock.fontSizeScale != null -> (settings.fontSizeSp * effectiveBlock.fontSizeScale.coerceIn(0.75f, 1.55f))
-                else -> settings.fontSizeSp
-            }
+            val effFontSize = com.omnitrack.app.data.reader.ReaderTypographyPolicy.resolveNativeParagraphFontSizeSp(
+                baseFontSizeSp = settings.fontSizeSp,
+                publisherFontSizeScale = effectiveBlock.fontSizeScale,
+                isFootnote = effectiveBlock.isFootnote,
+                isSceneDivider = effectiveBlock.isSceneDivider
+            )
             val hasParaBoxDecor = (effectiveBlock.backgroundColorArgb != null || effectiveBlock.darkBackgroundColorArgb != null ||
                 effectiveBlock.borderLeftWidthDp > 0.05f || effectiveBlock.borderTopWidthDp > 0.05f || effectiveBlock.borderBottomWidthDp > 0.05f)
             val useFloatedDropCap = effectiveBlock.isDropCap &&
@@ -590,12 +606,13 @@ fun ReaderChapterBlockItem(
                 !effectiveBlock.preserveWhitespace &&
                 !effectiveBlock.isSceneDivider &&
                 !effectiveBlock.isFootnote
-            // Honor the user's Line Spacing slider for regular prose paragraphs (never let EPUB `p { line-height: 1.85 }` lock it out)
-            val effLineHeightMul = if (effectiveBlock.preserveWhitespace || effectiveBlock.isFootnote) {
-                effectiveBlock.lineHeightScale?.coerceIn(1.15f, 1.55f) ?: settings.lineHeightMultiplier
-            } else {
-                settings.lineHeightMultiplier
-            }
+            val effLineHeightMul = com.omnitrack.app.data.reader.ReaderTypographyPolicy.resolveNativeLineHeightMultiplier(
+                usePublisherLineHeight = settings.usePublisherLineHeight,
+                customLineHeightMultiplier = settings.lineHeightMultiplier,
+                publisherLineHeightScale = effectiveBlock.lineHeightScale,
+                preserveWhitespace = effectiveBlock.preserveWhitespace,
+                isFootnote = effectiveBlock.isFootnote
+            )
             val effectiveTextColor = when {
                 effectiveBlock.isFootnote -> canvasTextColor.copy(alpha = 0.80f)
                 effectiveBlock.isSceneDivider -> (
@@ -653,11 +670,11 @@ fun ReaderChapterBlockItem(
                 lineHeight = (effFontSize * effLineHeightMul).sp,
                 fontFamily = resolvedParaFont,
                 fontWeight = if (effectiveBlock.isBold) FontWeight.Bold else FontWeight.Normal,
-                fontStyle = if (effectiveBlock.isBlockquote || effectiveBlock.isItalic) FontStyle.Italic else baseFontStyle,
+                fontStyle = if (effectiveBlock.isItalic) FontStyle.Italic else baseFontStyle,
                 fontFeatureSettings = if (effectiveBlock.isSmallCaps) "smcp" else null,
                 letterSpacing = effLetterSpacing,
                 textAlign = resolvedTextAlign,
-                textIndent = if (usePrintFirstLineIndent) TextIndent(firstLine = (effFontSize * 1.55f).sp) else TextIndent.None,
+                textIndent = if (resolvedIndentEm > 0.05f) TextIndent(firstLine = (effFontSize * resolvedIndentEm).sp) else TextIndent.None,
                 lineBreak = if (effectiveBlock.preserveWhitespace) {
                     LineBreak.Simple
                 } else {
@@ -667,7 +684,13 @@ fun ReaderChapterBlockItem(
                         wordBreak = LineBreak.WordBreak.Default
                     )
                 },
-                hyphens = if (settings.hyphenateWords && resolvedTextAlign == TextAlign.Justify && !effectiveBlock.preserveWhitespace && effectiveBlock.text.length >= 60) {
+                hyphens = if (
+                    com.omnitrack.app.data.reader.ReaderTypographyPolicy.resolveNativeShouldHyphenate(
+                        mode = com.omnitrack.app.data.reader.ReaderTypographyPolicy.hyphenationMode(settings),
+                        publisherHyphens = effectiveBlock.publisherHyphens,
+                        preserveWhitespace = effectiveBlock.preserveWhitespace
+                    )
+                ) {
                     Hyphens.Auto
                 } else {
                     Hyphens.None
@@ -691,14 +714,26 @@ fun ReaderChapterBlockItem(
             }
 
             val paraTopPad = when {
-                effectiveBlock.isSceneDivider -> emToClampedDp(effectiveBlock.marginTopEm, settings.fontSizeSp, 32f).takeIf { it > 0f } ?: 14f
+                effectiveBlock.isSceneDivider -> emToClampedDp(effectiveBlock.marginTopEm, settings.fontSizeSp, 48f).takeIf { it > 0f } ?: 14f
+                settings.usePublisherParagraphSpacing -> emToClampedDp(effectiveBlock.marginTopEm, settings.fontSizeSp, 48f)
                 else -> emToClampedDp(effectiveBlock.marginTopEm, settings.fontSizeSp, 24f)
             }
-            // Collapse CSS paragraph bottom margin against ReaderCanvasHost's paragraphSpacingDp so normal prose never double-spaces
-            val paraBottomPad = when {
-                effectiveBlock.isSceneDivider -> emToClampedDp(effectiveBlock.marginBottomEm, settings.fontSizeSp, 32f).takeIf { it > 0f } ?: 14f
-                hasParaBoxDecor || effectiveBlock.isBlockquote -> (emToClampedDp(effectiveBlock.marginBottomEm, settings.fontSizeSp, 24f) - settings.paragraphSpacingDp).coerceAtLeast(0f)
-                else -> (emToClampedDp(effectiveBlock.marginBottomEm, settings.fontSizeSp, 24f) - settings.paragraphSpacingDp).coerceIn(0f, 6f)
+            val paraBottomPad = if (settings.usePublisherParagraphSpacing) {
+                com.omnitrack.app.data.reader.ReaderTypographyPolicy.resolveNativePublisherBottomMarginDp(
+                    marginTopEm = effectiveBlock.marginTopEm,
+                    marginBottomEm = effectiveBlock.marginBottomEm,
+                    resolvedIndentEm = resolvedIndentEm,
+                    fontSizeSp = settings.fontSizeSp,
+                    isSceneDivider = effectiveBlock.isSceneDivider,
+                    tightNext = effectiveBlock.tightNext
+                )
+            } else {
+                // In Custom spacing mode, collapse CSS paragraph bottom margin against ReaderCanvasHost's paragraphSpacingDp so normal prose never double-spaces
+                when {
+                    effectiveBlock.isSceneDivider -> emToClampedDp(effectiveBlock.marginBottomEm, settings.fontSizeSp, 32f).takeIf { it > 0f } ?: 14f
+                    hasParaBoxDecor || effectiveBlock.isBlockquote -> (emToClampedDp(effectiveBlock.marginBottomEm, settings.fontSizeSp, 24f) - settings.paragraphSpacingDp).coerceAtLeast(0f)
+                    else -> (emToClampedDp(effectiveBlock.marginBottomEm, settings.fontSizeSp, 24f) - settings.paragraphSpacingDp).coerceIn(0f, 6f)
+                }
             }
             val paraStartPad = emToClampedDp(effectiveBlock.marginStartEm, settings.fontSizeSp, 36f) + (effectiveBlock.indentLevel * 12f)
             val paraEndPad = emToClampedDp(effectiveBlock.marginEndEm, settings.fontSizeSp, 36f)
@@ -759,16 +794,13 @@ fun ReaderChapterBlockItem(
                                 cornerRadiusDp = effectiveBlock.borderRadiusDp
                             )
                             .padding(horizontal = 12.dp, vertical = 8.dp)
-                        effectiveBlock.isBlockquote -> Modifier
-                            .padding(vertical = 4.dp)
-                            .drawBehind {
-                                drawRect(
-                                    color = canvasTextColor.copy(alpha = 0.35f),
-                                    topLeft = Offset.Zero,
-                                    size = Size(3.dp.toPx(), size.height)
-                                )
-                            }
-                            .padding(start = 14.dp)
+                        effectiveBlock.isBlockquote -> {
+                            // Standard HTML/EPUB blockquote indentation without forcing a left vertical bar
+                            // (publisher border-left is already handled above by hasParaBoxDecor).
+                            val defaultStartInset = if (effectiveBlock.marginStartEm == null) 18.dp else 0.dp
+                            val defaultEndInset = if (effectiveBlock.marginEndEm == null) 12.dp else 0.dp
+                            Modifier.padding(start = defaultStartInset, end = defaultEndInset, top = 4.dp, bottom = 4.dp)
+                        }
                         effectiveBlock.listPrefix != null -> Modifier.padding(start = 14.dp)
                         else -> Modifier
                     }

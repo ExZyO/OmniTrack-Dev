@@ -97,6 +97,8 @@ sealed interface EpubBlock {
         val indentLevel: Int = 0,
         val explicitAlign: String? = null, // "left", "center", "right", "justify" when set by publisher CSS
         val suppressIndent: Boolean = false,
+        val textIndentEm: Float? = null,
+        val publisherHyphens: String? = null,
         val marginTopEm: Float? = null,
         val marginBottomEm: Float? = null,
         val marginStartEm: Float? = null,

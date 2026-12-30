@@ -42,6 +42,7 @@ data class CssResolvedStyle(
     val textAlign: String? = null, // left, right, center, justify
     val explicitTextAlign: Boolean = false,
     val textIndentEm: Float? = null, // 0f means explicitly suppressed indent
+    val hyphens: String? = null, // auto, manual, none
     val whiteSpace: String? = null, // pre, pre-wrap, nowrap, normal
     val listStyleType: String? = null, // none, disc, circle, square, decimal, lower-roman, upper-roman, lower-alpha, upper-alpha
     val textColorArgb: Int? = null,
@@ -692,6 +693,7 @@ object EpubCssCascadeEngine {
         var textAlign: String? = null
         var explicitTextAlign: Boolean = false
         var textIndentEm: Float? = null
+        var hyphens: String? = null
         var whiteSpace: String? = null
         var listStyleType: String? = null
         var textColorArgb: Int? = null
@@ -736,6 +738,7 @@ object EpubCssCascadeEngine {
             textAlign = textAlign,
             explicitTextAlign = explicitTextAlign,
             textIndentEm = textIndentEm,
+            hyphens = hyphens,
             whiteSpace = whiteSpace,
             listStyleType = listStyleType,
             textColorArgb = textColorArgb,
@@ -773,9 +776,11 @@ object EpubCssCascadeEngine {
                     s.isSmallCaps = parent.isSmallCaps
                     s.textTransform = parent.textTransform
                     s.letterSpacingEm = parent.letterSpacingEm
+                    s.lineHeightScale = parent.lineHeightScale
                     s.textAlign = parent.textAlign
                     s.explicitTextAlign = parent.explicitTextAlign
                     s.textIndentEm = parent.textIndentEm
+                    s.hyphens = parent.hyphens
                     s.whiteSpace = parent.whiteSpace
                     s.listStyleType = parent.listStyleType
                     s.textColorArgb = parent.textColorArgb
@@ -871,6 +876,13 @@ object EpubCssCascadeEngine {
             }
             "text-indent" -> {
                 parseLengthToEm(vl)?.let { acc.textIndentEm = it }
+            }
+            "hyphens", "-webkit-hyphens", "epub-hyphens", "-epub-hyphens", "adobe-hyphenate" -> {
+                when (vl) {
+                    "auto" -> acc.hyphens = "auto"
+                    "manual" -> acc.hyphens = "manual"
+                    "none" -> acc.hyphens = "none"
+                }
             }
             "letter-spacing" -> {
                 if (vl == "normal") acc.letterSpacingEm = 0f

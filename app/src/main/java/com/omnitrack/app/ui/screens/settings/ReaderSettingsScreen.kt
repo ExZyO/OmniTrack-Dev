@@ -147,7 +147,9 @@ fun ReaderSettingsScreen(
                             live.copy(
                                 fontSizeSp = def.fontSizeSp,
                                 lineHeightMultiplier = def.lineHeightMultiplier,
+                                usePublisherLineHeight = def.usePublisherLineHeight,
                                 paragraphSpacingDp = def.paragraphSpacingDp,
+                                usePublisherParagraphSpacing = def.usePublisherParagraphSpacing,
                                 horizontalMarginDp = def.horizontalMarginDp
                             )
                         )
@@ -284,21 +286,25 @@ fun ReaderSettingsScreen(
                 onChange = { live = live.copy(fontSizeSp = (wholeSp + it.roundToInt().coerceIn(0, 9) / 10f)) },
                 onCommit = { finalVal -> commit(live.copy(fontSizeSp = (wholeSp + finalVal.roundToInt().coerceIn(0, 9) / 10f))) }
             )
-            ReaderSettingsSliderRow(
+            ReaderSettingsPublisherSliderRow(
                 label = "Line Spacing",
-                valueText = String.format(Locale.US, "%.2fx", live.lineHeightMultiplier),
+                valueText = if (live.usePublisherLineHeight) "Book" else String.format(Locale.US, "%.2fx", live.lineHeightMultiplier),
                 value = live.lineHeightMultiplier,
                 range = 1.10f..2.20f,
-                onChange = { live = live.copy(lineHeightMultiplier = (it * 20f).roundToInt() / 20f) },
-                onCommit = { finalVal -> commit(live.copy(lineHeightMultiplier = (finalVal * 20f).roundToInt() / 20f)) }
+                usePublisher = live.usePublisherLineHeight,
+                onTogglePublisher = { commit(live.copy(usePublisherLineHeight = !live.usePublisherLineHeight)) },
+                onChange = { live = live.copy(lineHeightMultiplier = (it * 20f).roundToInt() / 20f, usePublisherLineHeight = false) },
+                onCommit = { finalVal -> commit(live.copy(lineHeightMultiplier = (finalVal * 20f).roundToInt() / 20f, usePublisherLineHeight = false)) }
             )
-            ReaderSettingsSliderRow(
+            ReaderSettingsPublisherSliderRow(
                 label = "Paragraph Spacing",
-                valueText = "${live.paragraphSpacingDp.roundToInt()} dp",
+                valueText = if (live.usePublisherParagraphSpacing) "Book" else "${live.paragraphSpacingDp.roundToInt()} dp",
                 value = live.paragraphSpacingDp,
                 range = 0f..32f,
-                onChange = { live = live.copy(paragraphSpacingDp = it.roundToInt().toFloat()) },
-                onCommit = { finalVal -> commit(live.copy(paragraphSpacingDp = finalVal.roundToInt().toFloat())) }
+                usePublisher = live.usePublisherParagraphSpacing,
+                onTogglePublisher = { commit(live.copy(usePublisherParagraphSpacing = !live.usePublisherParagraphSpacing)) },
+                onChange = { live = live.copy(paragraphSpacingDp = it.roundToInt().toFloat(), usePublisherParagraphSpacing = false) },
+                onCommit = { finalVal -> commit(live.copy(paragraphSpacingDp = finalVal.roundToInt().toFloat(), usePublisherParagraphSpacing = false)) }
             )
             ReaderSettingsSliderRow(
                 label = "Side Margins",
@@ -318,21 +324,32 @@ fun ReaderSettingsScreen(
                 checked = live.useCinematicReaderBackground,
                 onToggle = { commit(live.copy(useCinematicReaderBackground = it)) }
             )
-            ReaderSettingsToggleRow(
-                title = "Justify Body Text",
-                checked = live.textJustified,
-                onToggle = { commit(live.copy(textJustified = it)) }
+            ReaderSettingsTriChoiceRow(
+                title = "Text Alignment",
+                options = com.omnitrack.app.data.reader.ReaderAlignmentMode.entries.map { it.key to it.label },
+                selectedKey = com.omnitrack.app.data.reader.ReaderTypographyPolicy.alignmentMode(live).key,
+                onSelect = { key ->
+                    val mode = com.omnitrack.app.data.reader.ReaderAlignmentMode.fromKey(key)
+                    commit(live.copy(textAlignMode = mode.key, textJustified = mode == com.omnitrack.app.data.reader.ReaderAlignmentMode.JUSTIFY))
+                }
             )
-            ReaderSettingsToggleRow(
-                title = "Hyphenate Split Words",
-                subtitle = "Off moves whole words to the next line",
-                checked = live.hyphenateWords,
-                onToggle = { commit(live.copy(hyphenateWords = it)) }
-            )
-            ReaderSettingsToggleRow(
+            ReaderSettingsTriChoiceRow(
                 title = "First-Line Paragraph Indent",
-                checked = live.paragraphIndent,
-                onToggle = { commit(live.copy(paragraphIndent = it)) }
+                options = com.omnitrack.app.data.reader.ReaderIndentMode.entries.map { it.key to it.label },
+                selectedKey = com.omnitrack.app.data.reader.ReaderTypographyPolicy.indentMode(live).key,
+                onSelect = { key ->
+                    val mode = com.omnitrack.app.data.reader.ReaderIndentMode.fromKey(key)
+                    commit(live.copy(paragraphIndentMode = mode.key, paragraphIndent = mode != com.omnitrack.app.data.reader.ReaderIndentMode.NEVER))
+                }
+            )
+            ReaderSettingsTriChoiceRow(
+                title = "Word Hyphenation",
+                options = com.omnitrack.app.data.reader.ReaderHyphenationMode.entries.map { it.key to it.label },
+                selectedKey = com.omnitrack.app.data.reader.ReaderTypographyPolicy.hyphenationMode(live).key,
+                onSelect = { key ->
+                    val mode = com.omnitrack.app.data.reader.ReaderHyphenationMode.fromKey(key)
+                    commit(live.copy(hyphenationMode = mode.key, hyphenateWords = mode == com.omnitrack.app.data.reader.ReaderHyphenationMode.ON))
+                }
             )
             ReaderSettingsToggleRow(
                 title = "Italic Body Text",
@@ -586,6 +603,104 @@ internal fun ReaderSettingsSectionHeader(title: String) {
         letterSpacing = 0.9.sp,
         modifier = Modifier.padding(top = 12.dp, bottom = 8.dp)
     )
+}
+
+@Composable
+internal fun ReaderSettingsPublisherSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    usePublisher: Boolean,
+    onTogglePublisher: () -> Unit,
+    onChange: (Float) -> Unit,
+    onCommit: (Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(valueText, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (usePublisher) Color.White else Color.White.copy(alpha = 0.10f))
+                        .clickable { onTogglePublisher() }
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Publisher",
+                        color = if (usePublisher) Color.Black else TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        TappableSlider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            onValueChangeFinished = onCommit,
+            valueRange = range,
+            thumbColor = if (usePublisher) TextSecondary else Color.White,
+            activeTrackColor = if (usePublisher) Color.White.copy(alpha = 0.40f) else Color.White,
+            inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+        )
+    }
+}
+
+@Composable
+internal fun ReaderSettingsTriChoiceRow(
+    title: String,
+    options: List<Pair<String, String>>,
+    selectedKey: String,
+    onSelect: (String) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Text(
+            text = title,
+            color = TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEach { (key, label) ->
+                val selected = selectedKey.equals(key, ignoreCase = true)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.08f))
+                        .clickable { onSelect(key) }
+                        .padding(horizontal = 6.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) Color.Black else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

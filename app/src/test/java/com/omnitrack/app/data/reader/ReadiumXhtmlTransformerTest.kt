@@ -19,17 +19,23 @@ class ReadiumXhtmlTransformerTest {
         rules: List<CompiledReplaceRule> = emptyList(),
         darkTheme: Boolean = false,
         scrollMode: Boolean = false,
-        textJustified: Boolean = false,
-        paragraphIndent: Boolean = false
+        textAlignMode: ReaderAlignmentMode = ReaderAlignmentMode.PUBLISHER,
+        paragraphIndentMode: ReaderIndentMode = ReaderIndentMode.PUBLISHER,
+        hyphenationMode: ReaderHyphenationMode = ReaderHyphenationMode.PUBLISHER,
+        usePublisherLineHeight: Boolean = true,
+        usePublisherParagraphSpacing: Boolean = true
     ) = ReadiumTransformConfig(
         replaceRules = rules,
         lineHeight = 1.6,
-        textJustified = textJustified,
-        paragraphIndent = paragraphIndent,
+        usePublisherLineHeight = usePublisherLineHeight,
+        textAlignMode = textAlignMode,
+        hyphenationMode = hyphenationMode,
+        paragraphIndentMode = paragraphIndentMode,
         darkTheme = darkTheme,
         scrollMode = scrollMode,
         bgColorHex = if (darkTheme) "#121212" else "#FFFFFF",
-        textColorHex = if (darkTheme) "#E8E8E8" else "#111111"
+        textColorHex = if (darkTheme) "#E8E8E8" else "#111111",
+        usePublisherParagraphSpacing = usePublisherParagraphSpacing
     )
 
     private fun doc(body: String, head: String = "<title>foo title</title>") =
@@ -132,23 +138,26 @@ class ReadiumXhtmlTransformerTest {
     }
 
     @Test
-    fun darkTheme_forcesBackgroundHeadingsAndLinksOnlyWhenDark() {
+    fun darkTheme_preservesHeadingColorsAndGuardsUnreadableDarkText() {
         val dark = ReadiumXhtmlTransformer.transformXhtml(
             doc("<h1>Contents</h1><p>x</p>"), config(darkTheme = true)
         )
         assertTrue(dark.contains("background:#121212"))
-        assertTrue(dark.contains("body h1"))
-        assertTrue(dark.contains("body h6{color:#E8E8E8"))
+        assertTrue(dark.contains("body h1,body h2,body h3,body h4,body h5,body h6{color:inherit;}"))
+        assertFalse(dark.contains("body h6{color:#E8E8E8 !important"))
         assertTrue(dark.contains("body a{color:#6cb2f5"))
-        val headingLinks = "body h1 a,body h2 a,body h3 a,body h4 a{color:#E8E8E8 !important;}"
+        val headingLinks = "body h1 a,body h2 a,body h3 a,body h4 a{color:inherit !important;}"
         assertTrue(dark.contains(headingLinks))
         assertTrue(dark.indexOf(headingLinks) > dark.indexOf("body a{color:#6cb2f5"))
+        assertTrue(dark.contains("liftDark"))
+        assertFalse(dark.contains("body blockquote:not"))
 
         val light = ReadiumXhtmlTransformer.transformXhtml(
             doc("<h1>Contents</h1><p>x</p>"), config(darkTheme = false)
         )
         assertFalse(light.contains("background:#121212"))
         assertFalse(light.contains("#6cb2f5"))
+        assertFalse(light.contains("liftDark"))
         assertTrue(light.contains("background:#FFFFFF"))
         assertTrue(light.contains("body a{color:#0645ad"))
     }
@@ -199,34 +208,58 @@ class ReadiumXhtmlTransformerTest {
     }
 
     @Test
-    fun justifiedAndIndent_scopedToProseParagraphs() {
-        val result = ReadiumXhtmlTransformer.transformXhtml(
+    fun publisherDefaultsEmitNoTypographyOverrides_andCustomModesApplyIdentically() {
+        val pub = ReadiumXhtmlTransformer.transformXhtml(doc("<p>x</p>"), config())
+        assertFalse(pub.contains("line-height:"))
+        assertFalse(pub.contains("text-align:justify"))
+        assertFalse(pub.contains("text-align:left"))
+        assertFalse(pub.contains("text-indent:"))
+        assertFalse(pub.contains("margin-bottom:"))
+        assertFalse(pub.contains("hyphens:"))
+
+        val custom = ReadiumXhtmlTransformer.transformXhtml(
             doc("<p>x</p>"),
-            config(textJustified = true, paragraphIndent = true)
+            config(
+                textAlignMode = ReaderAlignmentMode.JUSTIFY,
+                paragraphIndentMode = ReaderIndentMode.ALWAYS,
+                usePublisherLineHeight = false,
+                usePublisherParagraphSpacing = false
+            )
         )
-        assertTrue(result.contains("line-height:1.6"))
-        assertTrue(result.contains("text-align:justify"))
-        assertTrue(result.contains("text-indent:1.2em"))
-        assertTrue(result.contains(":not([class*=\"center\"])"))
-        assertTrue(result.contains(":not(:first-of-type)"))
-        assertTrue(result.contains(
+        assertTrue(custom.contains("line-height:1.6 !important"))
+        assertTrue(custom.contains("text-align:justify !important"))
+        assertTrue(custom.contains("text-indent:1.5em !important"))
+        assertTrue(custom.contains(":not([class*=\"center\"])"))
+        assertTrue(custom.contains(":not(h1+p)"))
+        assertTrue(custom.contains(":not(hr+p)"))
+        assertTrue(custom.contains("body blockquote p,body li p{text-indent:0 !important;}"))
+        assertTrue(custom.contains(
             "body li:not(nav li):not([class*=\"toc\"]),body blockquote{margin-bottom:"))
 
-        val plain = ReadiumXhtmlTransformer.transformXhtml(doc("<p>x</p>"), config())
-        assertTrue(plain.contains("text-align:left"))
-        assertFalse(plain.contains("text-indent"))
+        val leftNever = ReadiumXhtmlTransformer.transformXhtml(
+            doc("<p>x</p>"),
+            config(
+                textAlignMode = ReaderAlignmentMode.LEFT,
+                paragraphIndentMode = ReaderIndentMode.NEVER
+            )
+        )
+        assertTrue(leftNever.contains("text-align:left !important"))
+        assertTrue(leftNever.contains("body p,body blockquote p,body li p{text-indent:0 !important;}"))
     }
 
     @Test
     fun proseParagraphs_excludeFrontMatterAndNoIndentClasses() {
         val result = ReadiumXhtmlTransformer.transformXhtml(
             doc("<p>x</p>"),
-            config(textJustified = true, paragraphIndent = true)
+            config(
+                textAlignMode = ReaderAlignmentMode.JUSTIFY,
+                paragraphIndentMode = ReaderIndentMode.ALWAYS
+            )
         )
         for (excluded in listOf(
             "center", "title", "heading", "caption",
             "copyright", "toc", "dedicat", "credit",
-            "right", "noindent", "no-indent"
+            "right", "noindent", "no-indent", "epigraph", "scene", "divider", "footnote", "dropcap"
         )) {
             assertTrue(
                 "missing prose exclusion for $excluded",
@@ -281,10 +314,17 @@ class ReadiumXhtmlTransformerTest {
     }
 
     @Test
-    fun hyphenateWords_controlsCssHyphensAutoVsNone() {
+    fun hyphenationMode_controlsPublisherVsAutoVsNone() {
+        val publisher = ReadiumXhtmlTransformer.transformXhtml(
+            doc("<p>Spectral</p>"),
+            config(textAlignMode = ReaderAlignmentMode.JUSTIFY, hyphenationMode = ReaderHyphenationMode.PUBLISHER)
+        )
+        assertFalse(publisher.contains("hyphens:auto"))
+        assertFalse(publisher.contains("hyphens:none"))
+
         val noSplit = ReadiumXhtmlTransformer.transformXhtml(
             doc("<p>Spectral</p>"),
-            config(textJustified = true).copy(hyphenateWords = false)
+            config(textAlignMode = ReaderAlignmentMode.JUSTIFY, hyphenationMode = ReaderHyphenationMode.OFF)
         )
         assertTrue(noSplit.contains("hyphens:none !important;"))
         assertTrue(noSplit.contains("word-break:normal !important;"))
@@ -292,7 +332,7 @@ class ReadiumXhtmlTransformerTest {
 
         val withSplit = ReadiumXhtmlTransformer.transformXhtml(
             doc("<p>Spectral</p>"),
-            config(textJustified = true).copy(hyphenateWords = true)
+            config(textAlignMode = ReaderAlignmentMode.LEFT, hyphenationMode = ReaderHyphenationMode.ON)
         )
         assertTrue(withSplit.contains("hyphens:auto !important;"))
     }
@@ -312,7 +352,8 @@ class ReadiumXhtmlTransformerTest {
         )
         assertTrue(repaired.contains("Overlord"))
         assertTrue(repaired.contains("The great King of Terror."))
-        assertTrue(repaired.contains("body blockquote:not"))
+        assertFalse(repaired.contains("body blockquote:not"))
+        assertTrue(repaired.contains("liftDark"))
     }
 
     @Test

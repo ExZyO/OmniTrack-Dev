@@ -1714,7 +1714,10 @@ fun ReadiumCanvasHost(
     var liveViewportHeightPx by remember { mutableStateOf(0.0) }
     var calibratedWordsPerScreen by remember(
         settings.fontSizeSp,
+        settings.usePublisherLineHeight,
         settings.lineHeightMultiplier,
+        settings.usePublisherParagraphSpacing,
+        settings.paragraphSpacingDp,
         settings.horizontalMarginDp,
         settings.overrideFontName
     ) {
@@ -1963,14 +1966,16 @@ fun ReadiumCanvasHost(
     // typography sheet don't thrash the navigator.
     LaunchedEffect(
         epubUri,
+        settings.usePublisherLineHeight,
         settings.lineHeightMultiplier,
-        settings.textJustified,
-        settings.hyphenateWords,
-        settings.paragraphIndent,
+        settings.textAlignMode,
+        settings.hyphenationMode,
+        settings.paragraphIndentMode,
         settings.readiumScrollMode,
         isDarkBackground(effectiveBg, settings),
         settings.bgColorHex,
         settings.textColorHex,
+        settings.usePublisherParagraphSpacing,
         settings.paragraphSpacingDp,
         settings.italicBody,
         settings.overrideFontName,
@@ -2022,14 +2027,16 @@ fun ReadiumCanvasHost(
         val transformConfig = ReadiumTransformConfig(
             replaceRules = rulesState.value,
             lineHeight = currentSettings.lineHeightMultiplier.toDouble(),
-            textJustified = currentSettings.textJustified,
-            hyphenateWords = currentSettings.hyphenateWords,
-            paragraphIndent = currentSettings.paragraphIndent,
+            usePublisherLineHeight = currentSettings.usePublisherLineHeight,
+            textAlignMode = com.omnitrack.app.data.reader.ReaderTypographyPolicy.alignmentMode(currentSettings),
+            hyphenationMode = com.omnitrack.app.data.reader.ReaderTypographyPolicy.hyphenationMode(currentSettings),
+            paragraphIndentMode = com.omnitrack.app.data.reader.ReaderTypographyPolicy.indentMode(currentSettings),
             darkTheme = isDarkBackground(effectiveBgState.value, currentSettings),
             scrollMode = currentSettings.readiumScrollMode,
             bgColorHex = currentSettings.bgColorHex,
             textColorHex = currentSettings.textColorHex,
             paragraphSpacingDp = currentSettings.paragraphSpacingDp,
+            usePublisherParagraphSpacing = currentSettings.usePublisherParagraphSpacing,
             fontSizeSp = currentSettings.fontSizeSp,
             italicBody = currentSettings.italicBody,
             fontFamilyOverride = currentSettings.overrideFontName
@@ -2345,7 +2352,10 @@ fun ReadiumCanvasHost(
         scrollEdgeRefreshTick,
         chapterIndexState,
         settings.fontSizeSp,
+        settings.usePublisherLineHeight,
         settings.lineHeightMultiplier,
+        settings.usePublisherParagraphSpacing,
+        settings.paragraphSpacingDp,
         settings.horizontalMarginDp,
         settings.overrideFontName
     ) {
@@ -3282,15 +3292,16 @@ fun ReadiumCanvasHost(
                 val footerDensity = androidx.compose.ui.platform.LocalDensity.current
                 val hostWdp = gestureFrameRef?.width?.takeIf { it > 0 }?.let { with(footerDensity) { it.toDp().value } } ?: 360f
                 val hostHdp = gestureFrameRef?.height?.takeIf { it > 0 }?.let { with(footerDensity) { it.toDp().value } } ?: 700f
+                val effectiveReadiumLineMul = com.omnitrack.app.data.reader.ReaderTypographyPolicy.effectiveLineHeightForMetrics(settings)
                 val fallbackWordsPerScreen = com.omnitrack.app.data.reader.ReaderProgressCalculator.estimateWordsPerScreen(
                     viewportWidthDp = hostWdp,
                     viewportHeightDp = hostHdp,
                     fontSizeSp = settings.fontSizeSp,
-                    lineHeightMultiplier = settings.lineHeightMultiplier,
+                    lineHeightMultiplier = effectiveReadiumLineMul,
                     horizontalMarginDp = settings.horizontalMarginDp.toFloat()
                 )
                 val readiumVertPadCssPx = 48.0
-                val readiumLineHeightCssPx = (settings.fontSizeSp * settings.lineHeightMultiplier).toDouble()
+                val readiumLineHeightCssPx = (settings.fontSizeSp * effectiveReadiumLineMul).toDouble()
                 val progressStats = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeFooterStats(
                     chapterIndex = chapterIndexState,
                     chapterFraction = chapterProgression,
