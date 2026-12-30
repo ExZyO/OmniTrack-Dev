@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Backup Restore Engine Split Into Smaller, Safer Parts (Same Behavior, Expanded Test Coverage):**
+  - Broke the oversized backup restore engine into smaller, focused helper routines so it stays well below Android's method-size limit in both debug and release builds, keeping identical merge, full-replace, checksum, and safety behavior.
+  - Added full end-to-end automated backup restore tests covering full replace, nested group merging, duplicate-safe re-imports, sub-entries-only restores, preserving existing reader data when older backups omit it, keeping newer local audiobook progress, scrubbing stale note image paths, and aborting safely on corrupted, truncated, or mismatched backups without touching your library.
+
 - **Discover Scroll Memory & First-Open Smoothness, Select All Breakdown, Wikidata Timeout & Final Cleanup:**
   - **Discover Remembers Your Scroll Position on Return:** Cached Discover's layout, poster style, and visible-category settings in memory so pressing Back from an entry lands at your exact scroll spot instead of flashing defaults and jumping back to the top.
   - **Smoother First-Time Discover Tab Open:** Yields briefly so the tab transition draws immediately, caps concurrent Discover shelf fetches to 4 on background threads, and batches shelf updates instead of redrawing the whole Discover feed 10–12 times back-to-back.
@@ -509,6 +513,11 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Backup Restore Split #1 & Integration Tests (`OmniBackupManagerRestore`, `OmniBackupRestoreDbState`, `OmniBackupRestoreDbHandlers`, `OmniBackupRestoreIntegrationTest`):**
+  - Decomposed `restoreBackupImpl` (878 lines, 104% debug / 97% release instruction budget) into cohesive same-package functions: orchestrator `OmniBackupManagerRestore.kt` (~216 lines), state/flush/reconcile holder `BackupDbRestoreState` + `clearBackupTablesForReplaceIfNeeded` + `createBackupDbRestoreState` in `OmniBackupRestoreDbState.kt`, and `restoreDatabaseDumpTransactionImpl` with `handleCoreBackupField`, `handleSubEntryBackupField`, and `handleReaderAndAudioBackupField` in `OmniBackupRestoreDbHandlers.kt`.
+  - Preserved exact execution order (clearing tables in `REPLACE` mode before loading lookup maps), transaction atomicity, `OmniBackupManager` extension receivers, orphan filtering, pending-relink staging, and stale volume detachment.
+  - Added 7 Robolectric + in-memory Room end-to-end tests in `OmniBackupRestoreIntegrationTest` covering full `REPLACE`, `MERGE` + idempotent re-import, reader preservation on older backups, sub-entries-only restore, newer local audiobook retention, empty valid `REPLACE`, and abort-without-wipe safety cases.
 
 - **Discover Scroll Memory & Smoothness, Selection Breakdown, Wikidata Cooldown & Final Off-Main Polish (`PreferenceManager`, `PreferenceManagerThemeSplashAndDiscover`, `DiscoverView`, `DiscoverBrowseFeed`, `HomeViewModelDiscoverShelvesAndBatchActions`, `MultiSelectBatchBar`, `HomeLibraryTabScaffold`, `ApiHostCooldown`, `WatchProvidersAndAwardsClient`, `TrackerTokenManager`, `ReadiumEpubEngine`):**
   - Added `PreferenceManager.cachedDiscoverCustomizationSettings` (updated via `.onEach` and mirrored in `DiscoverView`) and switched `DiscoverView` initial states to cached values so returning from Detail never emits default `layoutStyle` and triggers `DiscoverBrowseFeed`'s reset-to-top effect.
