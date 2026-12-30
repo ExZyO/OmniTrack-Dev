@@ -89,9 +89,11 @@ fun ChimanewBridgeSettingsScreen(
     val globalResults by GlobalSyncStatusManager.lastResults.collectAsState()
     val activeSyncTask = globalTasks.firstOrNull { it.id == "chimanew_sync" || it.id == "chimanew_tachibk" }
     val isSyncing = activeSyncTask != null
-    val liveStatusMessage = activeSyncTask?.detail
-        ?: globalResults["chimanew_sync"]?.message
-        ?: globalResults["chimanew_tachibk"]?.message
+    val latestFinishedResult = listOfNotNull(
+        globalResults["chimanew_sync"],
+        globalResults["chimanew_tachibk"]
+    ).maxByOrNull { it.finishedAtMs }
+    val liveStatusMessage = activeSyncTask?.detail ?: latestFinishedResult?.message
     var statusMessage by remember(liveStatusMessage) { mutableStateOf(liveStatusMessage) }
     var untrackedEntries by remember { mutableStateOf<List<UntrackedChimanewEntry>>(emptyList()) }
     LaunchedEffect(
