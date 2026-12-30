@@ -938,7 +938,7 @@ class ReadiumReaderController {
             Decoration(
                 id = "tts-sentence", locator = locator,
                 style = Decoration.Style.Highlight(tint = tintArgb),
-                extras = mapOf("otStyle" to "HIGHLIGHT", "otZ" to 970)
+                extras = mapOf("otStyle" to "HIGHLIGHT", "otAlpha" to 0.85, "otZ" to 970)
             )
         )
         runCatching { nav.applyDecorations(decorations, "omnitrack-tts") }
@@ -982,7 +982,7 @@ class ReadiumReaderController {
                         id = "tts-word",
                         locator = locator,
                         style = Decoration.Style.Highlight(tint = tintArgb),
-                        extras = mapOf("otStyle" to "HIGHLIGHT", "otZ" to 985)
+                        extras = mapOf("otStyle" to "HIGHLIGHT", "otAlpha" to 0.92, "otZ" to 985)
                     )
                 ),
                 "omnitrack-tts-word"
@@ -3198,34 +3198,31 @@ fun ReadiumCanvasHost(
 
             if (error == null) {
                 val chapterCount = chapterTitles.size.coerceAtLeast(1)
-                val effectiveTotalWords = if (totalWords > 0) {
-                    totalWords
-                } else {
-                    chapterCount * 250
+                val chapterWordCountsArray = remember(chapterWordCounts) {
+                    if (chapterWordCounts.isEmpty()) null else chapterWordCounts.toIntArray()
                 }
-                val totalPages = (effectiveTotalWords / 250.0).roundToInt().coerceAtLeast(1)
-                val currentPage = (totalPages * progression).roundToInt()
-                    .coerceIn(1, totalPages)
-                val chapterWords = chapterWordCounts
+                val fallbackChWords = chapterWordCounts
                     .getOrNull(chapterIndexState)?.takeIf { it > 0 }
-                    ?: (effectiveTotalWords / chapterCount).coerceAtLeast(1)
-                val chPages = (chapterWords / 250.0).roundToInt().coerceAtLeast(1)
-                val curChPage = (chPages * chapterProgression).roundToInt()
-                    .coerceIn(1, chPages)
-                val chMinsLeft = ((chapterWords * (1f - chapterProgression)) / 260.0)
-                    .roundToInt().coerceAtLeast(1)
-                val bookMinsLeft = ((effectiveTotalWords * (1f - progression)) / 260.0)
-                    .roundToInt().coerceAtLeast(1)
+                    ?: (if (totalWords > 0) totalWords / chapterCount else 250).coerceAtLeast(1)
+                val progressStats = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeFooterStats(
+                    chapterIndex = chapterIndexState,
+                    chapterFraction = chapterProgression,
+                    chapterWordCount = fallbackChWords,
+                    chapterWordCounts = chapterWordCountsArray,
+                    totalWordsOverride = totalWords,
+                    totalChapters = chapterCount,
+                    fallbackBookFraction = progression
+                )
                 val footerDensity = androidx.compose.ui.platform.LocalDensity.current
                 ReaderBottomStatusFooter(
                     chapterTitle = chapterTitles.getOrNull(chapterIndexState)
                         ?: "Chapter ${chapterIndexState + 1}",
-                    chMinsLeft = chMinsLeft,
-                    bookMinsLeft = bookMinsLeft,
-                    curChPage = curChPage,
-                    chPages = chPages,
-                    currentPage = currentPage,
-                    totalPages = totalPages,
+                    chMinsLeft = progressStats.chMinsLeft,
+                    bookMinsLeft = progressStats.bookMinsLeft,
+                    curChPage = progressStats.curChPage,
+                    chPages = progressStats.chPages,
+                    currentPage = progressStats.currentPage,
+                    totalPages = progressStats.totalPages,
                     backgroundColor = if (cinematic) Color.Transparent else Color(containerBgArgb),
                     modifier = Modifier.onGloballyPositioned { coords ->
                         val hDp = with(footerDensity) { coords.size.height.toDp() }

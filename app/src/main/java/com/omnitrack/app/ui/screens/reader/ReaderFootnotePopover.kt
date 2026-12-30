@@ -218,12 +218,16 @@ fun ReaderFootnotePopover(
                     }
                 }
 
+                val maxShortHeightDp = (maxHeight * 0.46f)
+                    .coerceIn(160.dp, 340.dp)
+                    .coerceAtMost((maxHeight - 96.dp).coerceAtLeast(136.dp))
                 Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = cardBg,
                     shadowElevation = 12.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(max = maxShortHeightDp)
                         .onSizeChanged { if (it.height > 0) cardHeightPx = it.height }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -268,13 +272,20 @@ fun ReaderFootnotePopover(
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = formattedBody,
-                            color = inkColor,
-                            fontSize = 15.sp,
-                            lineHeight = 23.sp,
-                            fontFamily = FontFamily.Serif
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Text(
+                                text = formattedBody,
+                                color = inkColor,
+                                fontSize = 15.sp,
+                                lineHeight = 23.sp,
+                                fontFamily = FontFamily.Serif
+                            )
+                        }
                     }
                 }
 

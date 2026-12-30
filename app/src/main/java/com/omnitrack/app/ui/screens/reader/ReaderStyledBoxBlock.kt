@@ -286,7 +286,7 @@ internal fun ReaderStyledBoxBlock(
     val boxCorner = block.borderRadiusDp.coerceIn(0f, 14f)
 
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var textRootPos by remember { mutableStateOf(Offset.Zero) }
+    var textRootPos by remember { mutableStateOf<Offset?>(null) }
     val boxTextMeasurer = rememberTextMeasurer()
     val boxDynamicBgCache = remember { DynamicTextBgLayoutCache() }
     val latestSelectionProvider by rememberUpdatedState(selectionProvider)
@@ -368,21 +368,25 @@ internal fun ReaderStyledBoxBlock(
             ),
             onTextLayout = { layout ->
                 textLayoutResult = layout
-                selectionRegistry?.register(
-                    BlockLayoutSnapshot(
-                        blockIndex = blockIndex,
-                        layout = layout,
-                        rawText = combinedText,
-                        offsetShift = 0,
-                        rootTopLeft = textRootPos,
-                        rootBottom = textRootPos.y + layout.size.height.toFloat()
+                textRootPos?.let { pos ->
+                    selectionRegistry?.register(
+                        BlockLayoutSnapshot(
+                            blockIndex = blockIndex,
+                            layout = layout,
+                            rawText = combinedText,
+                            offsetShift = 0,
+                            rootTopLeft = pos,
+                            rootBottom = pos.y + layout.size.height.toFloat()
+                        )
                     )
-                )
+                }
             },
             modifier = Modifier
                 .fillMaxWidth()
                 .onGloballyPositioned { coords ->
-                    textRootPos = coords.positionInRoot()
+                    if (!coords.isAttached) return@onGloballyPositioned
+                    val pos = coords.positionInRoot()
+                    textRootPos = pos
                     val layout = textLayoutResult
                     if (layout != null) {
                         selectionRegistry?.register(
@@ -391,8 +395,8 @@ internal fun ReaderStyledBoxBlock(
                                 layout = layout,
                                 rawText = combinedText,
                                 offsetShift = 0,
-                                rootTopLeft = textRootPos,
-                                rootBottom = textRootPos.y + layout.size.height.toFloat()
+                                rootTopLeft = pos,
+                                rootBottom = pos.y + layout.size.height.toFloat()
                             )
                         )
                     }
@@ -484,14 +488,16 @@ internal fun ReaderStyledBoxBlock(
                                                 linkAnn.start.coerceIn(0, ann.length),
                                                 linkAnn.end.coerceIn(0, ann.length)
                                             ).trim()
-                                            latestOnLinkClick(linkAnn.item, label, textRootPos + Offset((linkRect.left + linkRect.right) / 2f, linkRect.top))
+                                            val basePos = textRootPos ?: Offset.Zero
+                                            latestOnLinkClick(linkAnn.item, label, basePos + Offset((linkRect.left + linkRect.right) / 2f, linkRect.top))
                                             return@awaitEachGesture
                                         }
                                         is ResolvedBlockTapAction.OpenHighlight -> {
                                             val hit = action.match.highlight
                                             val midIdx = ((hit.startOffset + hit.endOffset) / 2).coerceIn(0, (ann.length - 1).coerceAtLeast(0))
                                             val hitBox = runCatching { layout.getBoundingBox(midIdx) }.getOrNull()
-                                            val hitAnchor = if (hitBox != null) textRootPos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top) else textRootPos + tapPos
+                                            val basePos = textRootPos ?: Offset.Zero
+                                            val hitAnchor = if (hitBox != null) basePos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top) else basePos + tapPos
                                             latestOnTapHighlight(hit.entity, hit.startOffset, hit.endOffset, combinedText, hitAnchor)
                                             return@awaitEachGesture
                                         }
@@ -504,11 +510,15 @@ internal fun ReaderStyledBoxBlock(
                         }
 
                         val layout = textLayoutResult ?: return@awaitEachGesture
+                        val basePos = textRootPos ?: Offset.Zero
                         val annLen = latestAnnotated.length.coerceAtLeast(1)
                         val startChar = resolveCharIndexFromTouch(layout, downPos, annLen).coerceIn(0, (combinedText.length - 1).coerceAtLeast(0))
                         val (wordStart, wordEnd) = findWordBoundsAt(combinedText, startChar)
                         val startBox = runCatching { layout.getBoundingBox(wordStart.coerceIn(0, annLen - 1)) }.getOrNull()
-                        val anchor = if (startBox != null) textRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top) else textRootPos + downPos
+                        val endBox = runCatching { layout.getBoundingBox((wordEnd - 1).coerceIn(0, annLen - 1)) }.getOrNull()
+                        val anchor = if (startBox != null) basePos + Offset((startBox.left + startBox.right) / 2f, startBox.top) else basePos + downPos
+                        val anchorBottomY = (endBox ?: startBox)?.let { basePos.y + it.bottom }
+                        latestOnLongPressDragStateChange?.invoke(true, basePos + downPos)
                         latestOnStartSelection(
                             ActiveInPlaceSelection(
                                 blockIndex = blockIndex,
@@ -518,12 +528,12 @@ internal fun ReaderStyledBoxBlock(
                                 style = "HIGHLIGHT",
                                 colorArgb = PRESET_HIGHLIGHT_COLORS.first(),
                                 existingHighlight = null,
-                                anchorOffset = anchor
+                                anchorOffset = anchor,
+                                anchorBottomY = anchorBottomY
                             )
                         )
                         val dragAnchorStart = wordStart
                         val dragAnchorEnd = wordEnd
-                        latestOnLongPressDragStateChange?.invoke(true, textRootPos + downPos)
                         try {
                             while (true) {
                                 val ev = awaitPointerEvent()
@@ -531,32 +541,42 @@ internal fun ReaderStyledBoxBlock(
                                 if (!change.pressed) break
                                 change.consume()
                                 val curSel = latestSelectionProvider() ?: continue
-                                val rootTouch = textRootPos + change.position
+                                val curBasePos = textRootPos ?: basePos
+                                val rootTouch = curBasePos + change.position
                                 latestOnLongPressDragStateChange?.invoke(true, rootTouch)
                                 val crossHit = selectionRegistry?.resolveCharAtRootPos(rootTouch, blockIndex)
                                 if (crossHit != null && crossHit.first != blockIndex && selectionRegistry != null) {
+                                    val targetSnapText = selectionRegistry.snapshot(crossHit.first)?.rawText
+                                    val snappedFocusOff = if (!targetSnapText.isNullOrEmpty()) {
+                                        val (ws, we) = findWordBoundsAt(targetSnapText, crossHit.second)
+                                        if (crossHit.first > blockIndex) we else ws
+                                    } else crossHit.second
                                     latestOnUpdateSelection(
                                         selectionRegistry.buildSelectionFromWordAnchor(
                                             anchorBlock = blockIndex,
                                             anchorWordStart = dragAnchorStart,
                                             anchorWordEnd = dragAnchorEnd,
                                             focusBlock = crossHit.first,
-                                            focusOffset = crossHit.second,
+                                            focusOffset = snappedFocusOff,
                                             base = curSel,
                                             allBlocks = latestAllBlocks,
                                             compiledReplaceRules = latestReplaceRules
                                         )
                                     )
                                 } else {
-                                    val curChar = resolveCharIndexFromTouch(layout, change.position, annLen).coerceIn(0, combinedText.length)
-                                    val merged = mergeWordAnchorSelection(blockIndex, dragAnchorStart, dragAnchorEnd, blockIndex, curChar)
+                                    val curChar = resolveCharIndexFromTouch(layout, change.position, annLen).coerceIn(0, (combinedText.length - 1).coerceAtLeast(0))
+                                    val (fwStart, fwEnd) = findWordBoundsAt(combinedText, curChar)
+                                    val focusWordOff = if (curChar < dragAnchorStart) fwStart else fwEnd
+                                    val merged = mergeWordAnchorSelection(blockIndex, dragAnchorStart, dragAnchorEnd, blockIndex, focusWordOff)
                                     val newStart = merged.startOffset.coerceIn(0, combinedText.length)
                                     val newEnd = merged.endOffset.coerceAtLeast((newStart + 1).coerceAtMost(combinedText.length)).coerceAtMost(combinedText.length)
                                     if (curSel.blockIndex != blockIndex || curSel.endBlockIndex != blockIndex ||
                                         newStart != curSel.startOffset || newEnd != curSel.endOffset
                                     ) {
                                         val newBox = runCatching { layout.getBoundingBox(newStart.coerceIn(0, annLen - 1)) }.getOrNull()
-                                        val newAnchor = if (newBox != null) textRootPos + Offset((newBox.left + newBox.right) / 2f, newBox.top) else curSel.anchorOffset
+                                        val newEndBox = runCatching { layout.getBoundingBox((newEnd - 1).coerceIn(0, annLen - 1)) }.getOrNull()
+                                        val newAnchor = if (newBox != null) curBasePos + Offset((newBox.left + newBox.right) / 2f, newBox.top) else curSel.anchorOffset
+                                        val newBotY = (newEndBox ?: newBox)?.let { curBasePos.y + it.bottom } ?: curSel.anchorBottomY
                                         latestOnUpdateSelection(
                                             curSel.copy(
                                                 blockIndex = blockIndex,
@@ -566,7 +586,8 @@ internal fun ReaderStyledBoxBlock(
                                                 endBlockIndex = blockIndex,
                                                 endBlockOffset = newEnd,
                                                 multiParagraphText = null,
-                                                anchorOffset = newAnchor
+                                                anchorOffset = newAnchor,
+                                                anchorBottomY = newBotY
                                             )
                                         )
                                     }

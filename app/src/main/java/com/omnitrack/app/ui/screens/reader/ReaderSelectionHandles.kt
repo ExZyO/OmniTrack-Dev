@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.lazy.LazyListState
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
@@ -43,6 +44,8 @@ class SelectionHandleDragState {
     var grabDelta by mutableStateOf(Offset.Zero)
     var lastTargetRootPos by mutableStateOf<Offset?>(null)
     var lastFingerRootPos by mutableStateOf<Offset?>(null)
+    var initialFingerRootPos by mutableStateOf<Offset?>(null)
+    var hasMovedBeyondSlop by mutableStateOf(false)
     var magnifierSourceInParent by mutableStateOf<Offset?>(null)
     var lastHapticKey by mutableStateOf<Pair<Int, Int>?>(null)
 
@@ -51,6 +54,8 @@ class SelectionHandleDragState {
         grabDelta = Offset.Zero
         lastTargetRootPos = null
         lastFingerRootPos = null
+        initialFingerRootPos = null
+        hasMovedBeyondSlop = false
         magnifierSourceInParent = null
         lastHapticKey = null
     }
@@ -151,10 +156,11 @@ fun ReaderSelectionHandlesOverlay(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val edgeZonePx = with(density) { 125.dp.toPx() }
+    val edgeZonePx = with(density) { 56.dp.toPx() }
+    val edgeTriggerTravelPx = with(density) { 8.dp.toPx() }
     val snapMarginPx = with(density) { 12.dp.toPx() }
-    val minScrollStepPx = with(density) { 3.dp.toPx() }
-    val maxScrollStepPx = with(density) { 16.dp.toPx() }
+    val minScrollStepPx = with(density) { 2.dp.toPx() }
+    val maxScrollStepPx = with(density) { 9.dp.toPx() }
     val handleHalfWPx = with(density) { 12.dp.toPx() }
 
     var overlayRootPos by remember { mutableStateOf(Offset.Zero) }
@@ -170,32 +176,47 @@ fun ReaderSelectionHandlesOverlay(
         val dragging = dragState.activeHandle != null
         latestOnDraggingChange(dragging)
         if (!dragging) return@LaunchedEffect
+        var edgeScrollActiveDir = 0
         while (dragState.activeHandle != null) {
             val finger = dragState.lastFingerRootPos ?: dragState.lastTargetRootPos
+            val initialFinger = dragState.initialFingerRootPos
             val targetPos = dragState.lastTargetRootPos ?: finger
             val topY = overlayRootPos.y
             val botY = overlayRootPos.y + overlayHeightPx
             val isStart = dragState.activeHandle == true
-            if (finger != null && targetPos != null && overlayHeightPx > 200f) {
+            if (dragState.hasMovedBeyondSlop && finger != null && targetPos != null && overlayHeightPx > 200f) {
                 val distFromTop = finger.y - topY
                 val distFromBot = botY - finger.y
+                val movedDownTowardEdge = initialFinger == null || finger.y >= initialFinger.y + edgeTriggerTravelPx
+                val movedUpTowardEdge = initialFinger == null || finger.y <= initialFinger.y - edgeTriggerTravelPx
                 val delta = when {
-                    distFromBot < edgeZonePx && listState.canScrollForward -> {
+                    distFromBot < edgeZonePx && listState.canScrollForward &&
+                        (edgeScrollActiveDir > 0 || movedDownTowardEdge) -> {
+                        edgeScrollActiveDir = 1
                         val frac = ((edgeZonePx - distFromBot) / edgeZonePx).coerceIn(0f, 1f)
-                        minScrollStepPx + (maxScrollStepPx - minScrollStepPx) * frac
+                        minScrollStepPx + (maxScrollStepPx - minScrollStepPx) * (frac * frac)
                     }
-                    distFromTop < edgeZonePx && listState.canScrollBackward -> {
+                    distFromTop < edgeZonePx && listState.canScrollBackward &&
+                        (edgeScrollActiveDir < 0 || movedUpTowardEdge) -> {
+                        edgeScrollActiveDir = -1
                         val frac = ((edgeZonePx - distFromTop) / edgeZonePx).coerceIn(0f, 1f)
-                        -(minScrollStepPx + (maxScrollStepPx - minScrollStepPx) * frac)
+                        -(minScrollStepPx + (maxScrollStepPx - minScrollStepPx) * (frac * frac))
                     }
-                    else -> 0f
+                    else -> {
+                        edgeScrollActiveDir = 0
+                        0f
+                    }
                 }
                 if (delta != 0f) {
                     listState.scrollBy(delta)
+                    // Wait one frame so onGloballyPositioned updates block root coordinates
+                    // before resolving the character under the dragged handle!
+                    withFrameNanos {}
                     val curSel = latestSelection
-                    if (curSel != null) {
+                    if (curSel != null && dragState.activeHandle != null) {
+                        val freshTarget = dragState.lastTargetRootPos ?: targetPos
                         val hit = selectionRegistry.resolveCharAtRootPos(
-                            rootPos = targetPos,
+                            rootPos = freshTarget,
                             fallbackBlockIndex = if (isStart) curSel.blockIndex else curSel.endBlockIndex,
                             viewportTop = topY,
                             viewportBottom = botY,
@@ -214,13 +235,17 @@ fun ReaderSelectionHandlesOverlay(
                                     compiledReplaceRules = latestReplaceRules
                                 )
                             )
-                            val magRoot = selectionRegistry.resolveMagnifierSourceInRoot(hit.first, hit.second, isEnd = !isStart)
+                            val effectivelyEnd = hit.first > dragState.fixedAnchorBlock ||
+                                (hit.first == dragState.fixedAnchorBlock && hit.second > dragState.fixedAnchorOffset)
+                            val magRoot = selectionRegistry.resolveMagnifierSourceInRoot(hit.first, hit.second, isEnd = effectivelyEnd)
                             if (magRoot != null) {
                                 dragState.magnifierSourceInParent = magRoot - overlayRootPos
                             }
                         }
                     }
                 }
+            } else {
+                edgeScrollActiveDir = 0
             }
             delay(16L)
         }
@@ -297,7 +322,23 @@ internal fun resolveCharIndexFromTouch(
         }
     }
     val midY = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f
-    val rawOffset = layout.getOffsetForPosition(Offset(pos.x, midY)).coerceIn(0, textLength)
+    // Invert Android StaticLayout justified-line horizontal expansion so touch X matches
+    // the exact visual glyph drawn on justified lines (mathematical inverse of justifiedCharBox).
+    val lastVis = (effectiveLineEnd - 1).coerceIn(lineStart, (textLength - 1).coerceAtLeast(0))
+    val lsBox = runCatching { layout.getBoundingBox(lineStart) }.getOrNull()
+    val leBox = runCatching { layout.getBoundingBox(lastVis) }.getOrNull()
+    val mappedX = if (lsBox != null && leBox != null) {
+        unscaleJustifiedHorizontalX(
+            touchX = pos.x,
+            unjustLineLeft = minOf(lsBox.left, leBox.left),
+            unjustLineRight = maxOf(lsBox.right, leBox.right),
+            actualLineLeft = lineLeft,
+            actualLineRight = lineRight
+        )
+    } else {
+        pos.x
+    }
+    val rawOffset = layout.getOffsetForPosition(Offset(mappedX, midY)).coerceIn(0, textLength)
     if (isStartHandle == null) {
         // Keep long-press/drag hits on wrapped lines inside this line's visible bounds
         // so touching the right edge of a line's last word never jumps to the next line.
@@ -308,11 +349,11 @@ internal fun resolveCharIndexFromTouch(
     val midX = (box.left + box.right) * 0.5f
     return if (isStartHandle) {
         // Start handle maps strictly to left boundary of the targeted glyph (selects `.` / `' '` accurately)
-        if (pos.x > midX && probeIdx + 1 <= lineEnd) probeIdx + 1 else probeIdx
+        if (mappedX > midX && probeIdx + 1 <= lineEnd) probeIdx + 1 else probeIdx
     } else {
         // End handle maps using right boundary (`endOffset - 1` box.right) so narrow punctuation is included cleanly
         when {
-            pos.x >= box.left + (box.right - box.left) * 0.35f -> (probeIdx + 1).coerceAtMost(lineEnd)
+            mappedX >= box.left + (box.right - box.left) * 0.35f -> (probeIdx + 1).coerceAtMost(lineEnd)
             else -> probeIdx
         }
     }.coerceIn(0, textLength)

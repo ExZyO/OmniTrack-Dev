@@ -347,8 +347,19 @@ fun ReaderSideEffectsHost(
         val leadOff = continuousLeadingOffsetProvider().coerceAtLeast(0)
         val blkIdx = (listState.firstVisibleItemIndex - leadOff).coerceIn(0, ((ch?.blocks?.size ?: 1) - 1).coerceAtLeast(0))
         val offPx = listState.firstVisibleItemScrollOffset.coerceAtLeast(0)
-        val chFrac = if (ch != null && ch.blocks.isNotEmpty()) blkIdx.toFloat() / ch.blocks.size.toFloat() else 0.5f
-        val endPct = ((chIdx + chFrac) / totalChapters.toFloat()).coerceIn(0f, 1f)
+        val chFrac = if (ch != null && ch.blocks.isNotEmpty()) {
+            computeNativeLazyListChapterFraction(
+                listState = listState,
+                leadingOffset = leadOff,
+                blockWeights = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeBlockWeights(ch.blocks)
+            )
+        } else 0.5f
+        val endPct = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeBookProgressFraction(
+            chapterIndex = chIdx,
+            chapterFraction = chFrac,
+            chapterWordCounts = activeSession?.getCachedIndex()?.chapterWordCounts,
+            totalChapters = totalChapters
+        )
         val flushNativePos = !latestReadiumEnabled && activeSession != null && ch != null
 
         if (elapsedSec >= 5L || flushNativePos) {
@@ -644,8 +655,17 @@ fun ReaderSideEffectsHost(
         val totalCh = s.chapters.size.coerceAtLeast(1)
         val leadOff = continuousLeadingOffsetProvider().coerceAtLeast(0)
         val activeBlk = (listState.firstVisibleItemIndex - leadOff).coerceIn(0, (ch.blocks.size - 1).coerceAtLeast(0))
-        val chFrac = if (ch.blocks.isNotEmpty()) activeBlk.toFloat() / ch.blocks.size.toFloat() else 0f
-        val overallPct = ((currentChapterIndex + chFrac) / totalCh.toFloat()).coerceIn(0f, 1f)
+        val chFrac = computeNativeLazyListChapterFraction(
+            listState = listState,
+            leadingOffset = leadOff,
+            blockWeights = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeBlockWeights(ch.blocks)
+        )
+        val overallPct = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeBookProgressFraction(
+            chapterIndex = currentChapterIndex,
+            chapterFraction = chFrac,
+            chapterWordCounts = s.getCachedIndex()?.chapterWordCounts,
+            totalChapters = totalCh
+        )
         runCatching {
             repository.updateLocalEpubReaderPosition(
                 uri = epubUri,
@@ -721,9 +741,9 @@ fun ReaderSideEffectsHost(
     // 60fps edge auto-scroll during initial long-press drag selection
     LaunchedEffect(isLongPressDraggingSelection) {
         if (!isLongPressDraggingSelection) return@LaunchedEffect
-        val edgeZonePx = with(densityLocal) { 110.dp.toPx() }
-        val minStepPx = with(densityLocal) { 2.5.dp.toPx() }
-        val maxStepPx = with(densityLocal) { 14.dp.toPx() }
+        val edgeZonePx = with(densityLocal) { 52.dp.toPx() }
+        val minStepPx = with(densityLocal) { 2.dp.toPx() }
+        val maxStepPx = with(densityLocal) { 8.dp.toPx() }
         while (isLongPressDraggingSelection) {
             val finger = latestLongPressDragPos
             val topY = latestCanvasTopY
@@ -736,25 +756,28 @@ fun ReaderSideEffectsHost(
                 val delta = when {
                     distFromBot < edgeZonePx && listState.canScrollForward -> {
                         val frac = ((edgeZonePx - distFromBot) / edgeZonePx).coerceIn(0f, 1f)
-                        minStepPx + (maxStepPx - minStepPx) * frac
+                        minStepPx + (maxStepPx - minStepPx) * (frac * frac)
                     }
                     distFromTop < edgeZonePx && listState.canScrollBackward -> {
                         val frac = ((edgeZonePx - distFromTop) / edgeZonePx).coerceIn(0f, 1f)
-                        -(minStepPx + (maxStepPx - minStepPx) * frac)
+                        -(minStepPx + (maxStepPx - minStepPx) * (frac * frac))
                     }
                     else -> 0f
                 }
                 if (delta != 0f) {
                     listState.scrollBy(delta)
-                    val hit = selectionRegistry.resolveCharAtRootPos(finger, curSel.endBlockIndex, topY, botY)
+                    withFrameNanos {}
+                    val freshFinger = latestLongPressDragPos ?: finger
+                    val freshSel = latestActiveSelection ?: curSel
+                    val hit = selectionRegistry.resolveCharAtRootPos(freshFinger, freshSel.endBlockIndex, topY, botY)
                     if (hit != null) {
                         onActiveSelectionChange(
                             selectionRegistry.buildSelectionBetween(
-                                anchorBlock = curSel.blockIndex,
-                                anchorOffset = curSel.startOffset,
+                                anchorBlock = freshSel.blockIndex,
+                                anchorOffset = freshSel.startOffset,
                                 focusBlock = hit.first,
                                 focusOffset = hit.second,
-                                base = curSel,
+                                base = freshSel,
                                 allBlocks = ch.blocks,
                                 compiledReplaceRules = latestReplaceRules
                             )

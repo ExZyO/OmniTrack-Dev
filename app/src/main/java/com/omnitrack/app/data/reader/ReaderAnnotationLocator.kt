@@ -338,6 +338,22 @@ object ReaderAnnotationLocator {
             val e = endOffset.coerceIn(s, targetBlockText.length)
             return if (e > s) listOf(s until e) else emptyList()
         }
+        // Single block containing internal line breaks (<br> / StyledBox): check exact block match first!
+        if (targetBlockIndex == startBlockIndex) {
+            val s = startOffset.coerceIn(0, targetBlockText.length)
+            val e = endOffset.coerceIn(s, targetBlockText.length)
+            val trimmedSel = selectedText.trim()
+            if (e > s && trimmedSel.isNotEmpty()) {
+                val slice = targetBlockText.substring(s, e)
+                if (slice.equals(trimmedSel, ignoreCase = true) ||
+                    normalizeForProbeMatch(slice).equals(normalizeForProbeMatch(trimmedSel), ignoreCase = true)
+                ) {
+                    return listOf(s until e)
+                }
+            }
+            val wholeInBlock = findRangeInBlockText(targetBlockText, trimmedSel, s)
+            if (wholeInBlock != null) return listOf(wholeInBlock)
+        }
         val segments = selectedText.split('\n')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -357,15 +373,13 @@ object ReaderAnnotationLocator {
                 }
             }
             segments.lastIndex -> {
-                val direct = targetBlockText.indexOf(seg, ignoreCase = true)
-                if (direct >= 0) {
-                    listOf(direct until (direct + seg.length).coerceAtMost(targetBlockText.length))
-                } else {
-                    val e = seg.length.coerceIn(1, targetBlockText.length)
-                    listOf(0 until e)
-                }
+                val direct = findRangeInBlockText(targetBlockText, seg, 0)
+                if (direct != null) listOf(direct) else emptyList()
             }
-            else -> listOf(0 until targetBlockText.length)
+            else -> {
+                val direct = findRangeInBlockText(targetBlockText, seg, 0)
+                if (direct != null) listOf(direct) else emptyList()
+            }
         }
     }
 
@@ -599,6 +613,54 @@ object ReaderAnnotationLocator {
         if (blocks.isEmpty()) return null
         val startBlkHint = highlight.blockIndex.coerceIn(0, blocks.lastIndex)
         val trimmedSelected = highlight.selectedText.trim()
+
+        // ALWAYS check whether the saved block itself contains the full highlight text first —
+        // even when `selectedText` contains `\n` (from `<br>` inside a single paragraph or
+        // multi-line StyledBox). Otherwise splitting on `\n` spills line 2 onto the next paragraph!
+        val singleBlockText = blockPlainText(blocks[startBlkHint], compiledReplaceRules)
+        if (!singleBlockText.isNullOrEmpty() && trimmedSelected.contains('\n')) {
+            val replacedFull = if (compiledReplaceRules.isNotEmpty()) {
+                ReaderTextReplacer.apply(trimmedSelected, compiledReplaceRules).trim()
+            } else ""
+            val sRaw = highlight.startOffset.coerceIn(0, singleBlockText.length)
+            val eRaw = highlight.endOffset.coerceIn(sRaw, singleBlockText.length)
+            val rawSlice = if (eRaw > sRaw) singleBlockText.substring(sRaw, eRaw) else ""
+            val exactInSingleBlock = eRaw > sRaw && (
+                rawSlice.equals(trimmedSelected, ignoreCase = true) ||
+                    (replacedFull.isNotEmpty() && rawSlice.equals(replacedFull, ignoreCase = true)) ||
+                    normalizeForProbeMatch(rawSlice).equals(normalizeForProbeMatch(trimmedSelected), ignoreCase = true)
+                )
+            if (exactInSingleBlock) {
+                return ResolvedHighlightSpan(
+                    highlight = highlight,
+                    startBlockIndex = startBlkHint,
+                    startOffset = sRaw,
+                    endBlockIndex = startBlkHint,
+                    endOffset = eRaw,
+                    fullText = rawSlice,
+                    perBlockRanges = mapOf(startBlkHint to (sRaw until eRaw))
+                )
+            }
+            val foundWhole = findRangeInBlockText(singleBlockText, trimmedSelected, sRaw)
+                ?: replacedFull.takeIf { it.isNotEmpty() && !it.equals(trimmedSelected, ignoreCase = true) }
+                    ?.let { findRangeInBlockText(singleBlockText, it, sRaw) }
+            if (foundWhole != null) {
+                val fs = foundWhole.first.coerceIn(0, singleBlockText.length)
+                val fe = (foundWhole.last + 1).coerceIn(fs, singleBlockText.length)
+                if (fe > fs) {
+                    return ResolvedHighlightSpan(
+                        highlight = highlight,
+                        startBlockIndex = startBlkHint,
+                        startOffset = fs,
+                        endBlockIndex = startBlkHint,
+                        endOffset = fe,
+                        fullText = singleBlockText.substring(fs, fe),
+                        perBlockRanges = mapOf(startBlkHint to (fs until fe))
+                    )
+                }
+            }
+        }
+
         if (!trimmedSelected.contains('\n')) {
             val needle = trimmedSelected
             val replacedNeedle = if (needle.isNotEmpty() && compiledReplaceRules.isNotEmpty()) {
@@ -750,12 +812,20 @@ object ReaderAnnotationLocator {
                     foundRange
                 }
                 segments.lastIndex -> {
+                    // Never fall back blindly to `0 until seg.length` on an unmatched next paragraph:
+                    // if the tail segment isn't actually in this block, stop instead of bleeding!
+                    val foundTail = findRangeInBlockText(blockText, seg, 0)
+                        ?: replacedSeg.takeIf { it.isNotEmpty() && !it.equals(seg, ignoreCase = true) }
+                            ?.let { findRangeInBlockText(blockText, it, 0) }
+                    if (foundTail == null) break
+                    foundTail
+                }
+                else -> {
                     findRangeInBlockText(blockText, seg, 0)
                         ?: replacedSeg.takeIf { it.isNotEmpty() && !it.equals(seg, ignoreCase = true) }
                             ?.let { findRangeInBlockText(blockText, it, 0) }
-                        ?: (0 until seg.length.coerceIn(1, blockText.length))
+                        ?: (0 until blockText.length)
                 }
-                else -> 0 until blockText.length
             }
             val s = range.first.coerceIn(0, blockText.length)
             val e = (range.last + 1).coerceIn(s, blockText.length)

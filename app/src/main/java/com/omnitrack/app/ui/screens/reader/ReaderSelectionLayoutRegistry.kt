@@ -188,7 +188,7 @@ class ReaderSelectionLayoutRegistry {
         return candidate.blockIndex to safeIdx
     }
 
-    /** Returns start/end handle tip coordinates in root space for the active selection. */
+    /** Returns start/end handle tip coordinates (bottom of line) in root space for drawing handles. */
     fun resolveHandleTipsInRoot(sel: ActiveInPlaceSelection): Pair<Offset?, Offset?> {
         val startTip = entries[sel.blockIndex]?.let { snap ->
             val (origin, box) = boundingBoxInRoot(snap, sel.startOffset) ?: return@let null
@@ -199,6 +199,23 @@ class ReaderSelectionLayoutRegistry {
             Offset(origin.x + box.right, origin.y + box.bottom)
         }
         return startTip to endTip
+    }
+
+    /**
+     * Returns start/end character vertical-center coordinates in root space for computing
+     * `grabDelta` during handle drags. Anchoring drags to the line center (instead of `box.bottom`)
+     * prevents 1px of downward jitter from jumping immediately to the next line or paragraph.
+     */
+    fun resolveHandleGrabCentersInRoot(sel: ActiveInPlaceSelection): Pair<Offset?, Offset?> {
+        val startCenter = entries[sel.blockIndex]?.let { snap ->
+            val (origin, box) = boundingBoxInRoot(snap, sel.startOffset) ?: return@let null
+            Offset(origin.x + box.left, origin.y + (box.top + box.bottom) * 0.5f)
+        }
+        val endCenter = entries[sel.endBlockIndex]?.let { snap ->
+            val (origin, box) = boundingBoxInRoot(snap, (sel.endBlockOffset - 1).coerceAtLeast(0)) ?: return@let null
+            Offset(origin.x + box.right, origin.y + (box.top + box.bottom) * 0.5f)
+        }
+        return startCenter to endCenter
     }
 
     /** Returns vertical center of the active character at `(blockIndex, charOffset)` in root space for the magnifier loupe. */
@@ -247,7 +264,7 @@ class ReaderSelectionLayoutRegistry {
         allBlocks: List<EpubBlock> = emptyList(),
         compiledReplaceRules: List<CompiledReplaceRule> = emptyList()
     ): ActiveInPlaceSelection {
-        val (sBlk, sOff, eBlk, eOff) = if (
+        var (sBlk, sOff, eBlk, eOff) = if (
             anchorBlock < focusBlock || (anchorBlock == focusBlock && anchorOffset <= focusOffset)
         ) {
             listOf(anchorBlock, anchorOffset, focusBlock, focusOffset)
@@ -263,9 +280,27 @@ class ReaderSelectionLayoutRegistry {
                 else -> null
             }
         }
+        // Prevent empty boundary spill into an adjacent paragraph:
+        // if selection ends at offset 0 of a later block, trim back to the end of the previous text block;
+        // if selection starts at the very end of an earlier block, advance to offset 0 of the next text block.
+        while (eBlk > sBlk && eOff <= 0) {
+            eBlk--
+            val prevText = rawTextForBlock(eBlk)
+            if (prevText != null && prevText.isNotEmpty()) {
+                eOff = prevText.length
+                break
+            }
+        }
+        while (sBlk < eBlk) {
+            val curStartText = rawTextForBlock(sBlk)
+            if (curStartText != null && sOff < curStartText.length) break
+            sBlk++
+            sOff = 0
+        }
         val startText = rawTextForBlock(sBlk) ?: return base
         val endText = rawTextForBlock(eBlk) ?: startText
         val startSnap = entries[sBlk]
+        val endSnap = entries[eBlk]
         if (sBlk == eBlk) {
             val safeS = sOff.coerceIn(0, startText.length)
             val safeE = eOff.coerceIn(safeS, startText.length).coerceAtLeast((safeS + 1).coerceAtMost(startText.length))
@@ -274,6 +309,11 @@ class ReaderSelectionLayoutRegistry {
                     origin + Offset((newBox.left + newBox.right) / 2f, newBox.top)
                 } ?: base.anchorOffset
             } else base.anchorOffset
+            val newAnchorBottomY = if (startSnap != null) {
+                boundingBoxInRoot(startSnap, (safeE - 1).coerceAtLeast(safeS))?.let { (origin, endBox) ->
+                    origin.y + endBox.bottom
+                } ?: base.anchorBottomY
+            } else base.anchorBottomY
             return base.copy(
                 blockIndex = sBlk,
                 paragraphText = startText,
@@ -282,7 +322,8 @@ class ReaderSelectionLayoutRegistry {
                 endBlockIndex = sBlk,
                 endBlockOffset = safeE,
                 multiParagraphText = null,
-                anchorOffset = newAnchor
+                anchorOffset = newAnchor,
+                anchorBottomY = newAnchorBottomY
             )
         }
         val firstStart = sOff.coerceIn(0, startText.length)
@@ -306,6 +347,11 @@ class ReaderSelectionLayoutRegistry {
                 origin + Offset((newBox.left + newBox.right) / 2f, newBox.top)
             } ?: base.anchorOffset
         } else base.anchorOffset
+        val newAnchorBottomY = if (endSnap != null) {
+            boundingBoxInRoot(endSnap, (lastEnd - 1).coerceAtLeast(0))?.let { (origin, endBox) ->
+                origin.y + endBox.bottom
+            } ?: base.anchorBottomY
+        } else base.anchorBottomY
         return base.copy(
             blockIndex = sBlk,
             paragraphText = startText,
@@ -314,7 +360,8 @@ class ReaderSelectionLayoutRegistry {
             endBlockIndex = eBlk,
             endBlockOffset = lastEnd,
             multiParagraphText = joined.ifBlank { null },
-            anchorOffset = newAnchor
+            anchorOffset = newAnchor,
+            anchorBottomY = newAnchorBottomY
         )
     }
 }
@@ -400,13 +447,21 @@ internal fun resolveBlockHighlightsForText(
         blockHighlights.forEach { hl ->
             if (hl.id > 0L && hl.id in coveredIds) return@forEach
             val isMultiLine = hl.selectedText.trim().contains('\n')
+            val trimmedFull = hl.selectedText.trim()
+            val sRaw = hl.startOffset.coerceIn(0, blockText.length)
+            val eRawDirect = hl.endOffset.coerceIn(sRaw, blockText.length)
+            if (isMultiLine && eRawDirect > sRaw && trimmedFull.isNotEmpty() &&
+                blockText.substring(sRaw, eRawDirect).equals(trimmedFull, ignoreCase = true)
+            ) {
+                list.add(ResolvedBlockHighlight(hl, sRaw, eRawDirect))
+                return@forEach
+            }
             val needle = if (isMultiLine) {
                 hl.selectedText.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
             } else {
-                hl.selectedText.trim()
+                trimmedFull
             }
-            val sRaw = hl.startOffset.coerceIn(0, blockText.length)
-            val eRaw = if (isMultiLine) blockText.length else hl.endOffset.coerceIn(sRaw, blockText.length)
+            val eRaw = if (isMultiLine) blockText.length else eRawDirect
             val rawMatches = eRaw > sRaw && (needle.isEmpty() || (
                 if (isMultiLine) blockText.substring(sRaw, eRaw).contains(needle, ignoreCase = true)
                 else blockText.substring(sRaw, eRaw).equals(needle, ignoreCase = true)

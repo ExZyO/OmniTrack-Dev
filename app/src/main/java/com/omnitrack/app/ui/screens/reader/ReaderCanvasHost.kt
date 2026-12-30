@@ -210,6 +210,7 @@ fun ReaderCanvasHost(
     val latestCommitTtsScrub by rememberUpdatedState(onCommitTtsFingerScrub)
     val latestTtsScrubEdgeChange by rememberUpdatedState(onTtsScrubEdgePosChange)
     var canvasRootPos by remember { mutableStateOf(Offset.Zero) }
+    var localCanvasWidthPx by remember { mutableFloatStateOf(0f) }
     var localCanvasHeightPx by remember { mutableFloatStateOf(0f) }
     val latestCanvasRootPos by rememberUpdatedState(canvasRootPos)
     val latestLocalCanvasHeight by rememberUpdatedState(localCanvasHeightPx)
@@ -461,6 +462,8 @@ fun ReaderCanvasHost(
     val latestOnSelectionChange by rememberUpdatedState(onActiveSelectionChange)
     val magnifierLiftPx = with(densityLocal) { 64.dp.toPx() }
     val magnifierMinYPx = with(densityLocal) { 40.dp.toPx() }
+    val magnifierHalfWidthPx = with(densityLocal) { 62.dp.toPx() }
+    val magnifierSidePadPx = with(densityLocal) { 8.dp.toPx() }
     val snapMarginPx = with(densityLocal) { 12.dp.toPx() }
 
     val magnifierModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -469,7 +472,14 @@ fun ReaderCanvasHost(
             magnifierCenter = {
                 val src = handleDragState.magnifierSourceInParent
                 if (src == null) Offset.Unspecified
-                else Offset(src.x, (src.y - magnifierLiftPx).coerceAtLeast(magnifierMinYPx))
+                else {
+                    val minX = magnifierHalfWidthPx + magnifierSidePadPx
+                    val maxX = (localCanvasWidthPx - magnifierHalfWidthPx - magnifierSidePadPx).coerceAtLeast(minX)
+                    Offset(
+                        x = if (localCanvasWidthPx > minX * 2f) src.x.coerceIn(minX, maxX) else src.x,
+                        y = (src.y - magnifierLiftPx).coerceAtLeast(magnifierMinYPx)
+                    )
+                }
             },
             zoom = 2.0f,
             size = DpSize(124.dp, 54.dp),
@@ -485,8 +495,10 @@ fun ReaderCanvasHost(
             .fillMaxSize()
             .onGloballyPositioned { coords ->
                 val pos = coords.positionInRoot()
+                val w = coords.size.width.toFloat()
                 val h = coords.size.height.toFloat()
                 canvasRootPos = pos
+                localCanvasWidthPx = w
                 localCanvasHeightPx = h
                 onCanvasBoundsChanged(pos.y, h)
             }
@@ -496,18 +508,24 @@ fun ReaderCanvasHost(
             // passes through untouched, with zero feedback jitter and zero handle stealing.
             .pointerInput(Unit) {
                 val d = densityLocal.density
+                val dragSlopPx = (viewConfiguration.touchSlop * 0.45f).coerceAtLeast(4f)
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val curSel = latestSelection ?: return@awaitEachGesture
                     val (startTipRoot, endTipRoot) = selectionRegistry.resolveHandleTipsInRoot(curSel)
+                    val (startCenterRoot, endCenterRoot) = selectionRegistry.resolveHandleGrabCentersInRoot(curSel)
                     val parentRoot = latestCanvasRootPos
                     val startTipLocal = startTipRoot?.minus(parentRoot)
                     val endTipLocal = endTipRoot?.minus(parentRoot)
                     val hitStart = ReaderSelectionHandleMath.hitTestHandle(down.position, startTipLocal, endTipLocal, d)
                         ?: return@awaitEachGesture
                     val grabbedTip = (if (hitStart) startTipLocal else endTipLocal) ?: return@awaitEachGesture
+                    // Anchor grabDelta to the character's vertical center (not box.bottom) so 1px of
+                    // downward jitter stays centered on the current line instead of jumping lines!
+                    val grabbedCenterLocal = (if (hitStart) startCenterRoot else endCenterRoot)
+                        ?.minus(parentRoot) ?: grabbedTip
                     down.consume()
-                    val grabDelta = ReaderSelectionHandleMath.computeGrabDelta(grabbedTip, down.position)
+                    val grabDelta = ReaderSelectionHandleMath.computeGrabDelta(grabbedCenterLocal, down.position)
                     // Notify synchronously BEFORE any edge auto-scroll frame runs so
                     // ReaderSideEffectsHost never clears the active selection mid-drag.
                     latestOnDraggingHandleChange(true)
@@ -515,6 +533,8 @@ fun ReaderCanvasHost(
                     handleDragState.fixedAnchorBlock = if (hitStart) curSel.endBlockIndex else curSel.blockIndex
                     handleDragState.fixedAnchorOffset = if (hitStart) curSel.endBlockOffset else curSel.startOffset
                     handleDragState.grabDelta = grabDelta
+                    handleDragState.initialFingerRootPos = parentRoot + down.position
+                    handleDragState.hasMovedBeyondSlop = false
                     handleDragState.lastFingerRootPos = parentRoot + down.position
                     handleDragState.lastTargetRootPos = parentRoot + ReaderSelectionHandleMath.computeTargetTip(down.position, grabDelta)
                     handleDragState.lastHapticKey = null
@@ -532,6 +552,11 @@ fun ReaderCanvasHost(
                             change.consume()
                             val activeCur = latestSelection ?: break
                             val curParentRoot = latestCanvasRootPos
+                            if (!handleDragState.hasMovedBeyondSlop &&
+                                kotlin.math.hypot(change.position.x - down.position.x, change.position.y - down.position.y) >= dragSlopPx
+                            ) {
+                                handleDragState.hasMovedBeyondSlop = true
+                            }
                             val targetTipLocal = ReaderSelectionHandleMath.computeTargetTip(change.position, grabDelta)
                             val targetRoot = curParentRoot + targetTipLocal
                             handleDragState.lastFingerRootPos = curParentRoot + change.position
@@ -559,7 +584,9 @@ fun ReaderCanvasHost(
                                     compiledReplaceRules = latestReplaceRules
                                 )
                             )
-                            val magRoot = selectionRegistry.resolveMagnifierSourceInRoot(hit.first, hit.second, isEnd = !hitStart)
+                            val effectivelyEnd = hit.first > handleDragState.fixedAnchorBlock ||
+                                (hit.first == handleDragState.fixedAnchorBlock && hit.second > handleDragState.fixedAnchorOffset)
+                            val magRoot = selectionRegistry.resolveMagnifierSourceInRoot(hit.first, hit.second, isEnd = effectivelyEnd)
                             handleDragState.magnifierSourceInParent = magRoot?.minus(curParentRoot) ?: targetTipLocal
                         }
                     } finally {
@@ -1093,30 +1120,34 @@ fun ReaderCanvasHost(
             )
         } else null
         val displayChapter = liveSpan?.chapter ?: activeChapter
-        val displayBlkIdx = if (liveSpan != null) {
-            (listState.firstVisibleItemIndex - liveSpan.startItemIndex)
-                .coerceIn(0, (displayChapter.blocks.size - 1).coerceAtLeast(0))
-        } else {
-            listState.firstVisibleItemIndex.coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
+        val displayLeadingOffset = liveSpan?.startItemIndex ?: 0
+        val displayBlockWeights = remember(displayChapter) {
+            com.omnitrack.app.data.reader.ReaderProgressCalculator.computeBlockWeights(displayChapter.blocks)
         }
-        val totalWords = bookIndex?.totalWords ?: max(1, displayChapter.wordCount * activeSession.chapters.size)
-        val totalPages = max(1, (totalWords / 250.0).roundToInt())
-        val currentPage = (totalPages * overallProgressFraction).roundToInt().coerceIn(1, totalPages)
-        val chPages = max(1, (displayChapter.wordCount / 250.0).roundToInt())
-        val chFrac = if (displayChapter.blocks.isNotEmpty()) displayBlkIdx.toFloat() / displayChapter.blocks.size.toFloat() else 0f
-        val curChPage = (chPages * chFrac).roundToInt().coerceIn(1, chPages)
-        val chMinsLeft = max(1, ((displayChapter.wordCount * (1f - chFrac)) / 260.0).roundToInt())
-        val bookMinsLeft = max(1, ((totalWords * (1f - overallProgressFraction)) / 260.0).roundToInt())
+        val chFrac = computeNativeLazyListChapterFraction(
+            listState = listState,
+            leadingOffset = displayLeadingOffset,
+            blockWeights = displayBlockWeights
+        )
+        val progressStats = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeFooterStats(
+            chapterIndex = displayChapter.chapterIndex,
+            chapterFraction = chFrac,
+            chapterWordCount = displayChapter.wordCount,
+            chapterWordCounts = bookIndex?.chapterWordCounts,
+            totalWordsOverride = bookIndex?.totalWords ?: 0,
+            totalChapters = activeSession.chapters.size.coerceAtLeast(1),
+            fallbackBookFraction = overallProgressFraction
+        )
 
         if (!(ttsState.isActive && showTtsControls) && !isTtsScreenLocked) {
             ReaderBottomStatusFooter(
                 chapterTitle = displayChapter.title,
-                chMinsLeft = chMinsLeft,
-                bookMinsLeft = bookMinsLeft,
-                curChPage = curChPage,
-                chPages = chPages,
-                currentPage = currentPage,
-                totalPages = totalPages,
+                chMinsLeft = progressStats.chMinsLeft,
+                bookMinsLeft = progressStats.bookMinsLeft,
+                curChPage = progressStats.curChPage,
+                chPages = progressStats.chPages,
+                currentPage = progressStats.currentPage,
+                totalPages = progressStats.totalPages,
                 backgroundColor = effectiveCanvasBg,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

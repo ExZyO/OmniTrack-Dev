@@ -305,24 +305,34 @@ internal fun BoxScope.OmniReaderChromeHost(
         },
         onCommitScrubFraction = { frac ->
             onRecordCurrentPositionInHistory()
+            val totalCh = activeSession.chapters.size.coerceAtLeast(1)
+            val wordCounts = activeSession.getCachedIndex()?.chapterWordCounts
+            val (targetCh, innerFrac) = com.omnitrack.app.data.reader.ReaderProgressCalculator
+                .resolveChapterAndFractionForBookProgress(
+                    bookFraction = frac,
+                    chapterWordCounts = wordCounts,
+                    totalChapters = totalCh
+                )
             if (readiumEnabled) {
-                readiumController?.goFraction(frac)
+                if (wordCounts != null && wordCounts.isNotEmpty()) {
+                    readiumController?.goChapterProgression(targetCh, innerFrac.toDouble())
+                } else {
+                    readiumController?.goFraction(frac)
+                }
             } else {
-                val totalCh = activeSession.chapters.size.coerceAtLeast(1)
-                val exactPos = frac.coerceIn(0f, 0.9999f) * totalCh
-                val targetCh = exactPos.toInt().coerceIn(0, totalCh - 1)
-                val innerFrac = exactPos - targetCh
                 if (targetCh != currentChapterIndex) {
                     scope.launch {
                         val loaded = withContext(Dispatchers.IO) { activeSession.loadChapter(targetCh) }
-                        val targetBlk = if (loaded.blocks.isNotEmpty()) {
-                            (innerFrac * loaded.blocks.size).toInt().coerceIn(0, loaded.blocks.lastIndex)
-                        } else 0
+                        val weights = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeBlockWeights(loaded.blocks)
+                        val targetBlk = com.omnitrack.app.data.reader.ReaderProgressCalculator
+                            .resolveBlockIndexForChapterFraction(weights, innerFrac)
                         onScrubTargetChapterLoaded(targetCh, targetBlk, loaded)
                         launch(Dispatchers.IO) { activeSession.prefetchAdjacent(targetCh) }
                     }
                 } else if (blocks.isNotEmpty()) {
-                    val targetBlk = (innerFrac * blocks.size).toInt().coerceIn(0, blocks.lastIndex)
+                    val weights = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeBlockWeights(blocks)
+                    val targetBlk = com.omnitrack.app.data.reader.ReaderProgressCalculator
+                        .resolveBlockIndexForChapterFraction(weights, innerFrac)
                     scope.launch { listState.scrollToItem(continuousLeadingOffset + targetBlk) }
                 }
             }

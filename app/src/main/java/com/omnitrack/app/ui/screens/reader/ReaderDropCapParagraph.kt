@@ -121,26 +121,33 @@ internal fun ReaderDropCapParagraph(
     val lineHeightPx = with(density) { (effFontSize * effLineHeightMul).sp.toPx() }.coerceAtLeast(1f)
 
     var dropLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var dropRootPos by remember { mutableStateOf(Offset.Zero) }
+    var dropRootPos by remember { mutableStateOf<Offset?>(null) }
     var sideLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var sideRootPos by remember { mutableStateOf(Offset.Zero) }
+    var sideRootPos by remember { mutableStateOf<Offset?>(null) }
     var belowLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var belowRootPos by remember { mutableStateOf(Offset.Zero) }
+    var belowRootPos by remember { mutableStateOf<Offset?>(null) }
 
     fun publishRegistry(splitRawOffset: Int) {
         val reg = selectionRegistry ?: return
         val segments = ArrayList<BlockLayoutSegment>(3)
-        dropLayout?.let { l ->
-            segments.add(BlockLayoutSegment(l, 0, dropCapEndIdx, 0, dropRootPos))
+        val dl = dropLayout
+        val dp = dropRootPos
+        if (dl != null && dp != null) {
+            segments.add(BlockLayoutSegment(dl, 0, dropCapEndIdx, 0, dp))
         }
-        sideLayout?.let { l ->
-            segments.add(BlockLayoutSegment(l, dropCapEndIdx, splitRawOffset, 0, sideRootPos))
+        val sl = sideLayout
+        val sp = sideRootPos
+        if (sl != null && sp != null) {
+            segments.add(BlockLayoutSegment(sl, dropCapEndIdx, splitRawOffset, 0, sp))
         }
         if (splitRawOffset < bodyText.length) {
-            belowLayout?.let { l ->
-                segments.add(BlockLayoutSegment(l, splitRawOffset, bodyText.length, 0, belowRootPos))
+            val bl = belowLayout
+            val bp = belowRootPos
+            if (bl != null && bp != null) {
+                segments.add(BlockLayoutSegment(bl, splitRawOffset, bodyText.length, 0, bp))
             }
         }
+        if (segments.isEmpty()) return
         val primary = sideLayout ?: dropLayout ?: return
         val topY = segments.minOf { it.rootTopLeft.y }
         val bottomY = segments.maxOf { it.rootTopLeft.y + it.layout.size.height.toFloat() }
@@ -324,7 +331,7 @@ private fun DropCapInteractiveSegment(
     onLongPressDragStateChange: ((Boolean, Offset?) -> Unit)?
 ) {
     var segLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var segRootPos by remember { mutableStateOf(Offset.Zero) }
+    var segRootPos by remember { mutableStateOf<Offset?>(null) }
     val segTextMeasurer = rememberTextMeasurer()
     val segDynamicBgCache = remember { DynamicTextBgLayoutCache() }
     val latestSelectionProvider by rememberUpdatedState(selectionProvider)
@@ -350,12 +357,14 @@ private fun DropCapInteractiveSegment(
         style = style,
         onTextLayout = { layout ->
             segLayout = layout
-            latestOnLayoutUpdated(layout, segRootPos)
+            segRootPos?.let { pos -> latestOnLayoutUpdated(layout, pos) }
         },
         modifier = modifier
             .onGloballyPositioned { coords ->
-                segRootPos = coords.positionInRoot()
-                segLayout?.let { latestOnLayoutUpdated(it, segRootPos) }
+                if (!coords.isAttached) return@onGloballyPositioned
+                val pos = coords.positionInRoot()
+                segRootPos = pos
+                segLayout?.let { latestOnLayoutUpdated(it, pos) }
             }
             .drawBehind {
                 val layout = segLayout ?: return@drawBehind
@@ -444,7 +453,8 @@ private fun DropCapInteractiveSegment(
                                             linkAnn.start.coerceIn(0, ann.length),
                                             linkAnn.end.coerceIn(0, ann.length)
                                         ).trim()
-                                        val linkAnchor = segRootPos + Offset((linkRect.left + linkRect.right) / 2f, linkRect.top)
+                                        val basePos = segRootPos ?: Offset.Zero
+                                        val linkAnchor = basePos + Offset((linkRect.left + linkRect.right) / 2f, linkRect.top)
                                         latestOnLinkClick(linkAnn.item, label, linkAnchor)
                                         return@awaitEachGesture
                                     }
@@ -453,9 +463,10 @@ private fun DropCapInteractiveSegment(
                                         val midIdx = (((hit.startOffset + hit.endOffset) / 2) + drawOffsetShift)
                                             .coerceIn(0, (ann.length - 1).coerceAtLeast(0))
                                         val hitBox = runCatching { layout.getBoundingBox(midIdx) }.getOrNull()
+                                        val basePos = segRootPos ?: Offset.Zero
                                         val hitAnchor = if (hitBox != null) {
-                                            segRootPos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top)
-                                        } else segRootPos + tapPos
+                                            basePos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top)
+                                        } else basePos + tapPos
                                         latestOnTapHighlight(hit.entity, hit.startOffset, hit.endOffset, fullRawText, hitAnchor)
                                         return@awaitEachGesture
                                     }
@@ -469,6 +480,7 @@ private fun DropCapInteractiveSegment(
 
                     val layout = segLayout ?: return@awaitEachGesture
                     if (fullRawText.isBlank()) return@awaitEachGesture
+                    val basePos = segRootPos ?: Offset.Zero
                     val segLen = latestText.length.coerceAtLeast(1)
                     val localChar = resolveCharIndexFromTouch(layout, downPos, segLen)
                     val rawIdx = (rawStartOffset + localChar).coerceIn(0, (fullRawText.length - 1).coerceAtLeast(0))
@@ -476,10 +488,15 @@ private fun DropCapInteractiveSegment(
                     val startBox = runCatching {
                         layout.getBoundingBox((wordStart - rawStartOffset).coerceIn(0, segLen - 1))
                     }.getOrNull()
+                    val endBox = runCatching {
+                        layout.getBoundingBox(((wordEnd - 1) - rawStartOffset).coerceIn(0, segLen - 1))
+                    }.getOrNull()
                     val anchor = if (startBox != null) {
-                        segRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top)
-                    } else segRootPos + downPos
+                        basePos + Offset((startBox.left + startBox.right) / 2f, startBox.top)
+                    } else basePos + downPos
+                    val anchorBottomY = (endBox ?: startBox)?.let { basePos.y + it.bottom }
 
+                    latestOnLongPressDragStateChange?.invoke(true, basePos + downPos)
                     val initialSel = ActiveInPlaceSelection(
                         blockIndex = blockIndex,
                         paragraphText = fullRawText,
@@ -488,12 +505,12 @@ private fun DropCapInteractiveSegment(
                         style = "HIGHLIGHT",
                         colorArgb = PRESET_HIGHLIGHT_COLORS.first(),
                         existingHighlight = null,
-                        anchorOffset = anchor
+                        anchorOffset = anchor,
+                        anchorBottomY = anchorBottomY
                     )
                     latestOnStartSelection(initialSel)
                     val dragAnchorStart = wordStart
                     val dragAnchorEnd = wordEnd
-                    latestOnLongPressDragStateChange?.invoke(true, segRootPos + downPos)
                     try {
                         while (true) {
                             val ev = awaitPointerEvent()
@@ -501,16 +518,23 @@ private fun DropCapInteractiveSegment(
                             if (!change.pressed) break
                             change.consume()
                             val curSel = latestSelectionProvider() ?: continue
-                            val rootTouch = segRootPos + change.position
+                            val curBasePos = segRootPos ?: basePos
+                            val rootTouch = curBasePos + change.position
                             latestOnLongPressDragStateChange?.invoke(true, rootTouch)
                             val hit = selectionRegistry?.resolveCharAtRootPos(rootTouch, blockIndex)
                             if (hit != null && selectionRegistry != null) {
+                                val targetSnapText = selectionRegistry.snapshot(hit.first)?.rawText
+                                val snappedFocusOff = if (!targetSnapText.isNullOrEmpty()) {
+                                    val (ws, we) = findWordBoundsAt(targetSnapText, hit.second)
+                                    val isBefore = hit.first < blockIndex || (hit.first == blockIndex && hit.second < dragAnchorStart)
+                                    if (isBefore) ws else we
+                                } else hit.second
                                 val updated = selectionRegistry.buildSelectionFromWordAnchor(
                                     anchorBlock = blockIndex,
                                     anchorWordStart = dragAnchorStart,
                                     anchorWordEnd = dragAnchorEnd,
                                     focusBlock = hit.first,
-                                    focusOffset = hit.second,
+                                    focusOffset = snappedFocusOff,
                                     base = curSel,
                                     allBlocks = latestAllBlocks,
                                     compiledReplaceRules = latestReplaceRules
@@ -518,8 +542,10 @@ private fun DropCapInteractiveSegment(
                                 latestOnUpdateSelection(updated)
                             } else {
                                 val curChar = resolveCharIndexFromTouch(layout, change.position, segLen)
-                                val curRaw = (rawStartOffset + curChar).coerceIn(0, fullRawText.length)
-                                val merged = mergeWordAnchorSelection(blockIndex, dragAnchorStart, dragAnchorEnd, blockIndex, curRaw)
+                                val curRaw = (rawStartOffset + curChar).coerceIn(0, (fullRawText.length - 1).coerceAtLeast(0))
+                                val (fwStart, fwEnd) = findWordBoundsAt(fullRawText, curRaw)
+                                val focusWordOff = if (curRaw < dragAnchorStart) fwStart else fwEnd
+                                val merged = mergeWordAnchorSelection(blockIndex, dragAnchorStart, dragAnchorEnd, blockIndex, focusWordOff)
                                 val newStart = merged.startOffset.coerceIn(0, fullRawText.length)
                                 val newEnd = merged.endOffset.coerceAtLeast((newStart + 1).coerceAtMost(fullRawText.length)).coerceAtMost(fullRawText.length)
                                 latestOnUpdateSelection(

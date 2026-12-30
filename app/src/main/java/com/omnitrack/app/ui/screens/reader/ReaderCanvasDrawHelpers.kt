@@ -340,6 +340,26 @@ internal fun scaleUnjustifiedHorizontalRange(
     return mappedLeft to mappedRight
 }
 
+/**
+ * Exact mathematical inverse of [scaleUnjustifiedHorizontalRange]: maps a touch x-coordinate on a
+ * justified line back into Android StaticLayout's unjustified coordinate space before calling
+ * `getOffsetForPosition` / `getBoundingBox`, keeping selection handles glued 1:1 to words.
+ */
+internal fun unscaleJustifiedHorizontalX(
+    touchX: Float,
+    unjustLineLeft: Float,
+    unjustLineRight: Float,
+    actualLineLeft: Float,
+    actualLineRight: Float
+): Float {
+    val actualSpan = actualLineRight - actualLineLeft
+    val unjustSpan = unjustLineRight - unjustLineLeft
+    if (actualSpan <= 1f || unjustSpan <= 1f) return touchX
+    if (actualSpan - unjustSpan <= 2.5f) return touchX
+    val frac = ((touchX - actualLineLeft) / actualSpan).coerceIn(0f, 1f)
+    return unjustLineLeft + frac * unjustSpan
+}
+
 internal fun DrawScope.drawHighlightsSelectionAndTts(
     layout: TextLayoutResult,
     textLength: Int,

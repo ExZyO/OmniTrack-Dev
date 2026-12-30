@@ -590,24 +590,50 @@ fun OmniReaderScreen(
         }
     }
 
+    val currentChapterBlockWeights = remember(currentChapter) {
+        currentChapter?.let { com.omnitrack.app.data.reader.ReaderProgressCalculator.computeBlockWeights(it.blocks) }
+            ?: IntArray(0)
+    }
+
     val overallProgressFraction by remember(
         session,
         currentChapter,
         currentChapterIndex,
-        listState.firstVisibleItemIndex,
+        currentChapterBlockWeights,
+        bookIndex,
         continuousLeadingOffset,
         readiumEnabled,
-        readiumState.progression
+        readiumState.chapterIndex,
+        readiumState.progression,
+        readiumState.liveChapterProgression
     ) {
         derivedStateOf {
+            val totalCh = session?.chapters?.size?.coerceAtLeast(1) ?: 1
+            val wordCounts = bookIndex?.chapterWordCounts
             if (readiumEnabled) {
-                readiumState.progression.coerceIn(0f, 1f)
+                val liveChFrac = readiumState.liveChapterProgression
+                    .takeIf { it.isFinite() && it >= 0.0 }
+                    ?.toFloat()
+                    ?: readiumState.controller.chapterProgression.toFloat()
+                com.omnitrack.app.data.reader.ReaderProgressCalculator.computeBookProgressFraction(
+                    chapterIndex = readiumState.chapterIndex,
+                    chapterFraction = liveChFrac,
+                    chapterWordCounts = wordCounts,
+                    totalChapters = totalCh,
+                    fallbackBookFraction = readiumState.progression.coerceIn(0f, 1f)
+                )
             } else {
-                val totalCh = session?.chapters?.size?.coerceAtLeast(1) ?: 1
-                val blocksCount = currentChapter?.blocks?.size?.coerceAtLeast(1) ?: 1
-                val activeBlk = (listState.firstVisibleItemIndex - continuousLeadingOffset).coerceIn(0, (blocksCount - 1).coerceAtLeast(0))
-                val chFrac = activeBlk.toFloat() / blocksCount.toFloat()
-                ((currentChapterIndex + chFrac) / totalCh.toFloat()).coerceIn(0f, 1f)
+                val chFrac = computeNativeLazyListChapterFraction(
+                    listState = listState,
+                    leadingOffset = continuousLeadingOffset,
+                    blockWeights = currentChapterBlockWeights
+                )
+                com.omnitrack.app.data.reader.ReaderProgressCalculator.computeBookProgressFraction(
+                    chapterIndex = currentChapterIndex,
+                    chapterFraction = chFrac,
+                    chapterWordCounts = wordCounts,
+                    totalChapters = totalCh
+                )
             }
         }
     }

@@ -36,6 +36,7 @@ import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import com.omnitrack.app.data.reader.EpubBookSession
 import com.omnitrack.app.data.reader.EpubTocNode
 import com.omnitrack.app.data.reader.ParsedChapterContent
+import com.omnitrack.app.data.reader.ReaderProgressCalculator
 import com.omnitrack.app.data.reader.tts.ReaderTtsController
 import com.omnitrack.app.data.reader.tts.ReaderTtsUiState
 import com.omnitrack.app.util.AppLogger
@@ -331,4 +332,55 @@ internal fun BoxScope.OmniReaderLoadErrorState(
             }
         }
     }
+}
+
+internal fun computeNativeLazyListChapterFraction(
+    listState: LazyListState,
+    leadingOffset: Int,
+    blockWeights: IntArray
+): Float {
+    if (blockWeights.isEmpty()) return 0f
+    val layoutInfo = listState.layoutInfo
+    val visibleItems = layoutInfo.visibleItemsInfo
+    val endExclusive = leadingOffset + blockWeights.size
+    var firstItem: androidx.compose.foundation.lazy.LazyListItemInfo? = null
+    var lastItem: androidx.compose.foundation.lazy.LazyListItemInfo? = null
+    for (i in visibleItems.indices) {
+        val item = visibleItems[i]
+        if (item.index in leadingOffset until endExclusive) {
+            if (firstItem == null) firstItem = item
+            lastItem = item
+        }
+    }
+    if (firstItem == null || lastItem == null) {
+        val fallbackBlk = (listState.firstVisibleItemIndex - leadingOffset).coerceIn(0, blockWeights.lastIndex)
+        return ReaderProgressCalculator.computeNativeChapterFraction(
+            blockWeights = blockWeights,
+            firstVisibleBlockIndex = fallbackBlk,
+            firstVisibleItemScrollOffsetPx = listState.firstVisibleItemScrollOffset.coerceAtLeast(0),
+            firstVisibleItemSizePx = 0,
+            lastVisibleBlockIndex = fallbackBlk,
+            lastVisibleItemVisiblePx = 0,
+            lastVisibleItemSizePx = 0,
+            canScrollForward = listState.canScrollForward
+        )
+    }
+    val viewportStart = layoutInfo.viewportStartOffset
+    val viewportEnd = layoutInfo.viewportEndOffset
+    val firstBlk = (firstItem.index - leadingOffset).coerceIn(0, blockWeights.lastIndex)
+    val lastBlk = (lastItem.index - leadingOffset).coerceIn(firstBlk, blockWeights.lastIndex)
+    val firstScrolledPx = (viewportStart - firstItem.offset).coerceIn(0, firstItem.size.coerceAtLeast(0))
+    val lastVisiblePx = (viewportEnd - lastItem.offset).coerceIn(0, lastItem.size.coerceAtLeast(0))
+    val atChapterBottom = (lastBlk >= blockWeights.lastIndex && (lastItem.offset + lastItem.size) <= viewportEnd + 4) ||
+        (!listState.canScrollForward && endExclusive >= layoutInfo.totalItemsCount)
+    return ReaderProgressCalculator.computeNativeChapterFraction(
+        blockWeights = blockWeights,
+        firstVisibleBlockIndex = firstBlk,
+        firstVisibleItemScrollOffsetPx = firstScrolledPx,
+        firstVisibleItemSizePx = firstItem.size,
+        lastVisibleBlockIndex = lastBlk,
+        lastVisibleItemVisiblePx = lastVisiblePx,
+        lastVisibleItemSizePx = lastItem.size,
+        canScrollForward = !atChapterBottom
+    )
 }

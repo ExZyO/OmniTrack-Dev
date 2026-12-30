@@ -228,7 +228,7 @@ fun ReaderChapterBlockItem(
                 }
             }
             var headingLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-            var headingRootPos by remember { mutableStateOf(Offset.Zero) }
+            var headingRootPos by remember { mutableStateOf<Offset?>(null) }
             val headingTextMeasurer = rememberTextMeasurer()
             val headingDynamicBgCache = remember { DynamicTextBgLayoutCache() }
             val latestHeadingSelectionProvider by rememberUpdatedState(selectionProvider)
@@ -268,16 +268,18 @@ fun ReaderChapterBlockItem(
                 ),
                 onTextLayout = { layout ->
                     headingLayout = layout
-                    selectionRegistry?.register(
-                        BlockLayoutSnapshot(
-                            blockIndex = blockIndex,
-                            layout = layout,
-                            rawText = headingText,
-                            offsetShift = 0,
-                            rootTopLeft = headingRootPos,
-                            rootBottom = headingRootPos.y + layout.size.height.toFloat()
+                    headingRootPos?.let { pos ->
+                        selectionRegistry?.register(
+                            BlockLayoutSnapshot(
+                                blockIndex = blockIndex,
+                                layout = layout,
+                                rawText = headingText,
+                                offsetShift = 0,
+                                rootTopLeft = pos,
+                                rootBottom = pos.y + layout.size.height.toFloat()
+                            )
                         )
-                    )
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -309,7 +311,9 @@ fun ReaderChapterBlockItem(
                         else Modifier
                     )
                     .onGloballyPositioned { coords ->
-                        headingRootPos = coords.positionInRoot()
+                        if (!coords.isAttached) return@onGloballyPositioned
+                        val pos = coords.positionInRoot()
+                        headingRootPos = pos
                         headingLayout?.let { layout ->
                             selectionRegistry?.register(
                                 BlockLayoutSnapshot(
@@ -317,8 +321,8 @@ fun ReaderChapterBlockItem(
                                     layout = layout,
                                     rawText = headingText,
                                     offsetShift = 0,
-                                    rootTopLeft = headingRootPos,
-                                    rootBottom = headingRootPos.y + layout.size.height.toFloat()
+                                    rootTopLeft = pos,
+                                    rootBottom = pos.y + layout.size.height.toFloat()
                                 )
                             )
                         }
@@ -409,7 +413,7 @@ fun ReaderChapterBlockItem(
                                                     annRange.start.coerceIn(0, ann.length),
                                                     annRange.end.coerceIn(0, ann.length)
                                                 ).trim()
-                                                val anchor = headingRootPos + Offset((rect.left + rect.right) / 2f, rect.top)
+                                                val anchor = (headingRootPos ?: Offset.Zero) + Offset((rect.left + rect.right) / 2f, rect.top)
                                                 latestHeadingOnLinkClick(annRange.item, label, anchor)
                                                 return@awaitEachGesture
                                             }
@@ -418,9 +422,10 @@ fun ReaderChapterBlockItem(
                                                 val midIdx = ((hitHl.startOffset + hitHl.endOffset) / 2)
                                                     .coerceIn(0, (ann.length - 1).coerceAtLeast(0))
                                                 val hitBox = runCatching { l.getBoundingBox(midIdx) }.getOrNull()
+                                                val basePos = headingRootPos ?: Offset.Zero
                                                 val hitAnchor = if (hitBox != null) {
-                                                    headingRootPos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top)
-                                                } else headingRootPos + tapPos
+                                                    basePos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top)
+                                                } else basePos + tapPos
                                                 latestHeadingOnTapHl(hitHl.entity, hitHl.startOffset, hitHl.endOffset, headingText, hitAnchor)
                                                 return@awaitEachGesture
                                             }
@@ -434,14 +439,18 @@ fun ReaderChapterBlockItem(
 
                             val l = headingLayout ?: return@awaitEachGesture
                             if (headingText.isBlank()) return@awaitEachGesture
+                            val basePos = headingRootPos ?: Offset.Zero
                             val annLen = latestHeadingAnnotated.length.coerceAtLeast(1)
                             val charIdx = resolveCharIndexFromTouch(l, downPos, annLen)
                                 .coerceIn(0, (headingText.length - 1).coerceAtLeast(0))
                             val (wordStart, wordEnd) = findWordBoundsAt(headingText, charIdx)
                             val startBox = runCatching { l.getBoundingBox(wordStart.coerceIn(0, annLen - 1)) }.getOrNull()
+                            val endBox = runCatching { l.getBoundingBox((wordEnd - 1).coerceIn(0, annLen - 1)) }.getOrNull()
                             val anchor = if (startBox != null) {
-                                headingRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top)
-                            } else headingRootPos + downPos
+                                basePos + Offset((startBox.left + startBox.right) / 2f, startBox.top)
+                            } else basePos + downPos
+                            val anchorBottomY = (endBox ?: startBox)?.let { basePos.y + it.bottom }
+                            latestHeadingOnLongPressDrag?.invoke(true, basePos + downPos)
                             latestHeadingOnStartSel(
                                 ActiveInPlaceSelection(
                                     blockIndex = blockIndex,
@@ -451,12 +460,12 @@ fun ReaderChapterBlockItem(
                                     style = "HIGHLIGHT",
                                     colorArgb = PRESET_HIGHLIGHT_COLORS.first(),
                                     existingHighlight = null,
-                                    anchorOffset = anchor
+                                    anchorOffset = anchor,
+                                    anchorBottomY = anchorBottomY
                                 )
                             )
                             val dragAnchorStart = wordStart
                             val dragAnchorEnd = wordEnd
-                            latestHeadingOnLongPressDrag?.invoke(true, headingRootPos + downPos)
                             try {
                                 while (true) {
                                     val ev = awaitPointerEvent()
@@ -464,34 +473,44 @@ fun ReaderChapterBlockItem(
                                     if (!change.pressed) break
                                     change.consume()
                                     val curSel = latestHeadingSelectionProvider() ?: continue
-                                    val rootTouch = headingRootPos + change.position
+                                    val curBasePos = headingRootPos ?: basePos
+                                    val rootTouch = curBasePos + change.position
                                     latestHeadingOnLongPressDrag?.invoke(true, rootTouch)
                                     val crossHit = selectionRegistry?.resolveCharAtRootPos(rootTouch, blockIndex)
                                     if (crossHit != null && crossHit.first != blockIndex && selectionRegistry != null) {
+                                        val targetSnapText = selectionRegistry.snapshot(crossHit.first)?.rawText
+                                        val snappedFocusOff = if (!targetSnapText.isNullOrEmpty()) {
+                                            val (ws, we) = findWordBoundsAt(targetSnapText, crossHit.second)
+                                            if (crossHit.first > blockIndex) we else ws
+                                        } else crossHit.second
                                         latestHeadingOnUpdateSel(
                                             selectionRegistry.buildSelectionFromWordAnchor(
                                                 anchorBlock = blockIndex,
                                                 anchorWordStart = dragAnchorStart,
                                                 anchorWordEnd = dragAnchorEnd,
                                                 focusBlock = crossHit.first,
-                                                focusOffset = crossHit.second,
+                                                focusOffset = snappedFocusOff,
                                                 base = curSel,
                                                 allBlocks = latestHeadingAllBlocks,
                                                 compiledReplaceRules = latestHeadingReplaceRules
                                             )
                                         )
                                     } else {
-                                        val curChar = resolveCharIndexFromTouch(l, change.position, annLen).coerceIn(0, headingText.length)
-                                        val merged = mergeWordAnchorSelection(blockIndex, dragAnchorStart, dragAnchorEnd, blockIndex, curChar)
+                                        val curChar = resolveCharIndexFromTouch(l, change.position, annLen).coerceIn(0, (headingText.length - 1).coerceAtLeast(0))
+                                        val (fwStart, fwEnd) = findWordBoundsAt(headingText, curChar)
+                                        val focusWordOff = if (curChar < dragAnchorStart) fwStart else fwEnd
+                                        val merged = mergeWordAnchorSelection(blockIndex, dragAnchorStart, dragAnchorEnd, blockIndex, focusWordOff)
                                         val newStart = merged.startOffset.coerceIn(0, headingText.length)
                                         val newEnd = merged.endOffset.coerceAtLeast((newStart + 1).coerceAtMost(headingText.length)).coerceAtMost(headingText.length)
                                         if (curSel.blockIndex != blockIndex || curSel.endBlockIndex != blockIndex ||
                                             newStart != curSel.startOffset || newEnd != curSel.endOffset
                                         ) {
                                             val newBox = runCatching { l.getBoundingBox(newStart.coerceIn(0, annLen - 1)) }.getOrNull()
+                                            val newEndBox = runCatching { l.getBoundingBox((newEnd - 1).coerceIn(0, annLen - 1)) }.getOrNull()
                                             val newAnchor = if (newBox != null) {
-                                                headingRootPos + Offset((newBox.left + newBox.right) / 2f, newBox.top)
+                                                curBasePos + Offset((newBox.left + newBox.right) / 2f, newBox.top)
                                             } else curSel.anchorOffset
+                                            val newBotY = (newEndBox ?: newBox)?.let { curBasePos.y + it.bottom } ?: curSel.anchorBottomY
                                             latestHeadingOnUpdateSel(
                                                 curSel.copy(
                                                     blockIndex = blockIndex,
@@ -501,7 +520,8 @@ fun ReaderChapterBlockItem(
                                                     endBlockIndex = blockIndex,
                                                     endBlockOffset = newEnd,
                                                     multiParagraphText = null,
-                                                    anchorOffset = newAnchor
+                                                    anchorOffset = newAnchor,
+                                                    anchorBottomY = newBotY
                                                 )
                                             )
                                         }
@@ -655,7 +675,7 @@ fun ReaderChapterBlockItem(
             )
 
             var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-            var textRootPos by remember { mutableStateOf(Offset.Zero) }
+            var textRootPos by remember { mutableStateOf<Offset?>(null) }
             val paraTextMeasurer = rememberTextMeasurer()
             val paraDynamicBgCache = remember { DynamicTextBgLayoutCache() }
             val latestSelectionProvider by rememberUpdatedState(selectionProvider)
@@ -829,21 +849,25 @@ fun ReaderChapterBlockItem(
                     style = paragraphStyle,
                     onTextLayout = { layout ->
                         textLayoutResult = layout
-                        selectionRegistry?.register(
-                            BlockLayoutSnapshot(
-                                blockIndex = blockIndex,
-                                layout = layout,
-                                rawText = effectiveBlock.text,
-                                offsetShift = offsetShift,
-                                rootTopLeft = textRootPos,
-                                rootBottom = textRootPos.y + layout.size.height.toFloat()
+                        textRootPos?.let { pos ->
+                            selectionRegistry?.register(
+                                BlockLayoutSnapshot(
+                                    blockIndex = blockIndex,
+                                    layout = layout,
+                                    rawText = effectiveBlock.text,
+                                    offsetShift = offsetShift,
+                                    rootTopLeft = pos,
+                                    rootBottom = pos.y + layout.size.height.toFloat()
+                                )
                             )
-                        )
+                        }
                     },
                     modifier = Modifier
                         .fillMaxWidth()
                         .onGloballyPositioned { coords ->
-                            textRootPos = coords.positionInRoot()
+                            if (!coords.isAttached) return@onGloballyPositioned
+                            val pos = coords.positionInRoot()
+                            textRootPos = pos
                             val layout = textLayoutResult
                             if (layout != null) {
                                 selectionRegistry?.register(
@@ -852,8 +876,8 @@ fun ReaderChapterBlockItem(
                                         layout = layout,
                                         rawText = effectiveBlock.text,
                                         offsetShift = offsetShift,
-                                        rootTopLeft = textRootPos,
-                                        rootBottom = textRootPos.y + layout.size.height.toFloat()
+                                        rootTopLeft = pos,
+                                        rootBottom = pos.y + layout.size.height.toFloat()
                                     )
                                 )
                             }
@@ -963,7 +987,8 @@ fun ReaderChapterBlockItem(
                                                         linkAnn.start.coerceIn(0, ann.length),
                                                         linkAnn.end.coerceIn(0, ann.length)
                                                     ).trim()
-                                                    val linkAnchor = textRootPos + Offset((linkRect.left + linkRect.right) / 2f, linkRect.top)
+                                                    val basePos = textRootPos ?: Offset.Zero
+                                                    val linkAnchor = basePos + Offset((linkRect.left + linkRect.right) / 2f, linkRect.top)
                                                     latestOnLinkClick(linkAnn.item, label, linkAnchor)
                                                     return@awaitEachGesture
                                                 }
@@ -972,9 +997,10 @@ fun ReaderChapterBlockItem(
                                                     val midIdx = (((hit.startOffset + hit.endOffset) / 2) + offsetShift)
                                                         .coerceIn(0, (ann.length - 1).coerceAtLeast(0))
                                                     val hitBox = runCatching { layout.getBoundingBox(midIdx) }.getOrNull()
+                                                    val basePos = textRootPos ?: Offset.Zero
                                                     val hitAnchor = if (hitBox != null) {
-                                                        textRootPos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top)
-                                                    } else textRootPos + tapPos
+                                                        basePos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top)
+                                                    } else basePos + tapPos
                                                     latestOnTapHighlight(hit.entity, hit.startOffset, hit.endOffset, effectiveBlock.text, hitAnchor)
                                                     return@awaitEachGesture
                                                 }
@@ -989,6 +1015,7 @@ fun ReaderChapterBlockItem(
                                 // Long-press fired! Select word at finger (even inside an existing highlight for independent sub-selection & color layering!)
                                 val layout = textLayoutResult ?: return@awaitEachGesture
                                 if (effectiveBlock.text.isBlank()) return@awaitEachGesture
+                                val basePos = textRootPos ?: Offset.Zero
                                 val annLen = latestAnnotated.length.coerceAtLeast(1)
                                 val startChar = resolveCharIndexFromTouch(layout, downPos, annLen)
                                 val rawIdx = (startChar - offsetShift).coerceIn(0, (effectiveBlock.text.length - 1).coerceAtLeast(0))
@@ -996,11 +1023,17 @@ fun ReaderChapterBlockItem(
                                 val startBox = runCatching {
                                     layout.getBoundingBox((wordStart + offsetShift).coerceIn(0, annLen - 1))
                                 }.getOrNull()
+                                val endBox = runCatching {
+                                    layout.getBoundingBox(((wordEnd - 1) + offsetShift).coerceIn(0, annLen - 1))
+                                }.getOrNull()
                                 val anchor = if (startBox != null) {
-                                    textRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top)
+                                    basePos + Offset((startBox.left + startBox.right) / 2f, startBox.top)
                                 } else {
-                                    textRootPos + downPos
+                                    basePos + downPos
                                 }
+                                val anchorBottomY = (endBox ?: startBox)?.let { basePos.y + it.bottom }
+                                // Mark dragging BEFORE publishing initial selection so toolbar never flashes for 1 frame!
+                                latestOnLongPressDragStateChange?.invoke(true, basePos + downPos)
                                 val initialSel = ActiveInPlaceSelection(
                                     blockIndex = blockIndex,
                                     paragraphText = effectiveBlock.text,
@@ -1009,14 +1042,14 @@ fun ReaderChapterBlockItem(
                                     style = "HIGHLIGHT",
                                     colorArgb = PRESET_HIGHLIGHT_COLORS.first(),
                                     existingHighlight = null,
-                                    anchorOffset = anchor
+                                    anchorOffset = anchor,
+                                    anchorBottomY = anchorBottomY
                                 )
                                 latestOnStartSelection(initialSel)
                                 val dragAnchorStart = wordStart
                                 val dragAnchorEnd = wordEnd
 
-                                // Track smooth multi-paragraph expansion while finger stays down
-                                latestOnLongPressDragStateChange?.invoke(true, textRootPos + downPos)
+                                // Track smooth word-by-word multi-paragraph expansion while finger stays down
                                 try {
                                     while (true) {
                                         val ev = awaitPointerEvent()
@@ -1024,16 +1057,22 @@ fun ReaderChapterBlockItem(
                                         if (!change.pressed) break
                                         change.consume()
                                         val curSel = latestSelectionProvider() ?: continue
-                                        val rootTouch = textRootPos + change.position
+                                        val curBasePos = textRootPos ?: basePos
+                                        val rootTouch = curBasePos + change.position
                                         latestOnLongPressDragStateChange?.invoke(true, rootTouch)
                                         val crossHit = selectionRegistry?.resolveCharAtRootPos(rootTouch, blockIndex)
                                         if (crossHit != null && crossHit.first != blockIndex && selectionRegistry != null) {
+                                            val targetSnapText = selectionRegistry.snapshot(crossHit.first)?.rawText
+                                            val snappedFocusOff = if (!targetSnapText.isNullOrEmpty()) {
+                                                val (ws, we) = findWordBoundsAt(targetSnapText, crossHit.second)
+                                                if (crossHit.first > blockIndex) we else ws
+                                            } else crossHit.second
                                             val updated = selectionRegistry.buildSelectionFromWordAnchor(
                                                 anchorBlock = blockIndex,
                                                 anchorWordStart = dragAnchorStart,
                                                 anchorWordEnd = dragAnchorEnd,
                                                 focusBlock = crossHit.first,
-                                                focusOffset = crossHit.second,
+                                                focusOffset = snappedFocusOff,
                                                 base = curSel,
                                                 allBlocks = latestAllBlocks,
                                                 compiledReplaceRules = latestReplaceRules
@@ -1041,8 +1080,10 @@ fun ReaderChapterBlockItem(
                                             latestOnUpdateSelection(updated)
                                         } else {
                                             val curChar = resolveCharIndexFromTouch(layout, change.position, annLen)
-                                            val curRaw = (curChar - offsetShift).coerceIn(0, effectiveBlock.text.length)
-                                            val merged = mergeWordAnchorSelection(blockIndex, dragAnchorStart, dragAnchorEnd, blockIndex, curRaw)
+                                            val curRaw = (curChar - offsetShift).coerceIn(0, (effectiveBlock.text.length - 1).coerceAtLeast(0))
+                                            val (fwStart, fwEnd) = findWordBoundsAt(effectiveBlock.text, curRaw)
+                                            val focusWordOff = if (curRaw < dragAnchorStart) fwStart else fwEnd
+                                            val merged = mergeWordAnchorSelection(blockIndex, dragAnchorStart, dragAnchorEnd, blockIndex, focusWordOff)
                                             val newStart = merged.startOffset.coerceIn(0, effectiveBlock.text.length)
                                             val newEnd = merged.endOffset.coerceAtLeast((newStart + 1).coerceAtMost(effectiveBlock.text.length)).coerceAtMost(effectiveBlock.text.length)
                                             if (curSel.blockIndex != blockIndex || curSel.endBlockIndex != blockIndex ||
@@ -1051,9 +1092,13 @@ fun ReaderChapterBlockItem(
                                                 val newBox = runCatching {
                                                     layout.getBoundingBox((newStart + offsetShift).coerceIn(0, annLen - 1))
                                                 }.getOrNull()
+                                                val newEndBox = runCatching {
+                                                    layout.getBoundingBox(((newEnd - 1) + offsetShift).coerceIn(0, annLen - 1))
+                                                }.getOrNull()
                                                 val newAnchor = if (newBox != null) {
-                                                    textRootPos + Offset((newBox.left + newBox.right) / 2f, newBox.top)
+                                                    curBasePos + Offset((newBox.left + newBox.right) / 2f, newBox.top)
                                                 } else curSel.anchorOffset
+                                                val newBotY = (newEndBox ?: newBox)?.let { curBasePos.y + it.bottom } ?: curSel.anchorBottomY
                                                 latestOnUpdateSelection(
                                                     curSel.copy(
                                                         blockIndex = blockIndex,
@@ -1063,7 +1108,8 @@ fun ReaderChapterBlockItem(
                                                         endBlockIndex = blockIndex,
                                                         endBlockOffset = newEnd,
                                                         multiParagraphText = null,
-                                                        anchorOffset = newAnchor
+                                                        anchorOffset = newAnchor,
+                                                        anchorBottomY = newBotY
                                                     )
                                                 )
                                             }

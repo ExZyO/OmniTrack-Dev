@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +24,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -56,8 +59,13 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -293,9 +301,12 @@ fun ReaderSelectionToolbar(
         val maxY = (screenHeightPx - toolbarHeightPx - marginBottomPx).coerceAtLeast(marginTopPx)
         val fitsAbove = anchorY - toolbarHeightPx - topGapPx >= marginTopPx
         val fitsBelow = anchorBottom + bottomGapPx + toolbarHeightPx <= screenHeightPx - marginBottomPx
+        val spaceAbove = (anchorY - marginTopPx).coerceAtLeast(0f)
+        val spaceBelow = (screenHeightPx - marginBottomPx - anchorBottom).coerceAtLeast(0f)
         val yPx = when {
             fitsAbove -> (anchorY - toolbarHeightPx - topGapPx).coerceIn(marginTopPx, maxY)
             fitsBelow -> (anchorBottom + bottomGapPx).coerceIn(marginTopPx, maxY)
+            spaceBelow > spaceAbove -> maxY
             else -> marginTopPx
         }
 
@@ -591,7 +602,10 @@ fun ReaderNoteEditorDialog(
         textContentColor = Color.White,
         title = { Text("Note", fontWeight = FontWeight.SemiBold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     text = selectedSlice.take(140),
                     color = Color.White.copy(alpha = 0.82f),
@@ -947,6 +961,23 @@ fun ReaderNotePopupCard(
     val noteBg = Color(0xFFF3E58D)
     val noteInk = Color(0xFF141414)
     val density = LocalDensity.current
+    val bodyScrollState = rememberScrollState()
+    // Consume all leftover scroll & fling deltas inside the card so scrolling a long note
+    // (or hitting its top/bottom edge) NEVER scrolls the book underneath or triggers auto-dismiss!
+    val consumeCardNestedScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset = available
+
+            override suspend fun onPostFling(
+                consumed: Velocity,
+                available: Velocity
+            ): Velocity = available
+        }
+    }
     var cardHeightPx by remember { mutableIntStateOf(with(density) { 120.dp.roundToPx() }) }
     var cardBoundsY by remember { mutableStateOf(0f..0f) }
 
@@ -955,6 +986,9 @@ fun ReaderNotePopupCard(
     ) {
         val screenWidthPx = with(density) { maxWidth.toPx() }
         val screenHeightPx = with(density) { maxHeight.toPx() }
+        val maxCardHeightDp = (maxHeight * 0.46f)
+            .coerceIn(160.dp, 340.dp)
+            .coerceAtMost((maxHeight - 96.dp).coerceAtLeast(136.dp))
         val sidePadPx = with(density) { 16.dp.toPx() }
         val caretW = with(density) { 16.dp.toPx() }
         val caretH = with(density) { 9.dp.toPx() }
@@ -1009,12 +1043,12 @@ fun ReaderNotePopupCard(
                 shadowElevation = 12.dp,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = maxCardHeightDp)
+                    .nestedScroll(consumeCardNestedScroll)
+                    .pointerInput(highlight.id) {
+                        detectDragGestures { change, _ -> change.consume() }
+                    }
                     .onSizeChanged { if (it.height > 0) cardHeightPx = it.height }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onEdit
-                    )
             ) {
                 Column(
                     modifier = Modifier
@@ -1030,50 +1064,86 @@ fun ReaderNotePopupCard(
                         )
                         Spacer(Modifier.height(4.dp))
                     }
-                    Text(
-                        text = highlight.noteText?.takeIf { it.isNotBlank() } ?: highlight.selectedText,
-                        color = noteInk,
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
-                        fontFamily = FontFamily.Serif
-                    )
-                    val imgPath = highlight.imagePath
-                    if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
-                        Spacer(Modifier.height(8.dp))
-                        Box(
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                    ) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 120.dp, max = 220.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color.Black.copy(alpha = 0.25f))
-                                .clickable { onOpenImage(imgPath) }
-                        ) {
-                            AsyncImage(
-                                model = File(imgPath),
-                                contentDescription = "Note image",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 120.dp, max = 220.dp)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(6.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color.Black.copy(alpha = 0.65f))
-                                    .padding(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Fullscreen,
-                                    contentDescription = "View full screen",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
+                                .verticalScroll(bodyScrollState)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onEdit
                                 )
+                        ) {
+                            Text(
+                                text = highlight.noteText?.takeIf { it.isNotBlank() } ?: highlight.selectedText,
+                                color = noteInk,
+                                fontSize = 15.sp,
+                                lineHeight = 22.sp,
+                                fontFamily = FontFamily.Serif
+                            )
+                            val imgPath = highlight.imagePath
+                            if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
+                                Spacer(Modifier.height(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 100.dp, max = 180.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.Black.copy(alpha = 0.25f))
+                                        .clickable { onOpenImage(imgPath) }
+                                ) {
+                                    AsyncImage(
+                                        model = File(imgPath),
+                                        contentDescription = "Note image",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 100.dp, max = 180.dp)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(6.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color.Black.copy(alpha = 0.65f))
+                                            .padding(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Fullscreen,
+                                            contentDescription = "View full screen",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
+                        if (bodyScrollState.canScrollForward) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(22.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(Color.Transparent, noteBg)
+                                        )
+                                    )
+                            )
+                        }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    if (bodyScrollState.maxValue > 0) {
+                        Spacer(Modifier.height(6.dp))
+                        HorizontalDivider(color = noteInk.copy(alpha = 0.14f))
+                        Spacer(Modifier.height(4.dp))
+                    } else {
+                        Spacer(Modifier.height(8.dp))
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,

@@ -443,11 +443,21 @@ internal fun buildOmniTrackDecorationTemplates(isDarkCanvas: Boolean = true): Ht
             display: none !important;
         }
         .ot-hl-pill {
-            box-sizing: content-box;
-            border-radius: 5px;
-            padding: 0 2.5px;
-            margin: 0 0 0 -2.5px;
+            box-sizing: border-box !important;
+            background-color: transparent !important;
             mix-blend-mode: $pillBlendMode !important;
+        }
+        .ot-hl-pill::before {
+            content: "";
+            position: absolute;
+            left: -2px;
+            right: -2px;
+            top: max(2.5px, 11%);
+            bottom: max(2.5px, 11%);
+            border-radius: 5px;
+            background-color: var(--ot-pill-bg, transparent) !important;
+            border-bottom: var(--ot-pill-bb, none) !important;
+            pointer-events: none;
         }
         .ot-hl-line {
             box-sizing: border-box;
@@ -493,19 +503,19 @@ internal fun buildOmniTrackDecorationTemplates(isDarkCanvas: Boolean = true): Ht
                     append("border-bottom:2px solid #F3E68F !important;")
                 }
                 "HIGHLIGHT", "SOLID" -> {
-                    append("background-color:")
+                    append("--ot-pill-bg:")
                         .append(pillBgFor(customAlpha))
-                        .append(" !important;")
+                        .append(";")
                     when {
                         customBorderBottom.isNotBlank() ->
-                            append("border-bottom:2.5px solid ").append(customBorderBottom).append(" !important;")
+                            append("--ot-pill-bb:2.5px solid ").append(customBorderBottom).append(";")
                         hasNote ->
-                            append("border-bottom:2px solid #F3E68F !important;")
+                            append("--ot-pill-bb:2px solid #F3E68F;")
                     }
                 }
                 "STRIKE" -> {
                     if (hasNote) {
-                        append("background-color:").append(pillBgFor(0.30)).append(" !important;")
+                        append("--ot-pill-bg:").append(pillBgFor(0.30)).append(";")
                     }
                     append("background-image:linear-gradient(to bottom,transparent 45%,")
                         .append(solidCss).append(" 45%,")
@@ -513,12 +523,12 @@ internal fun buildOmniTrackDecorationTemplates(isDarkCanvas: Boolean = true): Ht
                     append("background-repeat:no-repeat !important;")
                     append("background-size:100% 100% !important;")
                     if (hasNote) {
-                        append("border-bottom:2px solid #F3E68F !important;")
+                        append("--ot-pill-bb:2px solid #F3E68F;")
                     }
                 }
                 "WAVY" -> {
                     if (hasNote) {
-                        append("background-color:").append(pillBgFor(0.30)).append(" !important;")
+                        append("--ot-pill-bg:").append(pillBgFor(0.30)).append(";")
                     }
                     append("background-image:")
                         .append(ReadiumParityLogic.wavyUnderlineDataUri(if (hasNote) NOTE_UNDERLINE_YELLOW_ARGB else normalizedTint))
@@ -529,8 +539,8 @@ internal fun buildOmniTrackDecorationTemplates(isDarkCanvas: Boolean = true): Ht
                 }
                 else -> {
                     if (hasNote) {
-                        append("background-color:").append(pillBgFor(0.30)).append(" !important;")
-                        append("border-bottom:2px solid #F3E68F !important;")
+                        append("--ot-pill-bg:").append(pillBgFor(0.30)).append(";")
+                        append("--ot-pill-bb:2px solid #F3E68F;")
                     } else {
                         append("background-image:linear-gradient(to top,")
                             .append(solidCss).append(" 0,")
