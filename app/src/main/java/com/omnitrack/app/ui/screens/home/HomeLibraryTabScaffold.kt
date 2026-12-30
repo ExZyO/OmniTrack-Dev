@@ -374,7 +374,17 @@ internal fun LibraryTabScaffoldContent(
         buildList<Pair<String, () -> Unit>> {
             when (activeMediaTabType) {
                 MediaType.MANGA -> {
-                    if (libFilters.selectedMangaSubtype != "ALL") add(libFilters.selectedMangaSubtype.lowercase().replaceFirstChar { it.uppercase() } to { libFilters.selectedMangaSubtype = "ALL" })
+                    if (libFilters.selectedMangaSubtype != "ALL") {
+                        val activeSubtypes = libFilters.selectedMangaSubtype.split(",")
+                            .map { it.trim().uppercase() }
+                            .filter { it.isNotEmpty() && it != "ALL" }
+                        activeSubtypes.forEach { stKey ->
+                            add(stKey.lowercase().replaceFirstChar { it.uppercase() } to {
+                                val remaining = activeSubtypes.filter { it != stKey }
+                                libFilters.selectedMangaSubtype = if (remaining.isEmpty()) "ALL" else remaining.joinToString(",")
+                            })
+                        }
+                    }
                 }
                 MediaType.NOVEL -> {
                     if (!activeNovelTabSplit && libFilters.selectedNovelSubtype != "ALL") {
@@ -422,7 +432,17 @@ internal fun LibraryTabScaffoldContent(
                     if (libFilters.fanficTagFilter.isNotBlank()) add("#${libFilters.fanficTagFilter.trim()}" to { libFilters.fanficTagFilter = "" })
                 }
                 else -> {
-                    if (libFilters.selectedMangaSubtype != "ALL") add("Manga: ${libFilters.selectedMangaSubtype.lowercase().replaceFirstChar { it.uppercase() }}" to { libFilters.selectedMangaSubtype = "ALL" })
+                    if (libFilters.selectedMangaSubtype != "ALL") {
+                        val activeSubtypes = libFilters.selectedMangaSubtype.split(",")
+                            .map { it.trim().uppercase() }
+                            .filter { it.isNotEmpty() && it != "ALL" }
+                        activeSubtypes.forEach { stKey ->
+                            add("Manga: ${stKey.lowercase().replaceFirstChar { it.uppercase() }}" to {
+                                val remaining = activeSubtypes.filter { it != stKey }
+                                libFilters.selectedMangaSubtype = if (remaining.isEmpty()) "ALL" else remaining.joinToString(",")
+                            })
+                        }
+                    }
                     if (libFilters.selectedNovelSubtype != "ALL") add((if (libFilters.selectedNovelSubtype == "LIGHT_NOVEL") "Novel: Light" else "Novel: Web") to { libFilters.selectedNovelSubtype = "ALL" })
                     if (libFilters.selectedVnOriginSubtype != "ALL") add("VN: ${libFilters.selectedVnOriginSubtype}" to { libFilters.selectedVnOriginSubtype = "ALL" })
                     if (libFilters.selectedVnLengthSubtype != "ALL") add("VN: ${libFilters.selectedVnLengthSubtype}" to { libFilters.selectedVnLengthSubtype = "ALL" })
@@ -517,12 +537,28 @@ internal fun LibraryTabScaffoldContent(
                     if (q.isNotEmpty()) nameMatch || hasMatch else hasMatch || (isAllTab && !hasAny)
                 }.map { it.id }.toSet()
             }
-            val memberMediaIds = remember(allLibraryGroupMemberships) {
-                allLibraryGroupMemberships.map { it.mediaId }.toSet()
+            val visibleGroupMemberIds = remember(topLevelGroupIdsInTab, allLibraryGroups, allLibraryGroupMemberships) {
+                if (topLevelGroupIdsInTab.isEmpty()) emptySet() else {
+                    val childrenByParent = allLibraryGroups.groupBy { it.parentGroupId }
+                    val membersByGroup = allLibraryGroupMemberships.groupBy { it.groupId }
+                    val visited = HashSet<Long>()
+                    val queue = ArrayDeque<Long>()
+                    topLevelGroupIdsInTab.forEach { queue.add(it) }
+                    val ids = HashSet<Long>()
+                    while (queue.isNotEmpty()) {
+                        val gid = queue.removeFirst()
+                        if (!visited.add(gid)) continue
+                        membersByGroup[gid].orEmpty().forEach { ids.add(it.mediaId) }
+                        childrenByParent[gid].orEmpty().forEach { child ->
+                            if (child.id !in visited) queue.add(child.id)
+                        }
+                    }
+                    ids
+                }
             }
             val looseItemIdsInTab = remember(
                 activeTabFilteredItems,
-                memberMediaIds,
+                visibleGroupMemberIds,
                 modalState.debouncedSearchQuery,
                 activeTabEffectiveSettings.filterGroupsOnly,
                 hideGroupsFlat
@@ -531,14 +567,85 @@ internal fun LibraryTabScaffoldContent(
                     activeTabEffectiveSettings.filterGroupsOnly -> emptySet()
                     hideGroupsFlat -> activeTabFilteredItems.map { it.id }.toSet()
                     modalState.debouncedSearchQuery.isNotBlank() -> activeTabFilteredItems.map { it.id }.toSet()
-                    else -> activeTabFilteredItems.filter { it.id !in memberMediaIds }.map { it.id }.toSet()
+                    else -> activeTabFilteredItems.filter { it.id !in visibleGroupMemberIds }.map { it.id }.toSet()
+                }
+            }
+            val uncollapsedItemIdsInTab = remember(
+                activeTabEffectiveSettings.groupAnimeSeasonsInLibrary,
+                activeTab,
+                uiState.allMediaSummaries,
+                activeTabEffectiveStatus,
+                modalState.debouncedSearchQuery,
+                activeTabEffectiveSettings,
+                categoryAssignments,
+                fanficNsfwMode,
+                libFilters.selectedMangaSubtype,
+                libFilters.selectedNovelSubtype,
+                libFilters.selectedVnOriginSubtype,
+                libFilters.selectedVnLengthSubtype,
+                libFilters.selectedGamePlatform,
+                libFilters.selectedGameCompletion,
+                libFilters.selectedBookFormat,
+                libFilters.selectedBookCategory,
+                combineBooksAndNovels,
+                libFilters.selectedComicPublisher,
+                libFilters.selectedComicFormat,
+                libFilters.selectedFanficSites,
+                libFilters.selectedFanficRating,
+                libFilters.selectedFanficStatus,
+                libFilters.selectedFanficMinWords,
+                libFilters.fanficCrossoverOnly,
+                libFilters.fanficTagFilter,
+                visibleGroupMemberIds,
+                hideGroupsFlat
+            ) {
+                if (!activeTabEffectiveSettings.groupAnimeSeasonsInLibrary || activeTab == null) {
+                    emptySet()
+                } else {
+                    val flat = computeLibraryTabItems(
+                        allSummaries = uiState.allMediaSummaries,
+                        tab = activeTab,
+                        selectedStatus = activeTabEffectiveStatus,
+                        searchQuery = modalState.debouncedSearchQuery,
+                        libSettings = activeTabEffectiveSettings.copy(groupAnimeSeasonsInLibrary = false),
+                        categoryAssignments = categoryAssignments,
+                        fanficNsfwMode = fanficNsfwMode,
+                        selectedMangaSubtype = libFilters.selectedMangaSubtype,
+                        selectedNovelSubtype = libFilters.selectedNovelSubtype,
+                        selectedVnOriginSubtype = libFilters.selectedVnOriginSubtype,
+                        selectedVnLengthSubtype = libFilters.selectedVnLengthSubtype,
+                        selectedGamePlatform = libFilters.selectedGamePlatform,
+                        selectedGameCompletion = libFilters.selectedGameCompletion,
+                        selectedBookFormat = libFilters.selectedBookFormat,
+                        selectedBookCategory = libFilters.selectedBookCategory,
+                        combineBooksAndNovels = combineBooksAndNovels,
+                        selectedComicPublisher = libFilters.selectedComicPublisher,
+                        selectedComicFormat = libFilters.selectedComicFormat,
+                        selectedFanficSites = libFilters.selectedFanficSites,
+                        selectedFanficRating = libFilters.selectedFanficRating,
+                        selectedFanficStatus = libFilters.selectedFanficStatus,
+                        selectedFanficMinWords = libFilters.selectedFanficMinWords,
+                        fanficCrossoverOnly = libFilters.fanficCrossoverOnly,
+                        fanficTagFilter = libFilters.fanficTagFilter,
+                        sort = false
+                    )
+                    when {
+                        activeTabEffectiveSettings.filterGroupsOnly -> emptySet()
+                        hideGroupsFlat -> flat.map { it.id }.toSet()
+                        modalState.debouncedSearchQuery.isNotBlank() -> flat.map { it.id }.toSet()
+                        else -> flat.filter { it.id !in visibleGroupMemberIds }.map { it.id }.toSet()
+                    }
                 }
             }
             MultiSelectTopBar(
                 selectedCount = modalState.selectedLibraryIds.size + modalState.selectedGroupIds.size,
                 totalCount = looseItemIdsInTab.size + topLevelGroupIdsInTab.size,
                 onSelectAll = {
-                    modalState.selectedLibraryIds = looseItemIdsInTab
+                    modalState.selectedLibraryIds = if (uncollapsedItemIdsInTab.isNotEmpty()) {
+                        looseItemIdsInTab + uncollapsedItemIdsInTab
+                    } else {
+                        looseItemIdsInTab
+                    }
                     modalState.selectedGroupIds = topLevelGroupIdsInTab
                 },
                 onInvertSelection = {

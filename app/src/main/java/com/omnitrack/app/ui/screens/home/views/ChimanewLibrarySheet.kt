@@ -1142,13 +1142,36 @@ private fun CategorySubFiltersBlock(
         when (activeCat) {
             MediaType.MANGA -> {
                 SheetSectionLabel("MANGA SUBTYPE")
+                val mangaAllKeys = listOf("MANGA", "MANHWA", "MANHUA")
+                val activeMangaSet = remember(subFilters.mangaSubtype) {
+                    if (subFilters.mangaSubtype == "ALL") emptySet()
+                    else subFilters.mangaSubtype.split(",")
+                        .map { it.trim().uppercase() }
+                        .filter { it.isNotEmpty() && it != "ALL" }
+                        .toSet()
+                }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf("ALL" to "All", "MANGA" to "Manga", "MANHWA" to "Manhwa", "MANHUA" to "Manhua").forEach { (k, lbl) ->
-                        LibChoiceChip(label = lbl, selected = subFilters.mangaSubtype == k, onClick = { subFilters.onMangaSubtype(k) })
+                        val isSelected = if (k == "ALL") activeMangaSet.isEmpty() else k in activeMangaSet
+                        LibChoiceChip(
+                            label = lbl,
+                            selected = isSelected,
+                            onClick = {
+                                if (k == "ALL") {
+                                    subFilters.onMangaSubtype("ALL")
+                                } else {
+                                    val next = if (k in activeMangaSet) activeMangaSet - k else activeMangaSet + k
+                                    subFilters.onMangaSubtype(
+                                        if (next.isEmpty() || next.containsAll(mangaAllKeys)) "ALL"
+                                        else next.sorted().joinToString(",")
+                                    )
+                                }
+                            }
+                        )
                     }
                 }
             }

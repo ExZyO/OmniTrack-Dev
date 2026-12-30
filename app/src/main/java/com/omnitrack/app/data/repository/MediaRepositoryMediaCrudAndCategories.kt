@@ -90,6 +90,66 @@ internal suspend fun MediaRepository.deleteMediaByIdImpl(id: Long) {
     mediaDao.deleteMediaById(id)
 }
 
+internal suspend fun MediaRepository.deleteMediaByIdsImpl(ids: Collection<Long>) {
+    if (ids.isEmpty()) return
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+        val allIds = LinkedHashSet<Long>()
+        val queue = ArrayDeque<Long>()
+        ids.forEach { if (it > 0L && allIds.add(it)) queue.add(it) }
+        // Expand explicitly merged child seasons/entries so deleting a collapsed card removes all parts in one pass.
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            runCatching { mediaDao.findLinkedChildren(cur) }.getOrDefault(emptyList()).forEach { child ->
+                if (allIds.add(child.id)) queue.add(child.id)
+            }
+        }
+        val activeAudioMediaId = runCatching {
+            com.omnitrack.app.OmniTrackApplication.instance.audiobookController.uiState.value.mediaId
+        }.getOrNull()
+        var stopActiveAudio = false
+        for (id in allIds) {
+            if (activeAudioMediaId == id) stopActiveAudio = true
+            cleanupOrphanedDataForDeletedMediaWithoutAudioStop(id)
+            localEpubDao?.deleteByMediaId(id)
+        }
+        val idList = allIds.toList()
+        idList.chunked(250).forEach { chunk ->
+            libraryGroupDao?.removeMediaIdsFromGroups(chunk)
+            mediaDao.deleteMediaByIds(chunk)
+        }
+        if (stopActiveAudio) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                runCatching {
+                    com.omnitrack.app.OmniTrackApplication.instance.audiobookController.stopAndClose()
+                }
+            }
+        }
+    }
+}
+
+private suspend fun MediaRepository.cleanupOrphanedDataForDeletedMediaWithoutAudioStop(mediaId: Long) {
+    val epubs = localEpubDao?.getForMediaOnce(mediaId).orEmpty()
+    for (epub in epubs) {
+        readerBookmarkDao?.deleteForEpub(epub.uri)
+        readerHighlightDao?.deleteAllForEpub(epub.uri)
+        readerSessionDao?.deleteAllForEpub(epub.uri)
+        val ruleKey = com.omnitrack.app.data.reader.ReaderTextReplacer.normalizeBookRuleKey(epub.fileName)
+        if (ruleKey.isNotBlank()) {
+            readerReplaceRuleDao?.deleteScope(ruleKey, isTtsFilter = false)
+        }
+        val normKey = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(epub.fileName)
+        if (normKey.isNotBlank()) {
+            readerPendingPositionDao?.deleteByFileName(normKey)
+        }
+    }
+    syncQueueDao?.deleteForMedia(mediaId)
+    val linkedAudiobooks = localAudiobookDao?.getForMediaOnce(mediaId).orEmpty()
+    for (ab in linkedAudiobooks) {
+        audiobookBookmarkDao?.deleteForAudiobook(ab.uri)
+    }
+    localAudiobookDao?.deleteByMediaId(mediaId)
+}
+
 internal suspend fun MediaRepository.deletePendingSyncTasksForImpl(mediaId: Long, trackerType: String) {
     syncQueueDao?.deletePendingFor(mediaId, trackerType)
 }
@@ -410,13 +470,7 @@ internal suspend fun MediaRepository.deleteLibraryGroupsImpl(
         com.omnitrack.app.OmniTrackApplication.instance.preferenceManager.cleanupDeletedGroups(toDelete)
     }
     if (containedMediaIds.isNotEmpty()) {
-        val mediaList = containedMediaIds.toList()
-        mediaList.chunked(250).forEach { chunk ->
-            dao.removeMediaIdsFromGroups(chunk)
-        }
-        containedMediaIds.forEach { mid ->
-            deleteMediaById(mid)
-        }
+        deleteMediaByIdsImpl(containedMediaIds)
     }
 }
 

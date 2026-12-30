@@ -125,6 +125,7 @@ internal fun BoxScope.OmniReaderChromeHost(
     val audiobookApp = remember(context) { context.applicationContext as OmniTrackApplication }
     val audiobookActiveNow = audiobookApp.audiobookController.uiState.value.isPlaying
     var showInReaderSettings by remember { mutableStateOf(false) }
+    var showInReaderNameReplacement by remember { mutableStateOf(false) }
 
     // Instant zero-queue HUD notice (replaces slow stacked Android Toasts on rapid Theme/toggle taps)
     var quickNoticeText by remember { mutableStateOf<String?>(null) }
@@ -414,7 +415,7 @@ internal fun BoxScope.OmniReaderChromeHost(
     // Mount ReaderSettingsScreen as an opaque full-screen overlay inside the reader so the open
     // EPUB session, LazyListState, and Readium WebView stay 100% alive (0ms return, zero reload).
     if (showInReaderSettings) {
-        BackHandler { showInReaderSettings = false }
+        BackHandler(enabled = !showInReaderNameReplacement) { showInReaderSettings = false }
         Surface(
             color = com.omnitrack.app.ui.theme.AmoledBlack,
             modifier = Modifier.fillMaxSize()
@@ -426,13 +427,22 @@ internal fun BoxScope.OmniReaderChromeHost(
                     onOpenBackupImport()
                 },
                 onOpenGlobalNameReplacement = {
-                    showInReaderSettings = false
-                    onShowNameReplacementChange(true)
+                    showInReaderNameReplacement = true
                 },
                 onToggleReadiumEngine = onToggleReadiumEngine,
                 readiumEnabledOverride = readiumEnabled
             )
         }
+    }
+
+    if (showInReaderNameReplacement) {
+        BackHandler { showInReaderNameReplacement = false }
+        ReaderNameReplacementScreen(
+            bookTitle = null,
+            bookRuleKey = null,
+            coverModel = null,
+            onDismiss = { showInReaderNameReplacement = false }
+        )
     }
 
     // Instant live floating HUD notice (replaces slow Android Toast queueing)

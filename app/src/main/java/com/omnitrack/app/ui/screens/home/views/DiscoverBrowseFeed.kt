@@ -220,11 +220,6 @@ internal fun DiscoverBrowseFeedSection(
             homeViewModel.resolveHeroClearLogos(pairs)
         }
     }
-    LaunchedEffect(selectedFilter, displayHeroPool.isNotEmpty()) {
-        if (displayHeroPool.isNotEmpty() && browseListState.firstVisibleItemIndex <= 1) {
-            browseListState.scrollToItem(0)
-        }
-    }
 
     val categorySpotlight = remember(
         allMedia,
@@ -256,18 +251,12 @@ internal fun DiscoverBrowseFeedSection(
         }.take(16)
     }
 
-    val quickChips = when (selectedFilter) {
-        MediaType.ANIME -> listOf("Frieren", "Dandadan", "Bleach", "Solo Leveling", "Steins;Gate")
-        MediaType.MANGA -> listOf("Berserk", "Vagabond", "One Piece", "Omniscient Reader", "Kagurabachi")
-        MediaType.COMIC -> listOf("Batman", "Invincible", "Saga", "Ultimate Spider-Man", "Hellboy")
-        MediaType.NOVEL -> listOf("The Hundred Reigns", "Shadow Slave", "Lord of the Mysteries", "The Perfect Run", "Mother of Learning", "86")
-        MediaType.BOOK -> listOf("Dune", "The Iliad", "Meditations", "Project Hail Mary", "The Hobbit")
-        MediaType.SHOW -> listOf("Severance", "Andor", "Breaking Bad", "Arcane", "Shogun")
-        MediaType.MOVIE -> listOf("Dune", "Oppenheimer", "Interstellar", "Spider-Verse", "Parasite")
-        MediaType.GAME -> listOf("Elden Ring", "Baldur's Gate 3", "Hades II", "Hollow Knight", "Disco Elysium")
-        MediaType.VISUAL_NOVEL -> listOf("Steins;Gate", "Clannad", "The House in Fata Morgana", "Umineko", "Muv-Luv")
-        MediaType.FANFICTION -> listOf("Worm", "Harry Potter", "Naruto", "My Hero Academia", "One Piece", "Crossover")
-        else -> listOf("The Hundred Reigns", "Audiobook", "Invincible", "Dune", "Frieren", "Elden Ring")
+    val quickChips = remember(selectedFilter, activeDefs, discoverShelves, categorySpotlight) {
+        buildDynamicDiscoverQuickChips(
+            selectedFilter = selectedFilter,
+            shelfItems = activeDefs.flatMap { def -> discoverShelves[def.id]?.items.orEmpty().take(6) },
+            libraryItems = categorySpotlight
+        )
     }
 
     LazyColumn(
@@ -302,7 +291,7 @@ internal fun DiscoverBrowseFeedSection(
             }
         }
 
-        if (discoverSettings.showQuickSearchChips) {
+        if (discoverSettings.showQuickSearchChips && quickChips.isNotEmpty()) {
             item(key = "discover_quick_chips") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -509,4 +498,54 @@ internal fun DiscoverTmdbByokPromptRow(selectedFilter: MediaType) {
             )
         }
     }
+}
+
+/**
+ * Builds Discover quick-search chips purely from live shelf results and the user's own library
+ * titles for the active category — zero hardcoded title names.
+ */
+internal fun buildDynamicDiscoverQuickChips(
+    selectedFilter: MediaType,
+    shelfItems: List<SearchResultItem>,
+    libraryItems: List<MediaCardSummary>,
+    maxChips: Int = 6
+): List<String> {
+    val seen = LinkedHashSet<String>()
+    val result = ArrayList<String>(maxChips)
+    fun tryAdd(rawTitle: String?) {
+        if (result.size >= maxChips) return
+        val cleaned = rawTitle
+            ?.trim()
+            ?.substringBefore(" — ")
+            ?.substringBefore(" - ")
+            ?.trim()
+            .orEmpty()
+        if (cleaned.length !in 2..36) return
+        val key = cleaned.lowercase()
+        if (seen.add(key)) {
+            result.add(cleaned)
+        }
+    }
+    if (selectedFilter == MediaType.ALL) {
+        // Interleave live shelf titles across categories so All feels balanced.
+        val grouped = shelfItems.groupBy { it.mediaType }.values.toList()
+        var idx = 0
+        while (result.size < maxChips) {
+            var addedAny = false
+            for (group in grouped) {
+                val candidate = group.getOrNull(idx) ?: continue
+                tryAdd(candidate.title)
+                addedAny = true
+                if (result.size >= maxChips) break
+            }
+            if (!addedAny) break
+            idx++
+        }
+    } else {
+        shelfItems.forEach { tryAdd(it.title) }
+    }
+    if (result.size < maxChips) {
+        libraryItems.forEach { tryAdd(it.title) }
+    }
+    return result
 }

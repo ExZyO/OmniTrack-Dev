@@ -212,6 +212,9 @@ fun LocalBookPickerScreen(
     BackHandler(enabled = isImporting) {
         Toast.makeText(context, "Adding books — please wait…", Toast.LENGTH_SHORT).show()
     }
+    BackHandler(enabled = !isImporting && selectedUris.isNotEmpty()) {
+        selectedUris = emptySet()
+    }
 
     fun extractFolderLabel(uri: Uri): String {
         val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()

@@ -69,7 +69,15 @@ internal fun computeLibraryTabItems(
 
         when (pageMediaType) {
             MediaType.MANGA -> {
-                if (selectedMangaSubtype != "ALL" && inferMangaSubtype(item.originCountry, item.nativeTitle) != selectedMangaSubtype) return@filter false
+                if (selectedMangaSubtype != "ALL") {
+                    val selectedSubtypes = selectedMangaSubtype.split(",")
+                        .map { it.trim().uppercase() }
+                        .filter { it.isNotEmpty() && it != "ALL" }
+                        .toSet()
+                    if (selectedSubtypes.isNotEmpty() &&
+                        inferMangaSubtype(item.originCountry, item.nativeTitle).uppercase() !in selectedSubtypes
+                    ) return@filter false
+                }
             }
             MediaType.NOVEL -> {
                 if (tab.novelSubtypeFilter == null && selectedNovelSubtype != "ALL" &&

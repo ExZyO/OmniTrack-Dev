@@ -30,6 +30,9 @@ interface MediaDao {
     @Query("DELETE FROM media_items WHERE id = :id")
     suspend fun deleteMediaById(id: Long)
 
+    @Query("DELETE FROM media_items WHERE id IN (:ids)")
+    suspend fun deleteMediaByIds(ids: List<Long>)
+
     @Query("SELECT * FROM media_items WHERE mediaType = :type ORDER BY lastUpdated DESC")
     fun getMediaByType(type: MediaType): Flow<List<MediaItemEntity>>
 

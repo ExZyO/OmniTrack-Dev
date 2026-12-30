@@ -473,6 +473,8 @@ class MediaRepository(
 
     suspend fun deleteMediaById(id: Long) = deleteMediaByIdImpl(id = id)
 
+    suspend fun deleteMediaByIds(ids: Collection<Long>) = deleteMediaByIdsImpl(ids = ids)
+
     suspend fun deletePendingSyncTasksFor(mediaId: Long, trackerType: String) = deletePendingSyncTasksForImpl(mediaId = mediaId, trackerType = trackerType)
 
     fun getFilteredMedia(type: MediaType, status: TrackingStatus): Flow<List<MediaItemEntity>> = getFilteredMediaImpl(type = type, status = status)

@@ -112,15 +112,19 @@ fun ReaderIllustrationViewer(
         ) { page ->
             val illus = illustrations[page]
             val loadState by produceState<Pair<Boolean, String?>>(
-                initialValue = File(illus.filePath).let { f ->
-                    if (f.exists() && f.length() >= 256L) (false to f.absolutePath) else (true to null)
-                },
+                initialValue = true to null,
                 illus.filePath,
                 illus.resolvedZipHref
             ) {
-                if (value.first && onEnsureIllustrationFile != null) {
+                val existingPath = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val f = File(illus.filePath)
+                    if (f.exists() && f.length() >= 256L) f.absolutePath else null
+                }
+                if (existingPath != null) {
+                    value = false to existingPath
+                } else if (onEnsureIllustrationFile != null) {
                     value = false to onEnsureIllustrationFile(illus)
-                } else if (value.first) {
+                } else {
                     value = false to null
                 }
             }

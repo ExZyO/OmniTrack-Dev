@@ -83,6 +83,9 @@ class ComicEnrichmentSource(
 
         @Volatile
         private var cachedWeeklyPullAtMs: Long = 0L
+
+        private val discoverShelfCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SearchResultItem>>>()
+        private const val DISCOVER_SHELF_CACHE_TTL_MS = 60_000L
     }
 
     private fun JsonElement?.cleanString(): String? {
@@ -307,7 +310,15 @@ class ComicEnrichmentSource(
 
     suspend fun fetchDiscoverComicsShelves(shelf: String, page: Int = 1): List<SearchResultItem> = withContext(Dispatchers.IO) {
         val safePage = page.coerceAtLeast(1)
-        when (shelf.lowercase()) {
+        val shelfKey = shelf.lowercase()
+        val cacheKey = "$shelfKey:$safePage"
+        val now = System.currentTimeMillis()
+        discoverShelfCache[cacheKey]?.let { (ts, cached) ->
+            if (now - ts < DISCOVER_SHELF_CACHE_TTL_MS && cached.isNotEmpty()) {
+                return@withContext cached
+            }
+        }
+        val fetched = when (shelfKey) {
             "pull_list" -> {
                 val mUser = PreferenceManager.cachedMetronUsername
                 val mPass = PreferenceManager.cachedMetronPassword
@@ -334,10 +345,10 @@ class ComicEnrichmentSource(
             }
             "superhero", "trending" -> {
                 val queries = listOf(
-                    "watchmen batman dark knight",
-                    "spider-man x-men invincible",
-                    "superman justice league",
-                    "daredevil punisher wolverine"
+                    "superhero graphic novel",
+                    "action comic collection",
+                    "classic comic series",
+                    "sci-fi superhero comic"
                 )
                 val q = queries[(safePage - 1) % queries.size]
                 val a = if (safePage == 1) searchAppleComics(q, strictComicFilter = true) else emptyList()
@@ -346,10 +357,10 @@ class ComicEnrichmentSource(
             }
             else -> {
                 val queries = listOf(
-                    "saga hellboy sandman",
-                    "walking dead monstress descender",
-                    "maus persepolis akira",
-                    "east of west y the last man"
+                    "graphic novel bestseller",
+                    "fantasy comic series",
+                    "science fiction graphic novel",
+                    "award winning comic"
                 )
                 val q = queries[(safePage - 1) % queries.size]
                 val a = if (safePage == 1) searchAppleComics(q, strictComicFilter = true) else emptyList()
@@ -357,6 +368,10 @@ class ComicEnrichmentSource(
                 (a + b).distinctBy { it.title.lowercase() }.take(16)
             }
         }
+        if (fetched.isNotEmpty()) {
+            discoverShelfCache[cacheKey] = System.currentTimeMillis() to fetched
+        }
+        fetched
     }
 
     private suspend fun fetchMetronWeeklyIssuesRaw(username: String, password: String, page: Int = 1): List<JsonObject> = NetworkPacer.withGeneralPacing {

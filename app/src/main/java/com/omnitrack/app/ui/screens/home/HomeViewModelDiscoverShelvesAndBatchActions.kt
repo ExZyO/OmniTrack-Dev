@@ -454,10 +454,9 @@ internal fun HomeViewModel.batchRemoveFromHistoryImpl(ids: Collection<Long>) {
 
 internal fun HomeViewModel.batchDeleteItemsImpl(ids: Collection<Long>) {
     if (ids.isEmpty()) return
-    viewModelScope.launch {
-        for (id in ids) {
-            repository.deleteMediaById(id)
-        }
+    val snapshot = ids.toList()
+    viewModelScope.launch(Dispatchers.IO) {
+        repository.deleteMediaByIds(snapshot)
     }
 }
 
@@ -541,12 +540,14 @@ internal fun HomeViewModel.batchDeleteGroupsImpl(
     deleteContainedMedia: Boolean
 ) {
     if (groupIds.isEmpty() && looseMediaIds.isEmpty()) return
-    viewModelScope.launch {
-        if (groupIds.isNotEmpty()) {
-            repository.deleteLibraryGroups(groupIds, deleteContainedMedia = deleteContainedMedia)
+    val gSnapshot = groupIds.toList()
+    val mSnapshot = looseMediaIds.toList()
+    viewModelScope.launch(Dispatchers.IO) {
+        if (gSnapshot.isNotEmpty()) {
+            repository.deleteLibraryGroups(gSnapshot, deleteContainedMedia = deleteContainedMedia)
         }
-        for (id in looseMediaIds) {
-            repository.deleteMediaById(id)
+        if (mSnapshot.isNotEmpty()) {
+            repository.deleteMediaByIds(mSnapshot)
         }
     }
 }

@@ -208,26 +208,32 @@ class MainActivity : FragmentActivity() {
                                 currentNavRoute != Routes.HOME &&
                                 currentNavRoute != Routes.ONBOARDING &&
                                 !currentNavRoute.startsWith("reader")
-                            Column(modifier = Modifier.fillMaxSize().background(AmoledBlack)) {
-                                com.omnitrack.app.ui.components.GlobalSyncBanner(
-                                    activeTasks = visibleSyncTasks,
-                                    visibleOverride = showSyncBanner,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth()
-                                        .then(
-                                            if (showSyncBanner) Modifier.consumeWindowInsets(WindowInsets.statusBars)
-                                            else Modifier
-                                        )
-                                ) {
-                                    OmniTrackNavigation(
-                                        navController = navController,
-                                        repository = app.repository,
-                                        startDestination = startDest
+                            Box(modifier = Modifier.fillMaxSize().background(AmoledBlack)) {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    com.omnitrack.app.ui.components.GlobalSyncBanner(
+                                        activeTasks = visibleSyncTasks,
+                                        visibleOverride = showSyncBanner,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (showSyncBanner) Modifier.consumeWindowInsets(WindowInsets.statusBars)
+                                                else Modifier
+                                            )
+                                            .then(
+                                                if (showSecondaryRouteAudioBar) Modifier.consumeWindowInsets(WindowInsets.navigationBars)
+                                                else Modifier
+                                            )
+                                    ) {
+                                        OmniTrackNavigation(
+                                            navController = navController,
+                                            repository = app.repository,
+                                            startDestination = startDest
+                                        )
+                                    }
                                     if (showSecondaryRouteAudioBar) {
                                         val hasLinkedBookTarget = !globalAudioState.epubUri.isNullOrBlank() ||
                                             (globalAudioState.mediaId ?: 0L) > 0L
@@ -249,28 +255,28 @@ class MainActivity : FragmentActivity() {
                                                 }
                                             } else null,
                                             modifier = Modifier
-                                                .align(androidx.compose.ui.Alignment.BottomCenter)
+                                                .fillMaxWidth()
                                                 .navigationBarsPadding()
                                         )
                                     }
-                                    com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalFullPlayerOverlay(
-                                        visible = showGlobalAudiobookPlayer,
-                                        onDismiss = { app.audiobookController.dismissGlobalFullPlayer() },
-                                        onOpenEbook = { epubUri, targetMediaId ->
-                                            val curRoute = navController.currentDestination?.route.orEmpty()
-                                            if (!curRoute.startsWith("reader")) {
-                                                navController.navigate(
-                                                    com.omnitrack.app.ui.navigation.Routes.reader(epubUri, targetMediaId)
-                                                ) { launchSingleTop = true }
-                                            }
-                                        },
-                                        onOpenMediaDetails = { targetMediaId ->
+                                }
+                                com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalFullPlayerOverlay(
+                                    visible = showGlobalAudiobookPlayer,
+                                    onDismiss = { app.audiobookController.dismissGlobalFullPlayer() },
+                                    onOpenEbook = { epubUri, targetMediaId ->
+                                        val curRoute = navController.currentDestination?.route.orEmpty()
+                                        if (!curRoute.startsWith("reader")) {
                                             navController.navigate(
-                                                com.omnitrack.app.ui.navigation.Routes.detail(targetMediaId)
+                                                com.omnitrack.app.ui.navigation.Routes.reader(epubUri, targetMediaId)
                                             ) { launchSingleTop = true }
                                         }
-                                    )
-                                }
+                                    },
+                                    onOpenMediaDetails = { targetMediaId ->
+                                        navController.navigate(
+                                            com.omnitrack.app.ui.navigation.Routes.detail(targetMediaId)
+                                        ) { launchSingleTop = true }
+                                    }
+                                )
                             }
                         }
                         com.omnitrack.app.ui.components.OmniStartupSplashOverlay(
