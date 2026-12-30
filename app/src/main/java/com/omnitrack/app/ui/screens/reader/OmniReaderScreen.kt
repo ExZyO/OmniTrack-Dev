@@ -447,59 +447,10 @@ fun OmniReaderScreen(
         )
     }
 
-    val quickFallbackFontRegistry = remember(liveReaderSettings.overrideFontName) {
-        val primary = when (liveReaderSettings.overrideFontName ?: "EPUB_DEFAULT") {
-            "SERIF" -> FontFamily.Serif
-            "SANS" -> FontFamily.SansSerif
-            "MONOSPACE" -> FontFamily.Monospace
-            else -> FontFamily.Serif
-        }
-        ReaderFontRegistry(
-            primaryBodyFont = primary,
-            familiesByNormName = emptyMap(),
-            userOverrodeBodyFont = liveReaderSettings.overrideFontName in setOf("SERIF", "SANS", "MONOSPACE")
-        )
-    }
-    val customFontVersion by com.omnitrack.app.data.reader.CustomFontFolderLoader.changeVersion.collectAsState()
-    val customFontsState by produceState(
-        initialValue = com.omnitrack.app.data.reader.CustomFontFolderLoader.getCachedFonts(
-            liveReaderSettings.customFontFolderUri,
-            liveReaderSettings.hiddenCustomFontFamilies
-        ),
-        key1 = liveReaderSettings.customFontFolderUri,
-        key2 = liveReaderSettings.hiddenCustomFontFamilies,
-        key3 = customFontVersion
-    ) {
-        value = com.omnitrack.app.data.reader.CustomFontFolderLoader.loadCustomFontsFromFolder(
-            context = context,
-            folderUriStr = liveReaderSettings.customFontFolderUri,
-            hiddenFamilies = liveReaderSettings.hiddenCustomFontFamilies
-        )
-    }
-    // Offload embedded & custom font File.exists()/length() checks onto Dispatchers.IO so composition
-    // causes zero StrictMode DiskReadViolations on the main thread.
-    val fontRegistry by produceState(
-        initialValue = quickFallbackFontRegistry,
-        key1 = session?.embeddedFonts,
-        key2 = liveReaderSettings.overrideFontName,
-        key3 = liveReaderSettings.useEmbeddedFonts to customFontsState
-    ) {
-        val embedded = session?.embeddedFonts.orEmpty()
-        val hasEmbedded = liveReaderSettings.useEmbeddedFonts && embedded.isNotEmpty()
-        val hasCustom = customFontsState.isNotEmpty()
-        if (!hasEmbedded && !hasCustom) {
-            value = quickFallbackFontRegistry
-        } else {
-            value = withContext(Dispatchers.IO) {
-                ReaderFontRegistry.build(
-                    embeddedFonts = embedded,
-                    overrideFontName = liveReaderSettings.overrideFontName,
-                    useEmbeddedFonts = liveReaderSettings.useEmbeddedFonts,
-                    customFonts = customFontsState
-                )
-            }
-        }
-    }
+    val fontRegistry = rememberReaderFontRegistry(
+        session = session,
+        liveReaderSettings = liveReaderSettings
+    )
     val bodyFontFamily = fontRegistry.primaryBodyFont
 
     val canvasBgColor = remember(liveReaderSettings.bgColorHex) {

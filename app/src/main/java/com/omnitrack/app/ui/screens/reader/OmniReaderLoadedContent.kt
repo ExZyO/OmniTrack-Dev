@@ -1007,66 +1007,23 @@ internal fun BoxScope.OmniReaderLoadedContent(
         onNavigateToChapter = onNavigateToChapter,
         onNavigateToTocNode = onNavigateToTocNode,
         onJumpToIllustration = { illus ->
-            onNavOverlayInitialTabChange(null)
-            onRecordCurrentPositionInHistory()
-            val targetName = illus.fileName.substringAfterLast('/').lowercase()
-            val targetZipTail = illus.resolvedZipHref.substringAfterLast('/').lowercase()
-            if (readiumEnabled && readiumController != null) {
-                readiumController.goIllustration(
-                    chapterIndex = illus.chapterIndex,
-                    fileName = targetName,
-                    zipHrefTail = targetZipTail
-                )
-            } else {
-                scope.launch {
-                    val loaded = withContext(Dispatchers.IO) {
-                        activeSession.loadChapter(illus.chapterIndex)
-                    }
-                    val chapterIllusBlocks = loaded.blocks.withIndex().filter { it.value is EpubBlock.Illustration }
-                    val matchedBlk = chapterIllusBlocks.firstOrNull { (_, blk) ->
-                        val img = blk as EpubBlock.Illustration
-                        img.filePath.equals(illus.filePath, ignoreCase = true) ||
-                            (targetName.isNotBlank() && img.filePath.substringAfterLast('/').equals(targetName, ignoreCase = true)) ||
-                            (targetZipTail.isNotBlank() && img.filePath.lowercase().contains(targetZipTail))
-                    }?.index ?: run {
-                        val allIllus = illustrations.ifEmpty { activeSession.getCurrentIllustrationsSnapshot() }
-                        val sameChapter = allIllus.filter { it.chapterIndex == illus.chapterIndex }
-                        val ordinal = sameChapter.indexOfFirst { it.filePath == illus.filePath && it.index == illus.index }
-                        chapterIllusBlocks.getOrNull(ordinal)?.index ?: chapterIllusBlocks.firstOrNull()?.index ?: 0
-                    }
-                    // Jump atomically with pre-loaded chapter & target block so chapter top never flashes
-                    onLoadedChapter(illus.chapterIndex, loaded, matchedBlk)
-                }
-            }
+            dispatchJumpToIllustration(
+                illus = illus,
+                scope = scope,
+                readiumEnabled = readiumEnabled,
+                readiumController = readiumController,
+                activeSession = activeSession,
+                illustrations = illustrations,
+                onClearNavOverlay = { onNavOverlayInitialTabChange(null) },
+                onRecordCurrentPositionInHistory = onRecordCurrentPositionInHistory,
+                onLoadedChapter = onLoadedChapter
+            )
         },
         onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, onRepair ->
             onJumpToAnnotationAndRepair(chIdx, blkIdx, matchText, 0, null, false, onRepair)
         },
         onJumpToSearchHitTable = { hitIdx, table, cleanQ, caseSens, whole, totalCh, titles ->
-            if (readiumEnabled) {
-                table.chapterIndices.getOrNull(hitIdx)?.let { chIdx ->
-                    onActiveJumpSessionChange(
-                        ReaderJumpSession(
-                            mode = ReaderJumpMode.SEARCH, query = cleanQ,
-                            targets = emptyList(), currentIndex = hitIdx,
-                            originChapterIndex = currentChapterIndex,
-                            originBlockIndex = 0, originScrollOffsetPx = 0,
-                            caseSensitive = caseSens, wholeWord = whole,
-                            searchHitTable = table, totalChapters = totalCh,
-                            searchChapterTitles = titles,
-                            originLocatorJson = readiumController
-                                ?.currentLocatorJson()
-                        )
-                    )
-                    readiumTextJump(
-                        chIdx = chIdx,
-                        matchText = cleanQ,
-                        occurrenceInChapter = table.occurrencesInChapter.getOrNull(hitIdx) ?: -1,
-                        caseSensitive = caseSens,
-                        wholeWord = whole
-                    )
-                }
-            } else launchSearchHitTableJump(
+            dispatchSearchHitTableJump(
                 hitIdx = hitIdx,
                 table = table,
                 cleanQ = cleanQ,
@@ -1074,6 +1031,8 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 whole = whole,
                 totalCh = totalCh,
                 titles = titles,
+                readiumEnabled = readiumEnabled,
+                readiumController = readiumController,
                 currentChapterIndex = currentChapterIndex,
                 listState = listState,
                 activeSession = activeSession,
@@ -1083,45 +1042,21 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 activeJumpSessionProvider = activeJumpSessionProvider,
                 onActiveJumpSessionChange = onActiveJumpSessionChange,
                 onLoadedChapter = onLoadedChapter,
-                onRecordPosition = onRecordCurrentPositionInHistory
+                onRecordPosition = onRecordCurrentPositionInHistory,
+                onReadiumTextJump = { chIdx, text, occ, cs, ww ->
+                    readiumTextJump(chIdx = chIdx, matchText = text, occurrenceInChapter = occ, caseSensitive = cs, wholeWord = ww)
+                }
             )
         },
         onJumpToSearchMatchWithContext = { match, allMatches, cleanQ, caseSens, whole ->
-            if (readiumEnabled) {
-                onActiveJumpSessionChange(
-                    ReaderJumpSession(
-                        mode = ReaderJumpMode.SEARCH, query = cleanQ,
-                        targets = allMatches.map { m ->
-                            ReaderJumpTarget(
-                                chapterIndex = m.chapterIndex, blockIndex = 0,
-                                matchText = m.snippet, label = m.chapterTitle,
-                                occurrenceInChapter = m.matchOccurrenceInChapter)
-                        },
-                        currentIndex = allMatches.indexOfFirst {
-                            it.chapterIndex == match.chapterIndex &&
-                                it.matchOccurrenceInChapter ==
-                                match.matchOccurrenceInChapter
-                        }.coerceAtLeast(0),
-                        originChapterIndex = currentChapterIndex,
-                        originBlockIndex = 0, originScrollOffsetPx = 0,
-                        caseSensitive = caseSens, wholeWord = whole,
-                        originLocatorJson = readiumController
-                            ?.currentLocatorJson()
-                    )
-                )
-                readiumTextJump(
-                    chIdx = match.chapterIndex,
-                    matchText = cleanQ,
-                    occurrenceInChapter = match.matchOccurrenceInChapter,
-                    caseSensitive = caseSens,
-                    wholeWord = whole
-                )
-            } else launchLegacySearchMatchJump(
+            dispatchSearchMatchJump(
                 match = match,
                 allMatches = allMatches,
                 cleanQ = cleanQ,
                 caseSens = caseSens,
                 whole = whole,
+                readiumEnabled = readiumEnabled,
+                readiumController = readiumController,
                 currentChapterIndex = currentChapterIndex,
                 listState = listState,
                 activeSession = activeSession,
@@ -1131,183 +1066,59 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 activeJumpSessionProvider = activeJumpSessionProvider,
                 onActiveJumpSessionChange = onActiveJumpSessionChange,
                 onLoadedChapter = onLoadedChapter,
-                onRecordPosition = onRecordCurrentPositionInHistory
+                onRecordPosition = onRecordCurrentPositionInHistory,
+                onReadiumTextJump = { chIdx, text, occ, cs, ww ->
+                    readiumTextJump(chIdx = chIdx, matchText = text, occurrenceInChapter = occ, caseSensitive = cs, wholeWord = ww)
+                }
             )
         },
         onJumpToBookmarkWithContext = { bm, allBm ->
-            if (readiumEnabled) {
-                onActiveJumpSessionChange(
-                    ReaderJumpSession(
-                        mode = ReaderJumpMode.BOOKMARKS, query = "",
-                        targets = allBm.map { b ->
-                            ReaderJumpTarget(
-                                chapterIndex = b.chapterIndex,
-                                blockIndex = b.blockIndex,
-                                scrollOffsetPx = b.scrollOffsetPx,
-                                matchText = b.snippet, label = b.chapterTitle,
-                                bookmarkId = b.id, locatorJson = b.locatorJson)
-                        },
-                        currentIndex = allBm.indexOfFirst { it.id == bm.id }
-                            .coerceAtLeast(0),
-                        originChapterIndex = currentChapterIndex,
-                        originBlockIndex = 0, originScrollOffsetPx = 0,
-                        originLocatorJson = readiumController
-                            ?.currentLocatorJson()
-                    )
-                )
-                val restored = bm.locatorJson
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { readiumController?.goLocatorJson(it, isBookmarkJump = true) } == true
-                if (!restored) {
-                    val bmMoonPos = ReaderAnnotationLocator.extractMoonPosHint(bm.locatorJson)
-                        ?: bm.scrollOffsetPx.takeIf { bm.blockIndex == 0 && it > 120 && bm.locatorJson.isNullOrBlank() }
+            dispatchBookmarkJump(
+                bm = bm,
+                allBm = allBm,
+                readiumEnabled = readiumEnabled,
+                readiumController = readiumController,
+                currentChapterIndex = currentChapterIndex,
+                listState = listState,
+                repository = repository,
+                activeJumpSessionProvider = activeJumpSessionProvider,
+                onActiveJumpSessionChange = onActiveJumpSessionChange,
+                onJumpToAnnotationAndRepair = onJumpToAnnotationAndRepair,
+                onReadiumTextJump = { chIdx, text, expectedTitle, moonPos, isBm, onResolved ->
                     readiumTextJump(
-                        chIdx = bm.chapterIndex,
-                        matchText = bm.snippet,
-                        expectedChapterTitle = bm.chapterTitle,
-                        moonPosHint = bmMoonPos,
-                        isBookmarkJump = true,
-                        onResolvedChapter = { rCh, rBlk, rTitle ->
-                            repository.insertReaderBookmark(
-                                bm.copy(
-                                    chapterIndex = rCh,
-                                    blockIndex = rBlk,
-                                    scrollOffsetPx = 0,
-                                    chapterTitle = rTitle
-                                )
-                            )
-                        }
+                        chIdx = chIdx,
+                        matchText = text,
+                        expectedChapterTitle = expectedTitle,
+                        moonPosHint = moonPos,
+                        isBookmarkJump = isBm,
+                        onResolvedChapter = onResolved
                     )
                 }
-            } else {
-            val origCh = currentChapterIndex
-            val origBlk = listState.firstVisibleItemIndex
-            val origOff = listState.firstVisibleItemScrollOffset
-            val targets = allBm.map { b ->
-                ReaderJumpTarget(
-                    chapterIndex = b.chapterIndex,
-                    blockIndex = b.blockIndex,
-                    scrollOffsetPx = b.scrollOffsetPx,
-                    matchText = b.snippet,
-                    label = b.chapterTitle,
-                    bookmarkId = b.id,
-                    locatorJson = b.locatorJson
-                )
-            }
-            val idx = allBm.indexOfFirst { it.id == bm.id }.coerceAtLeast(0)
-            onActiveJumpSessionChange(
-                ReaderJumpSession(
-                    mode = ReaderJumpMode.BOOKMARKS,
-                    query = "",
-                    targets = targets,
-                    currentIndex = idx,
-                    originChapterIndex = origCh,
-                    originBlockIndex = origBlk,
-                    originScrollOffsetPx = origOff
-                )
             )
-            onJumpToAnnotationAndRepair(bm.chapterIndex, bm.blockIndex, bm.snippet, bm.scrollOffsetPx, bm.locatorJson, true) { chIdx, blkIdx, _, _, title ->
-                val keptOffset = if (chIdx == bm.chapterIndex && blkIdx == bm.blockIndex) bm.scrollOffsetPx else 0
-                val cur = activeJumpSessionProvider()
-                if (cur != null && cur.mode == ReaderJumpMode.BOOKMARKS && idx in cur.targets.indices) {
-                    val updated = cur.targets.toMutableList()
-                    updated[idx] = updated[idx].copy(chapterIndex = chIdx, blockIndex = blkIdx, scrollOffsetPx = keptOffset)
-                    onActiveJumpSessionChange(cur.copy(targets = updated))
-                }
-                repository.insertReaderBookmark(
-                    bm.copy(
-                        chapterIndex = chIdx,
-                        blockIndex = blkIdx,
-                        scrollOffsetPx = keptOffset,
-                        chapterTitle = title
-                    )
-                )
-            }
-            }
         },
         onJumpToHighlightWithContext = { hl, allItems, isNotes ->
-            if (readiumEnabled) {
-                onActiveJumpSessionChange(
-                    ReaderJumpSession(
-                        mode = if (isNotes) ReaderJumpMode.NOTES
-                            else ReaderJumpMode.HIGHLIGHTS,
-                        query = "",
-                        targets = allItems.map { h ->
-                            ReaderJumpTarget(
-                                chapterIndex = h.chapterIndex,
-                                blockIndex = h.blockIndex,
-                                matchText = h.selectedText,
-                                label = h.chapterTitle, highlightId = h.id,
-                                startOffset = h.startOffset,
-                                endOffset = h.endOffset,
-                                locatorJson = h.locatorJson)
-                        },
-                        currentIndex = allItems.indexOfFirst { it.id == hl.id }
-                            .coerceAtLeast(0),
-                        originChapterIndex = currentChapterIndex,
-                        originBlockIndex = 0, originScrollOffsetPx = 0,
-                        originLocatorJson = readiumController
-                            ?.currentLocatorJson()
-                    )
-                )
-                val restored = hl.locatorJson
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { readiumController?.goLocatorJson(it) } == true
-                if (!restored) {
+            dispatchHighlightJump(
+                hl = hl,
+                allItems = allItems,
+                isNotes = isNotes,
+                readiumEnabled = readiumEnabled,
+                readiumController = readiumController,
+                currentChapterIndex = currentChapterIndex,
+                listState = listState,
+                repository = repository,
+                activeJumpSessionProvider = activeJumpSessionProvider,
+                onActiveJumpSessionChange = onActiveJumpSessionChange,
+                onJumpToAnnotationAndRepair = onJumpToAnnotationAndRepair,
+                onReadiumTextJump = { chIdx, text, expectedTitle, moonPos, onResolved ->
                     readiumTextJump(
-                        chIdx = hl.chapterIndex,
-                        matchText = hl.selectedText,
-                        expectedChapterTitle = hl.chapterTitle,
-                        moonPosHint = ReaderAnnotationLocator.extractMoonPosHint(hl.locatorJson),
-                        onResolvedChapter = { rCh, rBlk, rTitle ->
-                            repository.upsertReaderHighlight(
-                                hl.copy(chapterIndex = rCh, blockIndex = rBlk, chapterTitle = rTitle)
-                            )
-                        }
+                        chIdx = chIdx,
+                        matchText = text,
+                        expectedChapterTitle = expectedTitle,
+                        moonPosHint = moonPos,
+                        onResolvedChapter = onResolved
                     )
                 }
-            } else {
-            val origCh = currentChapterIndex
-            val origBlk = listState.firstVisibleItemIndex
-            val origOff = listState.firstVisibleItemScrollOffset
-            val targets = allItems.map { h ->
-                ReaderJumpTarget(
-                    chapterIndex = h.chapterIndex,
-                    blockIndex = h.blockIndex,
-                    scrollOffsetPx = 0,
-                    matchText = h.selectedText,
-                    label = h.chapterTitle,
-                    highlightId = h.id,
-                    startOffset = h.startOffset,
-                    endOffset = h.endOffset,
-                    locatorJson = h.locatorJson
-                )
-            }
-            val idx = allItems.indexOfFirst { it.id == hl.id }.coerceAtLeast(0)
-            val mode = if (isNotes) ReaderJumpMode.NOTES else ReaderJumpMode.HIGHLIGHTS
-            onActiveJumpSessionChange(
-                ReaderJumpSession(
-                    mode = mode,
-                    query = "",
-                    targets = targets,
-                    currentIndex = idx,
-                    originChapterIndex = origCh,
-                    originBlockIndex = origBlk,
-                    originScrollOffsetPx = origOff
-                )
             )
-            onJumpToAnnotationAndRepair(hl.chapterIndex, hl.blockIndex, hl.selectedText, 0, hl.locatorJson, false) { chIdx, blkIdx, sOff, eOff, title ->
-                val cur = activeJumpSessionProvider()
-                if (cur != null && cur.mode == mode && idx in cur.targets.indices) {
-                    val updated = cur.targets.toMutableList()
-                    updated[idx] = updated[idx].copy(chapterIndex = chIdx, blockIndex = blkIdx, startOffset = sOff, endOffset = eOff)
-                    onActiveJumpSessionChange(cur.copy(targets = updated))
-                }
-                repository.upsertReaderHighlight(
-                    hl.copy(chapterIndex = chIdx, blockIndex = blkIdx, startOffset = sOff, endOffset = eOff, chapterTitle = title)
-                )
-            }
-            }
         },
         onBack = onBack,
         ttsFilterCount = ttsFilterRules.size,
@@ -1347,38 +1158,13 @@ internal fun BoxScope.OmniReaderLoadedContent(
         onSelectionDismissed = { readiumController?.clearSelection() },
         onSelectParagraphOverride = if (readiumEnabled && readiumController != null) {
             {
-                scope.launch {
-                    val expanded = readiumController.selectCurrentParagraph() ?: return@launch
-                    val (paraText, paraLocator, _) = expanded
-                    // Bridge re-emits the final paragraph selection (with its
-                    // new anchor) once the expand guard settles; update now too,
-                    // building a fresh selection if the toolbar state raced to null.
-                    val cur = activeSelection ?: ActiveInPlaceSelection(
-                        blockIndex = 0,
-                        paragraphText = paraText,
-                        startOffset = 0,
-                        endOffset = paraText.length
-                    )
-                    onActiveSelectionChange(
-                        cur.copy(
-                            blockIndex = 0,
-                            paragraphText = paraText,
-                            startOffset = 0,
-                            endOffset = paraText.length,
-                            endBlockIndex = 0,
-                            endBlockOffset = paraText.length,
-                            multiParagraphText = null,
-                            existingHighlight = null,
-                            sourceHighlight = null,
-                            sourceStartBlockIndex = 0,
-                            sourceStartOffset = 0,
-                            sourceEndBlockIndex = 0,
-                            sourceEndBlockOffset = paraText.length,
-                            locatorJson = paraLocator ?: cur.locatorJson,
-                            chapterIndexOverride = readiumChapterIndex
-                        )
-                    )
-                }
+                dispatchReadiumSelectParagraph(
+                    scope = scope,
+                    readiumController = readiumController,
+                    activeSelection = activeSelection,
+                    readiumChapterIndex = readiumChapterIndex,
+                    onActiveSelectionChange = onActiveSelectionChange
+                )
             }
         } else null
     )

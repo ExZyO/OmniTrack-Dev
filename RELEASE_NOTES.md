@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Split Six Reader Screens Into Smaller Parts (Same Look & Reading Experience):**
+  - Broke down the **Typography & Reading** menu (92.4%), **Reader view controls** (92.0%), **Main Reader screen** (89.8%), **Reader popups & menus** (80.6%), **Reader Settings** (78.1%), and **Reader chapter blocks** (76.1%) into smaller, focused pieces while keeping every single highlight, selection handle, note popup, Read-Aloud control, search jump, illustration viewer, and book-formatting rule identical.
+  - Added automated tests verifying typography slider resets and font-size stepping/clamping.
+
 - **Split Five Remaining Non-Reader Screens Into Smaller Parts (Same Look & Behavior):**
   - Broke down **Book Detail tracking** (81.8%), **User Profile** sheet (81.8%), **Local Book Picker** (81.7%), **Volume/Chapter Detail** sheet (76.1%), and **Discover Search Header** (75.2%) into smaller, focused sections so every non-reader screen sits well below Android's optimization threshold while keeping identical layout, controls, filters, and saving.
   - Added automated tests verifying book progress calculations, step buttons and format icons, local book filtering/duplicate removal/sorting, unique picker rows and file sizes, and volume date formatting.
@@ -525,6 +529,14 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Screen Split Wave #5 — Reader Cluster (`ReaderTypographySheet`, `ReaderTypographySections`, `OmniReaderOverlaysHost`, `OmniReaderOverlaysSections`, `ReaderSettingsScreen`, `ReaderSettingsSections`, `ReaderCanvasBlocks`, `ReaderCanvasBlockItems`, `OmniReaderLoadedContent`, `OmniReaderLoadedJumpHelpers`, `OmniReaderScreen`, `Wave5SplitParityTest`):**
+  - Extracted `resetTypographySliders`, `stepFontSizeSp`, `composeFontSizeSp`, `TypographySheetHeader`, `TypographySlidersSection`, `TypographyLayoutAndFontSection`, and `TypographyBehaviorSection` from `ReaderTypographySheet` (was 92.4% debug code units).
+  - Extracted `OmniReaderSelectionToolbarHost`, `OmniReaderNoteAndPopupOverlays`, and `OmniReaderViewersAndTtsHost` from `OmniReaderOverlaysHost` (was 80.6% debug code units).
+  - Extracted `ReaderSettingsTypographySection`, `ReaderSettingsThemeLayoutSection`, and `ReaderSettingsAutoScrollSection` from `ReaderSettingsScreen` (was 78.1% debug code units).
+  - Extracted `ReaderHeadingBlockItem`, `ReaderParagraphBlockItem`, and `ReaderIllustrationBlockItem` verbatim from `ReaderCanvasBlocks` (was 76.1% debug code units), preserving exact gesture, selection handle, note-underline mask, highlight, drop-cap, blockquote, and footnote behavior.
+  - Extracted `rememberReaderFontRegistry`, `dispatchJumpToIllustration`, `dispatchSearchHitTableJump`, `dispatchSearchMatchJump`, `dispatchBookmarkJump`, `dispatchHighlightJump`, and `dispatchReadiumSelectParagraph` into `OmniReaderLoadedJumpHelpers.kt` from `OmniReaderLoadedContent` (was 92.0%) and `OmniReaderScreen` (was 89.8%).
+  - Added `Wave5SplitParityTest` covering slider resets and font-size stepping/composition clamping.
 
 - **Screen Split Wave #4 — Remaining Non-Reader Screens (`DetailBookTrackingSection`, `DetailBookTrackingSections`, `UserProfileSheet`, `UserProfileSheetSections`, `DiscoverSearchHeader`, `DiscoverSearchSubFilters`, `LocalBookPickerScreen`, `LocalBookPickerSections`, `VolumeChapterDetailSheet`, `VolumeChapterDetailSections`, `Wave4SplitParityTest`):**
   - Extracted `iconForBookFormat`, `computeBookProgressFraction`, `bookStepOptionsFor`, `BookProgressHeroAndBar`, `BookSpecsAndFormatStrip`, and `BookPartsChecklistSection` from `DetailBookTrackingSection` (was 81.8% debug code units).
