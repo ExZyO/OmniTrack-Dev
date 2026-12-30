@@ -4,9 +4,8 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
-- **Smooth, Instant Liquid Glass Morph Animation (No Abrupt Snap or Delay):**
-  - **Gradual Transformation Between Scrolling & Rest:** Replaced the abrupt one-frame cut between solid, frosted, and liquid glass with a continuous smooth animation — blur radius, glass translucency, optical edge bending, and specular highlights now glide in and dissolve smoothly instead of popping in or out.
-  - **Eliminated Post-Scroll Delay:** Cut the post-scroll settle wait so the glass transformation begins right as your scroll comes to rest (and ignored tiny sub-pixel scroll tail ticks that used to hold the bar dark after scrolling already looked stopped).
+- **Steady Floating Bar Glass (No Switching When Scrolling or Stopping):**
+  - Removed scroll auto-pausing on the floating navigation bar so whichever style you pick (**Off**, **Frosted Blur**, or **Liquid Glass**) stays steady and consistent while scrolling and at rest instead of shifting every time you start or stop scrolling. Switching between styles in Performance & Smoothness still transitions smoothly.
 
 - **Publisher-First EPUB Typography & Native/Readium Parity (Indent, Alignment, Hyphenation, Line Spacing, Paragraph Spacing & Style Fixes):**
   - **Three-State First-Line Indent, Text Alignment & Word Hyphenation (Default: Publisher):** Replaced the old on/off switches with matching 3-way choices across both the in-reader **Typography & Reading** menu and **Reader Settings** — **First-Line Indent** (`Publisher / Always / Never`), **Text Alignment** (`Publisher / Left / Justify`), and **Word Hyphenation** (`Publisher / On / Off`). Both **Native** and **Readium** now behave identically: **Publisher** faithfully preserves the book's own indent width, alignment, and hyphenation (without adding or stripping indents), while overrides apply cleanly across both engines (including hyphenation on left-aligned text in Native).
@@ -469,10 +468,8 @@
 
 ## Technical Details
 
-- **Smooth Continuous Liquid-Glass Morph & Lower Settle Latency (`GlassBarShader`, `GlassBarSurface`, `OmniFloatingNavBar`, `HomeScreen`):**
-  - Added `uniform float surfaceMix` to `GlassBarShader` and scaled both optical refraction bend (`pow(rim, 0.18) * refractionStrength`) and specular highlight intensity continuously by `refractionStrength` (`0..1`), aligning `GlassSurfaceColor` to `#18181A` (`half3(24,24,26)/255`) across all states for mathematically seamless handoff with zero color or brightness jump.
-  - Replaced the binary `if/else` swap in `GlassBarSurface` with animated `blurProgress` (`320ms` in / `180ms` out) and `refractionProgress` (`380ms` in / `200ms` out, `FastOutSlowInEasing`), smoothly ramping `blurRadius` (`0..24dp`), `surfaceMix` (`0.86..0.55`), and shader refraction while still detaching live Haze and `RuntimeShader` passes once settled at `0` so 120Hz scrolling and `FROSTED_BLUR` / `OFF` stay zero-overhead.
-  - Filtered sub-pixel (`<= 0.5px`) scroll tail events in `OmniNavBarScrollState` and shortened `HomeScreen`'s post-scroll settle delay from `180ms` to `55ms` so the smooth liquid-glass transition starts immediately when scrolling stops.
+- **Steady Floating Bar Glass (`HomeScreen`, `OmniFloatingNavBar`, `GlassBarSurface`, `PerformanceSettingsSheet`):**
+  - Removed scroll-driven `pauseLiveBlur` / `isAnyTabScrolling` / `lastScrollEventNanos` toggling across tabs so **Off**, **Frosted Blur**, and **Liquid Glass** remain visually steady while scrolling and at rest without shifting back and forth on every gesture. Kept smooth style morphing in `GlassBarSurface` when changing modes in `PerformanceSettingsSheet`, while `OFF` and `FROSTED_BLUR` still never allocate or execute `RuntimeShader`.
 
 - **Publisher-First EPUB Typography Policy, Migration & Native/Readium Parity (`ReaderTypographyPolicy`, `ReaderTypographyPolicyTest`, `PreferenceManagerTypesLibraryAndReader`, `PreferenceManagerHeroCachePerformanceAndMediaTabs`, `EpubCssCascadeEngine`, `NativeEpubParser`, `EpubHtmlBlockParser`, `ReaderCanvasBlocks`, `ReaderCanvasHost`, `ReaderStyledBoxBlock`, `ReadiumXhtmlTransformer`, `ReadiumCanvasHost`, `ReaderTypographySheet`, `ReaderSettingsScreen`, `ReadiumXhtmlTransformerTest`):**
   - Added `ReaderIndentMode` (`PUBLISHER` / `ALWAYS` / `NEVER`), `ReaderAlignmentMode` (`PUBLISHER` / `LEFT` / `JUSTIFY`), `ReaderHyphenationMode` (`PUBLISHER` / `ON` / `OFF`), `usePublisherLineHeight`, `usePublisherParagraphSpacing`, and `typographyPublisherMigratedV1` on `ReaderThemeSettings`.

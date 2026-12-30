@@ -39,27 +39,23 @@ private const val ACTIVE_SURFACE_ALPHA = 0.55f
 private const val MAX_BLUR_RADIUS_DP = 24f
 
 /**
- * Floating navigation bar backdrop supporting three explicit modes with smooth, gradual morphing:
+ * Floating navigation bar backdrop supporting three steady modes with smooth style transitions:
  * - [FloatingBarGlassStyle.OFF]: solid translucent fill, zero live blur, zero shader.
  * - [FloatingBarGlassStyle.FROSTED_BLUR] (default): clean minimal Haze live blur + translucent fill,
  *   never allocating or running the AGSL liquid-refraction shader.
- * - [FloatingBarGlassStyle.LIQUID_GLASS]: neutral AGSL liquid-glass edge refraction on Android 13+
- *   (clean frosted blur + smooth neutral specular rim fallback on API < 33).
+ * - [FloatingBarGlassStyle.LIQUID_GLASS]: steady neutral AGSL liquid-glass edge refraction on Android 13+
+ *   (clean frosted blur + neutral specular rim fallback on API < 33).
  *
- * When [pauseLiveBlur] toggles during scrolling or when switching modes, blur radius, surface tint
- * opacity, and optical edge refraction morph smoothly instead of snapping in a single frame, while
- * still detaching live blur and shader passes once settled at 0 so 120Hz scrolling stays light.
+ * Stays consistently active while scrolling (no scroll-pause switching); changing styles in Settings
+ * morphs smoothly between Off, Frosted Blur, and Liquid Glass.
  */
 @Composable
 fun GlassBarSurface(
     hazeState: HazeState?,
     modifier: Modifier = Modifier,
-    glassStyle: FloatingBarGlassStyle = FloatingBarGlassStyle.FROSTED_BLUR,
-    pauseLiveBlur: Boolean = false
+    glassStyle: FloatingBarGlassStyle = FloatingBarGlassStyle.FROSTED_BLUR
 ) {
-    val wantLiveBlur = hazeState != null &&
-        glassStyle != FloatingBarGlassStyle.OFF &&
-        !pauseLiveBlur
+    val wantLiveBlur = hazeState != null && glassStyle != FloatingBarGlassStyle.OFF
     val wantLiquidRefraction = wantLiveBlur && glassStyle == FloatingBarGlassStyle.LIQUID_GLASS
 
     val blurProgress by animateFloatAsState(

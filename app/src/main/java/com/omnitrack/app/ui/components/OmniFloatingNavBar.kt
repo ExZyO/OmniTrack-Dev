@@ -115,10 +115,6 @@ class OmniNavBarScrollState {
     var labelVisibility by mutableFloatStateOf(1f)
         private set
 
-    /** Updated on every scroll/fling across any hosted tab so live glass blur pauses cleanly everywhere. */
-    var lastScrollEventNanos by mutableLongStateOf(0L)
-        private set
-
     private var accumulatedDelta = 0f
 
     fun expand() {
@@ -133,9 +129,6 @@ class OmniNavBarScrollState {
 
     val nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (abs(available.x) > 0.5f || abs(available.y) > 0.5f) {
-                lastScrollEventNanos = System.nanoTime()
-            }
             val deltaY = available.y
             if (deltaY == 0f) return Offset.Zero
 
@@ -155,24 +148,6 @@ class OmniNavBarScrollState {
             if (deltaY > 0f && accumulatedDelta < 0f) accumulatedDelta = deltaY
 
             return Offset.Zero
-        }
-
-        override fun onPostScroll(
-            consumed: Offset,
-            available: Offset,
-            source: NestedScrollSource
-        ): Offset {
-            if (abs(consumed.x) > 0.5f || abs(consumed.y) > 0.5f) {
-                lastScrollEventNanos = System.nanoTime()
-            }
-            return Offset.Zero
-        }
-
-        override suspend fun onPreFling(available: Velocity): Velocity {
-            if (abs(available.x) > 10f || abs(available.y) > 10f) {
-                lastScrollEventNanos = System.nanoTime()
-            }
-            return Velocity.Zero
         }
     }
 
@@ -204,7 +179,6 @@ fun OmniFloatingNavBar(
     modifier: Modifier = Modifier,
     hazeState: HazeState? = null,
     glassStyle: FloatingBarGlassStyle = FloatingBarGlassStyle.FROSTED_BLUR,
-    pauseLiveBlur: Boolean = false,
     onActiveTabReSelected: ((NavDestination) -> Unit)? = null
 ) {
     val density = LocalDensity.current.density
@@ -335,8 +309,7 @@ fun OmniFloatingNavBar(
                             GlassBarSurface(
                                 hazeState = hazeState,
                                 modifier = Modifier.matchParentSize(),
-                                glassStyle = glassStyle,
-                                pauseLiveBlur = pauseLiveBlur
+                                glassStyle = glassStyle
                             )
                         }
 

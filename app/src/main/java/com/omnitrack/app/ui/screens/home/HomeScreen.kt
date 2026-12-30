@@ -599,46 +599,6 @@ fun HomeScreen(
     }
     val enableLiveNavBlur = effectiveNavBarGlassStyle != com.omnitrack.app.data.preferences.FloatingBarGlassStyle.OFF
 
-    // Auto-pause live glass blur & liquid refraction while scrolling on ANY of the 5 main tabs
-    // (Home, Library, Discover, History, Settings) so 120Hz scrolling stays consistently smooth.
-    var isNestedTabScrolling by remember { mutableStateOf(false) }
-    LaunchedEffect(navScrollState.lastScrollEventNanos, enableLiveNavBlur) {
-        if (!enableLiveNavBlur || navScrollState.lastScrollEventNanos == 0L) {
-            isNestedTabScrolling = false
-            return@LaunchedEffect
-        }
-        isNestedTabScrolling = true
-        delay(55L)
-        isNestedTabScrolling = false
-    }
-    val isAnyTabScrolling by remember(
-        enableLiveNavBlur,
-        modalState.currentNavDestination,
-        pagerState,
-        dynamicTabs,
-        homeListState,
-        viewModel.settingsScrollState
-    ) {
-        derivedStateOf {
-            if (!enableLiveNavBlur) {
-                false
-            } else {
-                val directScroll = when (modalState.currentNavDestination) {
-                    NavDestination.HOME -> homeListState.isScrollInProgress
-                    NavDestination.LIBRARY -> {
-                        val activeKey = dynamicTabs.getOrNull(pagerState.currentPage)?.key
-                        val gridScrolling = activeKey != null && tabGridStates[activeKey]?.isScrollInProgress == true
-                        val listScrolling = activeKey != null && tabListStates[activeKey]?.isScrollInProgress == true
-                        gridScrolling || listScrolling || pagerState.isScrollInProgress
-                    }
-                    NavDestination.SETTINGS -> viewModel.settingsScrollState.isScrollInProgress
-                    else -> false
-                }
-                directScroll || isNestedTabScrolling
-            }
-        }
-    }
-
     androidx.compose.runtime.CompositionLocalProvider(
         com.omnitrack.app.ui.components.LocalCustomPosterPattern provides customPosterPattern
     ) {
@@ -946,7 +906,6 @@ fun HomeScreen(
                     scrollState = navScrollState,
                     hazeState = if (enableLiveNavBlur) hazeState else null,
                     glassStyle = effectiveNavBarGlassStyle,
-                    pauseLiveBlur = isAnyTabScrolling,
                     onActiveTabReSelected = { destination ->
                         if (destination == NavDestination.LIBRARY) {
                             val activeKey = dynamicTabs.getOrNull(pagerState.currentPage)?.key
