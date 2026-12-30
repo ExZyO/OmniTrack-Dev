@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Split Five Remaining Non-Reader Screens Into Smaller Parts (Same Look & Behavior):**
+  - Broke down **Book Detail tracking** (81.8%), **User Profile** sheet (81.8%), **Local Book Picker** (81.7%), **Volume/Chapter Detail** sheet (76.1%), and **Discover Search Header** (75.2%) into smaller, focused sections so every non-reader screen sits well below Android's optimization threshold while keeping identical layout, controls, filters, and saving.
+  - Added automated tests verifying book progress calculations, step buttons and format icons, local book filtering/duplicate removal/sorting, unique picker rows and file sizes, and volume date formatting.
+
 - **Split Five More High-Usage Areas Into Smaller Parts (Same Look & Behavior):**
   - Broke down **Library Tab layout** (93.9%), **Local Book Import scanner** (93.5%), **Fanfic Detail tracking section** (93.4%), **Fanfic Import hub** (91.7%), and **Backup & Restore sheet** (90.7%) into smaller, focused sections so they stay well below Android's optimization limit while preserving every button, filter, import step, and repair option.
   - Added automated tests verifying natural volume ordering, per-tab library filter overlays, multi-select manga subtype chips, and fanfic reading-time calculations.
@@ -521,6 +525,14 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Screen Split Wave #4 — Remaining Non-Reader Screens (`DetailBookTrackingSection`, `DetailBookTrackingSections`, `UserProfileSheet`, `UserProfileSheetSections`, `DiscoverSearchHeader`, `DiscoverSearchSubFilters`, `LocalBookPickerScreen`, `LocalBookPickerSections`, `VolumeChapterDetailSheet`, `VolumeChapterDetailSections`, `Wave4SplitParityTest`):**
+  - Extracted `iconForBookFormat`, `computeBookProgressFraction`, `bookStepOptionsFor`, `BookProgressHeroAndBar`, `BookSpecsAndFormatStrip`, and `BookPartsChecklistSection` from `DetailBookTrackingSection` (was 81.8% debug code units).
+  - Extracted `UserProfileHeaderBanner`, `UserProfileIdentityAndActionsRow`, `UserProfileDirectMessageComposer`, and `UserProfileListButtonsAndTabs` from `UserProfileSheet` (was 81.8% debug code units).
+  - Extracted `DiscoverSubFilterBars`, `DiscoverUnderlineSubRow`, and `DiscoverAiResolutionBanner` from `DiscoverSearchHeader` (was 75.2% debug code units).
+  - Extracted `LocalBookSortMode`, `PickerListRow`, `filterAndSortBookFolders`, `flattenPickerRows`, `formatPickerFileSize`, `LocalBookPickerHeaderAndSearch`, `LocalBookPickerFilterDrawer`, `LocalBookPickerBody`, `LocalBookPickerBottomBar`, and `PickerMiniPill` from `LocalBookPickerScreen` (was 81.7% debug code units).
+  - Extracted `formatVolumeDate`, `VolumeSheetTopNavStrip`, `VolumeSheetHeadlineRow`, and `VolumeSheetQuickActionsAndSynopsis` from `VolumeChapterDetailSheet` (was 76.1% debug code units), and removed the duplicate `SheetActionPill` and `formatVolumeDate` copies left in `VolumeChapterDetailSheet`.
+  - Added `Wave4SplitParityTest` covering book progress clamping/step options/icons, folder filtering/dedup/sorting, unique picker row keys/subgroup headers/file-size formatting, and ISO volume date formatting.
 
 - **Screen & Scanner Split Wave #3 (`HomeLibraryTabScaffold`, `HomeLibraryTabHeaderSections`, `LocalBookTreeScanner`, `LocalBookTreeImportHelpers`, `DetailFanficTrackingSection`, `DetailFanficTrackingSections`, `FanficImportSheet`, `FanficImportTabSections`, `BackupRestoreSheet`, `BackupRestoreTabSections`, `Wave3SplitParityTest`):**
   - Extracted `buildActiveSubFilterPills`, `LibraryMultiSelectTopBarHost`, `LibraryTopActionHeader`, and `LibraryActiveSubFilterRow` from `HomeLibraryTabScaffold` (was 15,390 debug code units / 93.9%).
