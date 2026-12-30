@@ -669,6 +669,7 @@ class PreferenceManager(internal val context: Context) {
     suspend fun mergeCachedMultiRatings(key: String, incoming: CachedMultiRatings) = mergeCachedMultiRatingsImpl(key, incoming)
     val performanceSettings: Flow<PerformanceSettings> = buildPerformanceSettingsFlow()
     suspend fun setPerformanceModeEnabled(enabled: Boolean) = setPerformanceModeEnabledImpl(enabled)
+    suspend fun setFloatingBarGlassStyle(style: FloatingBarGlassStyle) = setFloatingBarGlassStyleImpl(style)
     suspend fun setPerformanceOption(key: String, enabled: Boolean) = setPerformanceOptionImpl(key, enabled)
     suspend fun resetPerformanceSettings() = resetPerformanceSettingsImpl()
     val mediaCategoryPrefs: Flow<MediaCategoryPrefs> = buildMediaCategoryPrefsFlow()

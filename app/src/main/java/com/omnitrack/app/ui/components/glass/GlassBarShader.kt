@@ -1,11 +1,16 @@
 package com.omnitrack.app.ui.components.glass
 
+/**
+ * Neutral AGSL liquid-glass edge refraction shader (Android 13+).
+ * Refracts the live backdrop along the curved capsule rim with a clean neutral white specular
+ * highlight and zero cyan/gold color bias so it matches OLED black, monochrome, and colorful themes.
+ */
 internal const val GlassBarShader = """
 uniform shader backdrop;
 uniform float2 resolution;
 uniform float density;
 uniform float outset;
-uniform float glowStrength;
+uniform float refractionStrength;
 
 half3 sampleLight(float2 position, float2 tangent) {
     float2 spread = tangent * density * 10.0;
@@ -28,25 +33,25 @@ half4 main(float2 position) {
         / max(distanceToCenter, 0.001);
     float2 tangent = float2(-normal.y, normal.x);
     float depth = max(-distanceToEdge, 0.0) / density;
-    half3 surface = mix(backdrop.eval(position).rgb, half3(28.0, 28.0, 30.0) / 255.0, 0.55);
-    if (depth >= 16.0 || glowStrength <= 0.0) return half4(surface * coverage, coverage);
+    half3 surface = mix(backdrop.eval(position).rgb, half3(24.0, 24.0, 26.0) / 255.0, 0.55);
+    if (depth >= 16.0 || refractionStrength <= 0.0) return half4(surface * coverage, coverage);
 
     float rim = exp(-0.0565 * depth - 0.0322 * depth * depth);
-    float upperLight = 0.18 + 0.82 * pow(max(-normal.y, 0.0), 0.65);
+    float upperLight = 0.22 + 0.78 * pow(max(-normal.y, 0.0), 0.65);
     float bend = pow(rim, 0.18);
 
-    half3 redLight = sampleLight(position - normal * density * 16.0 * bend, tangent);
-    half3 greenLight = sampleLight(position - normal * density * 62.0 * bend, tangent);
-    half3 blueLight = sampleLight(position - normal * density * 57.0 * bend, tangent);
+    half3 redLight = sampleLight(position - normal * density * 18.0 * bend, tangent);
+    half3 greenLight = sampleLight(position - normal * density * 46.0 * bend, tangent);
+    half3 blueLight = sampleLight(position - normal * density * 40.0 * bend, tangent);
     half3 refracted = half3(redLight.r, greenLight.g, blueLight.b);
     half luminance = dot(refracted, half3(0.2126, 0.7152, 0.0722));
-    refracted = clamp(mix(half3(luminance), refracted, 1.25), 0.0, 1.0);
+    half3 neutralRefract = clamp(mix(half3(luminance), refracted, 1.08), 0.0, 1.0);
 
-    half3 sheen = half3(0.0, 0.22, 0.25) + refracted * half3(0.0953, 0.3152, 0.3822);
-    half3 color = surface + sheen * rim * upperLight * glowStrength;
+    half3 sheen = half3(0.08, 0.08, 0.09) + neutralRefract * half3(0.24, 0.24, 0.25);
+    half3 color = surface + sheen * rim * upperLight * refractionStrength;
     float highlight = exp(-pow((depth - 0.35) / 0.42, 2.0));
-    float highlightLight = 0.12 + 0.88 * sqrt(max((1.0 - normal.y) * 0.5, 0.0));
-    color += half3(0.25) * highlight * highlightLight * glowStrength;
+    float highlightLight = 0.14 + 0.86 * sqrt(max((1.0 - normal.y) * 0.5, 0.0));
+    color += half3(0.26) * highlight * highlightLight * refractionStrength;
     return half4(clamp(color, 0.0, 1.0) * coverage, coverage);
 }
 """

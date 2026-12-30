@@ -113,9 +113,16 @@ internal fun PreferenceManager.buildPerformanceSettingsFlow(): Flow<PerformanceS
         // autoPauseBlurOnScroll = true, downsampleGridCovers = true,
         // prefetchAdjacentTabs = false (limit offscreen tabs), hardwareBitmaps = true.
         val perfMode = prefs[PreferencesKeys.PERF_MODE_ENABLED] ?: false
+        val savedLiveBlur = prefs[PreferencesKeys.PERF_LIVE_NAV_BLUR] ?: true
+        val savedGlassStyle = FloatingBarGlassStyle.fromKey(
+            raw = prefs[PreferencesKeys.PERF_FLOATING_BAR_GLASS_STYLE],
+            fallbackLiveBlur = savedLiveBlur
+        )
+        val effectiveGlassStyle = if (perfMode) FloatingBarGlassStyle.OFF else savedGlassStyle
         val resolved = PerformanceSettings(
             performanceModeEnabled = perfMode,
-            liveNavBarBlur = if (perfMode) false else (prefs[PreferencesKeys.PERF_LIVE_NAV_BLUR] ?: true),
+            floatingBarGlassStyle = effectiveGlassStyle,
+            liveNavBarBlur = effectiveGlassStyle != FloatingBarGlassStyle.OFF,
             autoPauseBlurOnScroll = true,
             downsampleGridCovers = true,
             disableCardDepthEffects = if (perfMode) true else (prefs[PreferencesKeys.PERF_DISABLE_CARD_DEPTH] ?: false),
@@ -137,6 +144,16 @@ internal suspend fun PreferenceManager.setPerformanceModeEnabledImpl(enabled: Bo
             prefs[PreferencesKeys.PERF_DISABLE_CARD_DEPTH] = true
             prefs[PreferencesKeys.PERF_DISABLE_CARD_ANIMS] = true
         } else {
+            val savedStyle = FloatingBarGlassStyle.fromKey(
+                raw = prefs[PreferencesKeys.PERF_FLOATING_BAR_GLASS_STYLE],
+                fallbackLiveBlur = true
+            )
+            val restoredStyle = if (savedStyle == FloatingBarGlassStyle.OFF) {
+                FloatingBarGlassStyle.FROSTED_BLUR
+            } else {
+                savedStyle
+            }
+            prefs[PreferencesKeys.PERF_FLOATING_BAR_GLASS_STYLE] = restoredStyle.key
             prefs[PreferencesKeys.PERF_LIVE_NAV_BLUR] = true
             prefs[PreferencesKeys.PERF_DISABLE_CARD_DEPTH] = false
             prefs[PreferencesKeys.PERF_DISABLE_CARD_ANIMS] = false
@@ -144,10 +161,25 @@ internal suspend fun PreferenceManager.setPerformanceModeEnabledImpl(enabled: Bo
     }
 }
 
+internal suspend fun PreferenceManager.setFloatingBarGlassStyleImpl(style: FloatingBarGlassStyle) {
+    context.dataStore.edit { prefs ->
+        prefs[PreferencesKeys.PERF_FLOATING_BAR_GLASS_STYLE] = style.key
+        prefs[PreferencesKeys.PERF_LIVE_NAV_BLUR] = style != FloatingBarGlassStyle.OFF
+        val noDepth = prefs[PreferencesKeys.PERF_DISABLE_CARD_DEPTH] ?: false
+        val noAnims = prefs[PreferencesKeys.PERF_DISABLE_CARD_ANIMS] ?: false
+        prefs[PreferencesKeys.PERF_MODE_ENABLED] =
+            (style == FloatingBarGlassStyle.OFF) && noDepth && noAnims
+    }
+}
+
 internal suspend fun PreferenceManager.setPerformanceOptionImpl(key: String, enabled: Boolean) {
     context.dataStore.edit { prefs ->
         when (key.uppercase()) {
-            "LIVE_BLUR" -> prefs[PreferencesKeys.PERF_LIVE_NAV_BLUR] = enabled
+            "LIVE_BLUR" -> {
+                prefs[PreferencesKeys.PERF_LIVE_NAV_BLUR] = enabled
+                prefs[PreferencesKeys.PERF_FLOATING_BAR_GLASS_STYLE] =
+                    if (enabled) FloatingBarGlassStyle.FROSTED_BLUR.key else FloatingBarGlassStyle.OFF.key
+            }
             "DISABLE_CARD_DEPTH" -> prefs[PreferencesKeys.PERF_DISABLE_CARD_DEPTH] = enabled
             "DISABLE_ANIMS" -> prefs[PreferencesKeys.PERF_DISABLE_CARD_ANIMS] = enabled
             "AUTO_PRECACHE_COVERS" -> prefs[PreferencesKeys.PERF_AUTO_PRECACHE_LIBRARY_COVERS] = enabled
@@ -162,6 +194,7 @@ internal suspend fun PreferenceManager.setPerformanceOptionImpl(key: String, ena
 internal suspend fun PreferenceManager.resetPerformanceSettingsImpl() {
     context.dataStore.edit { prefs ->
         prefs.remove(PreferencesKeys.PERF_MODE_ENABLED)
+        prefs.remove(PreferencesKeys.PERF_FLOATING_BAR_GLASS_STYLE)
         prefs.remove(PreferencesKeys.PERF_LIVE_NAV_BLUR)
         prefs.remove(PreferencesKeys.PERF_AUTO_PAUSE_BLUR_SCROLL)
         prefs.remove(PreferencesKeys.PERF_DOWNSAMPLE_GRID_COVERS)

@@ -250,6 +250,7 @@ internal object PreferencesKeys {
 
     // Performance & Smoothness
     val PERF_MODE_ENABLED = booleanPreferencesKey("perf_mode_enabled")
+    val PERF_FLOATING_BAR_GLASS_STYLE = stringPreferencesKey("perf_floating_bar_glass_style")
     val PERF_LIVE_NAV_BLUR = booleanPreferencesKey("perf_live_nav_blur")
     val PERF_AUTO_PAUSE_BLUR_SCROLL = booleanPreferencesKey("perf_auto_pause_blur_scroll")
     val PERF_DOWNSAMPLE_GRID_COVERS = booleanPreferencesKey("perf_downsample_grid_covers")

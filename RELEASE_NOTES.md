@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Floating Bar Glass Options (Off / Frosted Blur / Neutral Liquid Glass) & Smooth Scroll Pause Across All Tabs:**
+  - **Three Clear Floating Bar Styles in Performance & Smoothness:** Choose between **Off** (solid translucent bar for maximum FPS), **Frosted Blur** (clean minimal frosted glass — default, with zero unused shader overhead), and **Liquid Glass** (subtle neutral liquid-glass edge refraction without any cyan or gold glow tint).
+  - **Auto-Pause Blur & Refraction While Scrolling Everywhere:** Extended live blur and refraction scroll auto-pausing beyond Library to **Home**, **Discover**, **History**, and **Settings** so scrolling stays smooth across every main tab.
+
 - **Unified Native & Readium Progress, Crisp Readium Read-Aloud Highlights, Smooth Native Selection Handles, No Highlight Bleed & Scrollable Long Reader Notes:**
   - **Fixed Multi-Paragraph Highlights Dropping Lines After Line Breaks & Readium Edge Auto-Scroll:** Multi-paragraph highlights in Native mode where a paragraph contains a soft line break now highlight every single selected line cleanly without dropping the trailing line or spilling into the next paragraph, and dragging a selection up or down near the top or bottom edge in Readium mode now smoothly auto-scrolls the page just like Native mode.
   - **Calibrated Moon+ Reader Screen Pages & Reading Time Across Both Native and Readium:** Calibrated screen-page height (subtracting top/bottom reading padding and applying Moon+ Reader's partial bottom-line wrap allowance) and reading speed (matching Moon+ Reader's 220 WPM default instead of 260 WPM) so chapter page counts, current page, and minutes left match Moon+ Reader closely at the same font size and spot across both Native and Readium.
@@ -455,6 +459,12 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Floating Bar Glass Modes (`FloatingBarGlassStyle`: `OFF` / `FROSTED_BLUR` / `LIQUID_GLASS`), Neutral AGSL Refraction Shader & All-Tab Scroll Auto-Pause (`PreferenceManagerTypesLibraryAndReader`, `PreferenceManagerPreferencesKeys`, `PreferenceManagerHeroCachePerformanceAndMediaTabs`, `PreferenceManager`, `GlassBarShader`, `GlassBarSurface`, `OmniFloatingNavBar`, `HomeScreen`, `PerformanceSettingsSheet`, `FloatingBarGlassStyleTest`):**
+  - Added `FloatingBarGlassStyle` (`OFF`, `FROSTED_BLUR` default, `LIQUID_GLASS`) backed by `PERF_FLOATING_BAR_GLASS_STYLE` with seamless fallback migration from legacy `PERF_LIVE_NAV_BLUR` and automatic override to `OFF` when `Performance Mode` is enabled.
+  - Removed the dead `glowEnabled` / `drawJellyGlow` navbar glow path so `FROSTED_BLUR` never allocates or runs `RuntimeShader`, updated `GlassBarShader` to pure neutral refraction (zero cyan/teal bias, zero gold halo) used exclusively when `LIQUID_GLASS` is selected on Android 13+ (with a clean frosted + neutral rim fallback on API < 33).
+  - Extended scroll-driven blur/refraction pausing from Library-only to all five main tabs (`Home`, `Library`, `Discover`, `History`, `Settings`) by tracking direct scroll states alongside `OmniNavBarScrollState.lastScrollEventNanos` (`onPreScroll`/`onPostScroll`/`onPreFling`) with a 180ms settle window.
+  - Replaced the single glass blur switch in `PerformanceSettingsSheet` with a 3-choice rectangular selector (`Off | Frosted Blur | Liquid Glass`).
 
 - **Unified Word-Weighted Reader Progress, Readium Per-Line Highlight Insets, Native Selection Handle & Bleed Fixes, and Scrollable Note Popups (`ReaderProgressCalculator`, `ReaderProgressCalculatorTest`, `OmniReaderScreen`, `OmniReaderScreenHelpers`, `ReaderCanvasHost`, `ReadiumCanvasHost`, `ReaderSideEffectsHost`, `OmniReaderChromeHost`, `ReadiumHostHelpers`, `ReaderAnnotationLocator`, `ReaderSelectionLayoutRegistry`, `ReaderSelectionHandles`, `ReaderCanvasDrawHelpers`, `ReaderCanvasBlocks`, `ReaderDropCapParagraph`, `ReaderStyledBoxBlock`, `ReaderSelectionHighlightMenu`, `ReaderFootnotePopover`, `ReaderSelectionAndHighlightParityTest`):**
   - Fixed multi-paragraph highlights containing internal `<br>` line breaks in `ReaderAnnotationLocator.resolveHighlightSpan` (greedily consuming consecutive newline-separated segments that belong to the same `EpubBlock` before advancing `cursorBlk`, preventing both next-paragraph bleed and dropped trailing lines) + added regression test in `ReaderSelectionAndHighlightParityTest`.

@@ -188,11 +188,26 @@ data class GroupViewSettings(
         )
 }
 
+enum class FloatingBarGlassStyle(val key: String, val label: String) {
+    OFF("OFF", "Off"),
+    FROSTED_BLUR("FROSTED_BLUR", "Frosted Blur"),
+    LIQUID_GLASS("LIQUID_GLASS", "Liquid Glass");
+
+    companion object {
+        fun fromKey(raw: String?, fallbackLiveBlur: Boolean = true): FloatingBarGlassStyle {
+            val norm = raw?.trim()?.uppercase()
+            return entries.firstOrNull { it.key == norm }
+                ?: if (fallbackLiveBlur) FROSTED_BLUR else OFF
+        }
+    }
+}
+
 @Immutable
 
 data class PerformanceSettings(
     val performanceModeEnabled: Boolean = false,
-    val liveNavBarBlur: Boolean = true,
+    val floatingBarGlassStyle: FloatingBarGlassStyle = FloatingBarGlassStyle.FROSTED_BLUR,
+    val liveNavBarBlur: Boolean = floatingBarGlassStyle != FloatingBarGlassStyle.OFF,
     val autoPauseBlurOnScroll: Boolean = true,
     val downsampleGridCovers: Boolean = true,
     val disableCardDepthEffects: Boolean = false,

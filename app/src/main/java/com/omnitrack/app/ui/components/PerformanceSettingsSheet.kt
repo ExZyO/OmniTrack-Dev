@@ -2,6 +2,7 @@ package com.omnitrack.app.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,11 +51,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.cache.LibraryCoverPreCacheManager
+import com.omnitrack.app.data.preferences.FloatingBarGlassStyle
 import com.omnitrack.app.data.preferences.PerformanceSettings
 import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.ui.theme.AccentGold
@@ -147,7 +150,7 @@ fun PerformanceSettingsContent(
     val scope = rememberCoroutineScope()
     var showAdvanced by remember { mutableStateOf(initiallyExpanded) }
 
-    val reduceLiveBlur = !settings.liveNavBarBlur
+    val reduceLiveBlur = settings.floatingBarGlassStyle == FloatingBarGlassStyle.OFF
     val activeCount = listOf(
         reduceLiveBlur,
         settings.disableCardDepthEffects,
@@ -197,12 +200,61 @@ fun PerformanceSettingsContent(
         AnimatedVisibility(visible = showAdvanced) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.6.dp)
-                PerfSwitchRow(
-                    title = "Disable Floating Bar Glass Blur",
-                    subtitle = "Biggest FPS boost — uses a translucent bar instead of live blur",
-                    checked = reduceLiveBlur,
-                    onCheckedChange = { reduce -> scope.launch { preferenceManager.setPerformanceOption("LIVE_BLUR", !reduce) } }
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                ) {
+                    Text(
+                        text = "Floating Bar Glass",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Auto-pauses while scrolling across all tabs",
+                        fontSize = 12.sp,
+                        color = TextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FloatingBarGlassStyle.entries.forEach { option ->
+                            val selected = settings.floatingBarGlassStyle == option
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (selected) AccentGold else Color.White.copy(alpha = 0.06f)
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) AccentGold else Color.White.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable {
+                                        scope.launch { preferenceManager.setFloatingBarGlassStyle(option) }
+                                    }
+                                    .padding(vertical = 9.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = option.label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) OnAccentColor else TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
                 HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.6.dp)
                 PerfSwitchRow(
                     title = "Skip Card Depth & Sheen",
