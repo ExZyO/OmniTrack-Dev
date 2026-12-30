@@ -756,24 +756,28 @@ internal fun LibraryTabScaffoldContent(
             }.toSet()
         }
 
+        val tabScrollJobRef = remember { arrayOf<kotlinx.coroutines.Job?>(null) }
         if (libSettings.showCategoryTabs && dynamicTabs.size > 1) {
             ChimanewLibraryGroupTabRow(
                 tabs = dynamicTabs,
-                selectedPage = pagerState.currentPage.coerceIn(0, dynamicTabs.lastIndex),
+                selectedPage = pagerState.targetPage.coerceIn(0, dynamicTabs.lastIndex),
                 showCounts = libSettings.showTabItemCounts,
                 countsByKey = tabCounts,
                 filteredTabKeys = filteredTabKeys,
                 onTabSelected = { idx ->
-                    dynamicTabs.getOrNull(idx)?.key?.let { modalState.savedLibraryTabKey = it }
-                    if (idx != pagerState.currentPage) {
-                        coroutineScope.launch {
-                            pagerState.animateScrollToPage(
-                                page = idx,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
+                    val target = idx.coerceIn(0, dynamicTabs.lastIndex)
+                    if (target != pagerState.targetPage || pagerState.currentPage != target) {
+                        tabScrollJobRef[0]?.cancel()
+                        tabScrollJobRef[0] = coroutineScope.launch {
+                            runCatching {
+                                pagerState.animateScrollToPage(
+                                    page = target,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }

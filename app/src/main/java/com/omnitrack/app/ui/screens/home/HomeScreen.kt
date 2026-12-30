@@ -368,14 +368,23 @@ fun HomeScreen(
         }
     }
 
-    // Dynamic Chimanew Library Group Tabs
+    // Dynamic Chimanew Library Group Tabs (isolated from raw summary list updates so syncs never cancel tab taps)
+    val hasUncategorizedInCategoryMode = remember(
+        libSettings.groupMode,
+        allCategories,
+        uiState.allMediaSummaries,
+        categoryAssignments
+    ) {
+        libSettings.groupMode == LibraryGroupMode.BY_CATEGORY &&
+            allCategories.isNotEmpty() &&
+            uiState.allMediaSummaries.any { categoryAssignments[it.id].isNullOrEmpty() }
+    }
     val dynamicTabs = remember(
         libSettings.groupMode,
         libSettings.showHiddenCategories,
         mediaCategoryPrefs,
         allCategories,
-        uiState.allMediaSummaries,
-        categoryAssignments,
+        hasUncategorizedInCategoryMode,
         combineBooksAndNovels
     ) {
         when (libSettings.groupMode) {
@@ -417,8 +426,7 @@ fun HomeScreen(
                     .forEach { cat ->
                         add(LibraryGroupTab(key = "CAT_${cat.id}", label = cat.name, categoryId = cat.id))
                     }
-                val hasUncategorized = uiState.allMediaSummaries.any { categoryAssignments[it.id].isNullOrEmpty() }
-                if (hasUncategorized && allCategories.isNotEmpty()) {
+                if (hasUncategorizedInCategoryMode) {
                     add(LibraryGroupTab(key = "CAT_NONE", label = "Uncategorized", isUncategorized = true))
                 }
             }
@@ -450,75 +458,46 @@ fun HomeScreen(
         }
     }
 
-    // Kinematic library pager
-    val resolvedInitialPage = remember(dynamicTabs) {
-        val byPending = viewModel.pendingLibraryTabKey?.let { key ->
-            dynamicTabs.indexOfFirst { it.key == key }.takeIf { it >= 0 }
-        }
-        val bySaved = viewModel.savedLibraryTabKey?.let { key ->
-            dynamicTabs.indexOfFirst { it.key == key }.takeIf { it >= 0 }
-        }
-        (byPending ?: bySaved ?: viewModel.savedLibraryPageIndex)
-            .coerceIn(0, (dynamicTabs.size - 1).coerceAtLeast(0))
+    // Kinematic library pager — single source of truth via LibraryTabNavigationPolicy
+    val dynamicTabKeys = remember(dynamicTabs) { dynamicTabs.map { it.key } }
+    val resolvedInitialPage = remember(dynamicTabKeys) {
+        LibraryTabNavigationPolicy.resolveInitialPage(
+            tabKeys = dynamicTabKeys,
+            pendingKey = viewModel.pendingLibraryTabKey,
+            savedKey = viewModel.savedLibraryTabKey,
+            savedPageIndex = viewModel.savedLibraryPageIndex,
+            combineBooksAndNovels = combineBooksAndNovels
+        )
     }
     val pagerState = rememberPagerState(
         initialPage = resolvedInitialPage,
         pageCount = { dynamicTabs.size.coerceAtLeast(1) }
     )
+    val latestDynamicTabs by rememberUpdatedState(dynamicTabs)
+    LibraryPagerNavigationCoordinator(
+        pagerState = pagerState,
+        dynamicTabs = dynamicTabs,
+        dynamicTabKeys = dynamicTabKeys,
+        groupMode = libSettings.groupMode,
+        combineBooksAndNovels = combineBooksAndNovels,
+        pendingTabKey = modalState.pendingLibraryTabKey,
+        savedTabKey = modalState.savedLibraryTabKey,
+        onClearPendingTabKey = { modalState.pendingLibraryTabKey = null },
+        onPersistSettledTab = { idx, key, mediaType ->
+            viewModel.savedLibraryPageIndex = idx
+            modalState.savedLibraryTabKey = key
+            viewModel.selectMediaType(mediaType)
+        },
+        onPersistDisposedTab = { idx, key ->
+            viewModel.savedLibraryPageIndex = idx
+            viewModel.savedLibraryTabKey = key
+        }
+    )
 
-    LaunchedEffect(dynamicTabs.size, libSettings.groupMode) {
-        if (pagerState.currentPage >= dynamicTabs.size) {
-            pagerState.scrollToPage(0)
-        }
-    }
-    LaunchedEffect(modalState.pendingLibraryTabKey, modalState.savedLibraryTabKey, dynamicTabs) {
-        val targetKey = modalState.pendingLibraryTabKey
-        if (targetKey != null) {
-            var targetIdx = dynamicTabs.indexOfFirst { it.key == targetKey }
-            if (targetIdx < 0 && combineBooksAndNovels &&
-                (targetKey == "MT_NOVEL" || targetKey == "MT_NOVEL_LN" || targetKey == "MT_NOVEL_WN")
-            ) {
-                targetIdx = dynamicTabs.indexOfFirst { it.key == "MT_BOOK" }
-            }
-            if (targetIdx < 0 && targetKey == "MT_NOVEL") {
-                targetIdx = dynamicTabs.indexOfFirst { it.key == "MT_NOVEL_LN" || it.key == "MT_NOVEL_WN" }
-            }
-            if (targetIdx >= 0) {
-                runCatching { pagerState.scrollToPage(targetIdx) }
-                modalState.savedLibraryTabKey = dynamicTabs[targetIdx].key
-                viewModel.savedLibraryPageIndex = targetIdx
-            }
-            modalState.pendingLibraryTabKey = null
-        } else {
-            val savedKey = modalState.savedLibraryTabKey
-            if (savedKey != null) {
-                val savedIdx = dynamicTabs.indexOfFirst { it.key == savedKey }
-                if (savedIdx >= 0 && pagerState.currentPage != savedIdx) {
-                    runCatching { pagerState.scrollToPage(savedIdx) }
-                    viewModel.savedLibraryPageIndex = savedIdx
-                }
-            }
-        }
-    }
-    LaunchedEffect(pagerState) {
-        var wasScrolling = false
-        androidx.compose.runtime.snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }
-            .collect { (scrolling, settled) ->
-                if (scrolling) {
-                    wasScrolling = true
-                } else if (wasScrolling) {
-                    wasScrolling = false
-                    viewModel.savedLibraryPageIndex = settled
-                    dynamicTabs.getOrNull(settled)?.key?.let { key ->
-                        modalState.savedLibraryTabKey = key
-                    }
-                }
-            }
-    }
     // Hard scroll gate: palette precompute never runs during library flings
-    LaunchedEffect(pagerState, dynamicTabs) {
+    LaunchedEffect(pagerState, dynamicTabKeys) {
         androidx.compose.runtime.snapshotFlow {
-            val activeKey = dynamicTabs.getOrNull(pagerState.currentPage)?.key
+            val activeKey = latestDynamicTabs.getOrNull(pagerState.currentPage)?.key
             pagerState.isScrollInProgress ||
                 (activeKey != null && tabGridStates[activeKey]?.isScrollInProgress == true) ||
                 (activeKey != null && tabListStates[activeKey]?.isScrollInProgress == true)
@@ -526,27 +505,15 @@ fun HomeScreen(
             com.omnitrack.app.ui.components.CoverGlowCache.setScrolling(scrolling)
         }
     }
-    LaunchedEffect(pagerState.settledPage, dynamicTabs) {
-        val activeTab = dynamicTabs.getOrNull(pagerState.settledPage)
-        viewModel.selectMediaType(activeTab?.mediaTypeFilter ?: MediaType.ALL)
-        viewModel.savedLibraryPageIndex = pagerState.settledPage
-        activeTab?.key?.let { key ->
-            if (modalState.pendingLibraryTabKey == null) {
-                modalState.savedLibraryTabKey = key
-            }
-        }
-    }
 
     val pendingFanficTag by com.omnitrack.app.data.model.FanficTagFilterBus.pendingTag.collectAsState()
-    LaunchedEffect(pendingFanficTag, dynamicTabs) {
+    LaunchedEffect(pendingFanficTag) {
         val tag = pendingFanficTag ?: return@LaunchedEffect
         libFilters.fanficTagFilter = tag
         if (libSettings.groupMode != LibraryGroupMode.BY_MEDIA_TYPE) {
             prefManager.setChimanewGroupMode(LibraryGroupMode.BY_MEDIA_TYPE)
         }
-        val targetPage = dynamicTabs.indexOfFirst { it.mediaTypeFilter == MediaType.FANFICTION }.coerceAtLeast(0)
         viewModel.selectMediaType(MediaType.FANFICTION)
-        runCatching { pagerState.scrollToPage(targetPage) }
         modalState.pendingLibraryTabKey = "MT_FANFICTION"
         modalState.currentNavDestination = NavDestination.LIBRARY
         com.omnitrack.app.data.model.FanficTagFilterBus.consume()
@@ -562,7 +529,7 @@ fun HomeScreen(
         modalState.debouncedSearchQuery = q
         modalState.isSearchVisible = true
         modalState.currentNavDestination = NavDestination.LIBRARY
-        runCatching { pagerState.scrollToPage(0) }
+        modalState.pendingLibraryTabKey = latestDynamicTabs.firstOrNull()?.key ?: "MT_ALL"
         com.omnitrack.app.data.model.LibrarySearchBus.consume()
     }
 

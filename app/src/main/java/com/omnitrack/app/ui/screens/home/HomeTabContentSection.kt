@@ -17,9 +17,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -30,6 +33,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,11 +73,53 @@ internal fun ChimanewLibraryGroupTabRow(
     showCounts: Boolean,
     countsByKey: Map<String, Int>,
     filteredTabKeys: Set<String> = emptySet(),
+    tabListState: LazyListState = rememberLazyListState(),
     onTabSelected: (Int) -> Unit
 ) {
-    val tabListState = rememberLazyListState()
-    LaunchedEffect(selectedPage) {
-        tabListState.animateScrollToItem(selectedPage.coerceAtLeast(0))
+    val density = LocalDensity.current
+    val edgePaddingPx = remember(density) { with(density) { 20.dp.roundToPx() } }
+    val tabKeys = remember(tabs) { tabs.map { it.key } }
+    val isUserDragging by tabListState.interactionSource.collectIsDraggedAsState()
+    val revealScope = rememberCoroutineScope()
+    val revealJobRef = remember { arrayOf<kotlinx.coroutines.Job?>(null) }
+
+    // User drag immediately cancels any active programmatic tab-row reveal animation.
+    LaunchedEffect(isUserDragging) {
+        if (isUserDragging) {
+            revealJobRef[0]?.cancel()
+            revealJobRef[0] = null
+        }
+    }
+
+    // Reveal the selected tab with minimal delta instead of pinning it to the left edge.
+    LaunchedEffect(selectedPage, tabKeys) {
+        if (isUserDragging || tabs.isEmpty()) return@LaunchedEffect
+        if (tabListState.layoutInfo.visibleItemsInfo.isEmpty()) {
+            snapshotFlow { tabListState.layoutInfo.visibleItemsInfo.isNotEmpty() }.first { it }
+        }
+        if (isUserDragging) return@LaunchedEffect
+        val info = tabListState.layoutInfo
+        val plan = LibraryTabNavigationPolicy.computeTabRevealPlan(
+            selectedIndex = selectedPage.coerceIn(0, tabs.lastIndex),
+            tabCount = tabs.size,
+            viewportStartPx = info.viewportStartOffset,
+            viewportEndPx = info.viewportEndOffset,
+            visibleItems = info.visibleItemsInfo.map {
+                TabVisibleItemBounds(index = it.index, offsetPx = it.offset, sizePx = it.size)
+            },
+            edgePaddingPx = edgePaddingPx
+        )
+        if (plan is TabRevealPlan.NoScroll) return@LaunchedEffect
+        revealJobRef[0]?.cancel()
+        revealJobRef[0] = revealScope.launch {
+            runCatching {
+                when (plan) {
+                    TabRevealPlan.NoScroll -> Unit
+                    is TabRevealPlan.ScrollBy -> tabListState.animateScrollBy(plan.deltaPx)
+                    is TabRevealPlan.ScrollToItem -> tabListState.animateScrollToItem(plan.index, plan.offsetPx)
+                }
+            }
+        }
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {

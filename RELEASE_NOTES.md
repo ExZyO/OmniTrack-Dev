@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Fixed Library Category Tab Tap Snapping Back to Previous Tab (e.g. Books Returning to Anime):**
+  - Fixed the race where tapping a category tab like **Books** after scrolling the tab row (or right after closing Library Settings / during background sync) snapped the tab bar back to **Anime** and left the poster grid unmoved.
+  - Tapping any Library category tab now smoothly opens that tab every time (even during rapid taps or live sync updates), and the category tab strip now scrolls only as much as needed to keep the active tab visible instead of yanking it to the far left edge or fighting your finger drag.
+
 - **Steady Floating Bar Glass (No Switching When Scrolling or Stopping):**
   - Removed scroll auto-pausing on the floating navigation bar so whichever style you pick (**Off**, **Frosted Blur**, or **Liquid Glass**) stays steady and consistent while scrolling and at rest instead of shifting every time you start or stop scrolling. Switching between styles in Performance & Smoothness still transitions smoothly.
 
@@ -467,6 +471,12 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Single-Source-of-Truth Library Pager & Reveal-Not-Pin Category Tab Row (`LibraryTabNavigationPolicy`, `LibraryTabNavigationPolicyTest`, `Wave1LibraryTabVisualTest`, `HomeScreen`, `HomeLibraryTabScaffold`, `HomeTabContentSection`):**
+  - Extracted `LibraryTabNavigationPolicy` and `LibraryPagerNavigationCoordinator` as the single source of truth for Library pager navigation (net shrinking `HomeScreen.kt`), removing competing `savedLibraryTabKey` scroll triggers, duplicate `FanficTagFilterBus` / `LibrarySearchBus` direct `scrollToPage` calls, and `uiState.allMediaSummaries` churn on `dynamicTabs` (isolated to a single `hasUncategorizedInCategoryMode` boolean).
+  - Tab taps now animate `pagerState` via a single cancellable coroutine job (`pagerState.targetPage` drives immediate tab highlight) without eagerly writing `savedLibraryTabKey`; `savedLibraryTabKey` is persisted strictly on pager settle, explicit external navigation (`pendingLibraryTabKey`, deferred cleanly across async group-mode switches), or disposal/rotation (capturing `targetPage`).
+  - Replaced `ChimanewLibraryGroupTabRow`'s left-pinning `animateScrollToItem(selectedPage)` with `LibraryTabNavigationPolicy.computeTabRevealPlan` (minimal reveal-only `animateScrollBy` / right-edge `animateScrollToItem` when off-screen, `NoScroll` when already comfortably visible) and immediate cancellation on user drag via `interactionSource.collectIsDraggedAsState()`.
+  - Added pure JVM policy tests (`LibraryTabNavigationPolicyTest`) and Compose interaction tests (`Wave1LibraryTabVisualTest`) covering Books tap after closing settings + sync count updates, spam taps, pager swipe, pending navigation, group switch, and rotation/disposal.
 
 - **Steady Floating Bar Glass (`HomeScreen`, `OmniFloatingNavBar`, `GlassBarSurface`, `PerformanceSettingsSheet`):**
   - Removed scroll-driven `pauseLiveBlur` / `isAnyTabScrolling` / `lastScrollEventNanos` toggling across tabs so **Off**, **Frosted Blur**, and **Liquid Glass** remain visually steady while scrolling and at rest without shifting back and forth on every gesture. Kept smooth style morphing in `GlassBarSurface` when changing modes in `PerformanceSettingsSheet`, while `OFF` and `FROSTED_BLUR` still never allocate or execute `RuntimeShader`.
