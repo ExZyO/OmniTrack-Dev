@@ -107,6 +107,9 @@ fun ReaderFootnotePopover(
         val screenWidthPx = with(density) { maxWidth.toPx() }
         val screenHeightPx = with(density) { maxHeight.toPx() }
         val maxLongHeightDp = maxHeight * 0.75f
+        val maxShortHeightDp = (maxHeight * 0.46f)
+            .coerceIn(160.dp, 340.dp)
+            .coerceAtMost((maxHeight - 96.dp).coerceAtLeast(136.dp))
 
         if (isLongNote) {
             Surface(
@@ -218,9 +221,6 @@ fun ReaderFootnotePopover(
                     }
                 }
 
-                val maxShortHeightDp = (maxHeight * 0.46f)
-                    .coerceIn(160.dp, 340.dp)
-                    .coerceAtMost((maxHeight - 96.dp).coerceAtLeast(136.dp))
                 Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = cardBg,

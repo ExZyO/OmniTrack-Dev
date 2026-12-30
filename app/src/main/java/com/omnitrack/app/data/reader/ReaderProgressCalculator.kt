@@ -38,7 +38,7 @@ object ReaderProgressCalculator {
                 is EpubBlock.StyledBox -> b.combinedPlainText().length.coerceAtLeast(24)
                 is EpubBlock.Illustration -> if (b.isIcon) 40 else 420
                 is EpubBlock.Table -> b.rows.sumOf { row ->
-                    row.sumOf { cell -> cell.text.length.coerceAtLeast(8) }
+                    row.sumOf { cell -> cell.length.coerceAtLeast(8) }
                 }.coerceAtLeast(60)
                 is EpubBlock.Divider -> 32
             }
