@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Split Five More High-Usage Areas Into Smaller Parts (Same Look & Behavior):**
+  - Broke down **Library Tab layout** (93.9%), **Local Book Import scanner** (93.5%), **Fanfic Detail tracking section** (93.4%), **Fanfic Import hub** (91.7%), and **Backup & Restore sheet** (90.7%) into smaller, focused sections so they stay well below Android's optimization limit while preserving every button, filter, import step, and repair option.
+  - Added automated tests verifying natural volume ordering, per-tab library filter overlays, multi-select manga subtype chips, and fanfic reading-time calculations.
+
 - **Split Four Near-Limit Screens Into Smaller, Faster-to-Optimize Parts (Same Look & Behavior):**
   - Broke down the **Library Folder Detail** screen (was 99.9% of Android's debug limit), **Local Books Settings** screen (was 99.4%), **Manual Entry Editor** sheet (was 98.8%), and **Poster Card Style** sheet (was 97.6%) into smaller, focused sections while keeping identical visuals, buttons, sorting, and saving behavior.
   - Added new automated tests verifying folder filtering/sorting/subgroup counts and manual entry field saving.
@@ -517,6 +521,14 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Screen & Scanner Split Wave #3 (`HomeLibraryTabScaffold`, `HomeLibraryTabHeaderSections`, `LocalBookTreeScanner`, `LocalBookTreeImportHelpers`, `DetailFanficTrackingSection`, `DetailFanficTrackingSections`, `FanficImportSheet`, `FanficImportTabSections`, `BackupRestoreSheet`, `BackupRestoreTabSections`, `Wave3SplitParityTest`):**
+  - Extracted `buildActiveSubFilterPills`, `LibraryMultiSelectTopBarHost`, `LibraryTopActionHeader`, and `LibraryActiveSubFilterRow` from `HomeLibraryTabScaffold` (was 15,390 debug code units / 93.9%).
+  - Extracted `treeNaturalSortKey`, `LocalBookImportSession`, and `applyMoonGroupOrderIfNeeded` from `LocalBookTreeScanner.importSelectedBooks` (was 15,326 debug code units / 93.5%).
+  - Extracted `buildFanficReadingTimeSubtitle`, `FanficHeroProgressHeader`, `FanficWorkStatusAndActionsRow`, and `FanficUnderlineTabsBar` from `DetailFanficTrackingSection` (was 15,298 debug code units / 93.4%).
+  - Extracted `FanficImportUrlTabContent`, `FanficParsedWorkPreviewCard`, `FanficSitesAndBulkTabContent`, `FanficSiteSessionRow`, `FanficAo3BulkCard`, and `FanficWattpadBulkCard` from `FanficImportSheet` (was 15,018 debug code units / 91.7%).
+  - Extracted `BackupRestoreTabContent`, `BackupRepairTabContent`, `ClearReaderCheckRow`, and `RepairDiagnosticRow` from `BackupRestoreSheet` (was 14,867 debug code units / 90.7%).
+  - Added `Wave3SplitParityTest` verifying natural volume sorting, per-tab filter overlays, multi-select subtype removal, and fanfic reading-time formatting.
 
 - **Screen Split Wave #2 — #3–#6 (`LibraryGroupDetailScreen`, `LibraryGroupDetailStateHelpers`, `LibraryGroupDetailSheetsHost`, `LocalBooksSettingsScreen`, `LocalBooksSettingsSections`, `CustomEntryEditorSheet`, `CustomEntryEditorSections`, `PosterCustomizationSheet`, `PosterCustomizationSections`, `SplitHelpersParityTest`):**
   - Extracted pure filter/sort/descendant aggregation helpers and multi-select dock/sheet hosts from `LibraryGroupDetailScreen` (was 16,360 debug code units / 99.9%).

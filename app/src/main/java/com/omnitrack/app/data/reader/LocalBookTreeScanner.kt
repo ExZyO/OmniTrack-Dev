@@ -207,16 +207,6 @@ object LocalBookTreeScanner {
         }
     }
 
-    private val NATURAL_NUM_REGEX = Regex("""(\d+|\D+)""")
-
-    private fun naturalSortKey(input: String): String {
-        val lower = input.lowercase()
-        return NATURAL_NUM_REGEX.findAll(lower).joinToString("") { m ->
-            val tok = m.value
-            if (tok.isNotEmpty() && tok[0].isDigit()) tok.padStart(10, '0') else tok
-        }
-    }
-
     suspend fun importSelectedBooks(
         context: Context,
         rootFolderId: String,
@@ -230,116 +220,38 @@ object LocalBookTreeScanner {
             val prefManager = (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.preferenceManager
             val moonTitlesByKey = runCatching { prefManager?.importedBackupBookTitles?.first() }.getOrNull().orEmpty()
             val moonGroupOrder = runCatching { prefManager?.importedMoonGroupOrder?.first() }.getOrNull().orEmpty()
-            fun resolveMoonRenamedTitle(fileName: String): String? {
-                if (moonTitlesByKey.isEmpty()) return null
-                val exact = ReaderBackupLineParsers.normalizeFileNameKey(fileName)
-                val stem = ReaderBackupLineParsers.normalizeAlphanumericStem(fileName)
-                return moonTitlesByKey[exact] ?: moonTitlesByKey[stem]
-            }
-
-            val allExistingMedia = repository.getAllMediaOnce()
-            val existingById = allExistingMedia.associateBy { it.id }
+            val existingById = repository.getAllMediaOnce().associateBy { it.id }
             val existingEpubsByUri = repository.getAllLocalEpubsOnce().associateBy { it.uri }
-            // Load restored backup relink manifest so picking a Books folder after restoring an
-            // .omnibk backup re-attaches restored entries without duplicates or lost positions.
-            val pendingRelinks = PendingEpubRelinkStore.loadEntries(context)
-            val mediaIdsWithExistingEpub = existingEpubsByUri.values.mapNotNullTo(HashSet()) { it.mediaId }
-            val relinkByPath = HashMap<String, PendingEpubRelinkEntry>()
-            val relinkByFileName = HashMap<String, PendingEpubRelinkEntry>()
-            val relinkByStem = HashMap<String, PendingEpubRelinkEntry>()
-            val relinkFileNameCounts = HashMap<String, Int>()
-            val relinkStemCounts = HashMap<String, Int>()
-            for (entry in pendingRelinks) {
-                if (existingById[entry.mediaId] == null) continue
-                entry.readablePath?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let { relinkByPath.putIfAbsent(it, entry) }
-                val fnLower = entry.fileName.trim().lowercase()
-                if (fnLower.isNotBlank()) {
-                    relinkFileNameCounts[fnLower] = (relinkFileNameCounts[fnLower] ?: 0) + 1
-                    relinkByFileName.putIfAbsent(fnLower, entry)
-                }
-                val stem = ReaderBackupLineParsers.normalizeAlphanumericStem(entry.fileName)
-                if (stem.isNotBlank()) {
-                    relinkStemCounts[stem] = (relinkStemCounts[stem] ?: 0) + 1
-                    relinkByStem.putIfAbsent(stem, entry)
-                }
-            }
-            val selectedFileNameCounts = HashMap<String, Int>()
-            val selectedStemCounts = HashMap<String, Int>()
-            for (f in selectedFiles) {
-                val fnLower = f.fileName.trim().lowercase()
-                if (fnLower.isNotBlank()) selectedFileNameCounts[fnLower] = (selectedFileNameCounts[fnLower] ?: 0) + 1
-                val stem = ReaderBackupLineParsers.normalizeAlphanumericStem(f.fileName)
-                if (stem.isNotBlank()) selectedStemCounts[stem] = (selectedStemCounts[stem] ?: 0) + 1
-            }
-            val claimedRelinkMediaIds = HashSet<Long>()
-            val claimedRelinkFileNamesLower = HashSet<String>()
-            fun findPendingRelink(file: ScannedBookFile): PendingEpubRelinkEntry? {
-                if (pendingRelinks.isEmpty()) return null
-                val pathKey = file.relativePath.trim().lowercase()
-                val fnKey = file.fileName.trim().lowercase()
-                val stemKey = ReaderBackupLineParsers.normalizeAlphanumericStem(file.fileName)
-                val hit = relinkByPath[pathKey]
-                    ?: relinkByFileName[fnKey]?.takeIf { relinkFileNameCounts[fnKey] == 1 && selectedFileNameCounts[fnKey] == 1 }
-                    ?: relinkByStem[stemKey]?.takeIf { relinkStemCounts[stemKey] == 1 && selectedStemCounts[stemKey] == 1 }
-                return hit?.takeIf {
-                    it.mediaId !in claimedRelinkMediaIds && it.mediaId !in mediaIdsWithExistingEpub
-                }
-            }
-            fun applyRelinkToEntity(entity: LocalEpubFileEntity, relink: PendingEpubRelinkEntry?): LocalEpubFileEntity {
-                if (relink == null) return entity
-                claimedRelinkMediaIds.add(relink.mediaId)
-                claimedRelinkFileNamesLower.add(relink.fileName.lowercase())
-                return entity.copy(
-                    readerChapterIndex = if (entity.readerProgressPercent <= 0.1f && entity.readerChapterIndex == 0) relink.readerChapterIndex else entity.readerChapterIndex,
-                    readerBlockIndex = if (entity.readerProgressPercent <= 0.1f && entity.readerBlockIndex == 0) relink.readerBlockIndex else entity.readerBlockIndex,
-                    readerScrollOffsetPx = if (entity.readerProgressPercent <= 0.1f && entity.readerScrollOffsetPx == 0) relink.readerScrollOffsetPx else entity.readerScrollOffsetPx,
-                    readerProgressPercent = maxOf(entity.readerProgressPercent, relink.readerProgressPercent),
-                    readerLastOpenedMs = maxOf(entity.readerLastOpenedMs, relink.readerLastOpenedMs),
-                    readerLocatorJson = entity.readerLocatorJson ?: relink.readerLocatorJson,
-                    progressMode = relink.progressMode,
-                    chapterOffset = relink.chapterOffset,
-                    manualProgressLocked = relink.manualProgressLocked,
-                    readerEngineOverride = entity.readerEngineOverride ?: relink.readerEngineOverride,
-                    isPinned = entity.isPinned || relink.isPinned,
-                    moonProgressPercent = entity.moonProgressPercent ?: relink.moonProgressPercent,
-                    moonChapterIndex = entity.moonChapterIndex ?: relink.moonChapterIndex,
-                    moonLastReadMs = entity.moonLastReadMs ?: relink.moonLastReadMs
-                )
-            }
             val existingByExactPath = HashMap<String, MediaItemEntity>().apply {
                 existingEpubsByUri.values.forEach { epub ->
                     val media = existingById[epub.mediaId] ?: return@forEach
-                    val pathKey = epub.readablePath?.trim()?.lowercase().orEmpty()
-                    if (pathKey.isNotBlank()) {
-                        putIfAbsent(pathKey, media)
-                    }
+                    epub.readablePath?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let { putIfAbsent(it, media) }
                     val seriesKey = epub.seriesTitle?.trim()?.lowercase().orEmpty()
                     val subKey = epub.subfolderGroup?.trim()?.lowercase().orEmpty()
                     val fileKey = epub.fileName.trim().lowercase()
-                    if (seriesKey.isNotBlank() && fileKey.isNotBlank()) {
-                        putIfAbsent("$seriesKey|$subKey|$fileKey", media)
-                    }
+                    if (seriesKey.isNotBlank() && fileKey.isNotBlank()) putIfAbsent("$seriesKey|$subKey|$fileKey", media)
                 }
             }
-            // Track which mediaIds already own an EPUB in this import pass so two distinct files
-            // (e.g. main folder + subfolder + fanfic subfolder) NEVER auto-merge onto one entry.
-            val claimedMediaIds = HashSet<Long>()
-
+            val session = LocalBookImportSession(
+                rootFolderId = rootFolderId,
+                repository = repository,
+                existingById = existingById,
+                existingEpubsByUri = existingEpubsByUri,
+                existingByExactPath = existingByExactPath,
+                moonTitlesByKey = moonTitlesByKey,
+                pendingRelinks = PendingEpubRelinkStore.loadEntries(context),
+                selectedFiles = selectedFiles,
+                onProgress = onProgress
+            )
             val existingTopGroupsByLowerName = repository.getAllLibraryGroupsOnce()
                 .filter { it.parentGroupId == null }
                 .associateBy { it.name.trim().lowercase() }
             val groupedByTitle = selectedFiles.groupBy { it.mainFolderTitle }
-            var createdEntries = 0
-            var importedFiles = 0
-            val total = selectedFiles.size
-            val allEntitiesToUpsert = ArrayList<LocalEpubFileEntity>(total)
-            val coversToExtract = ArrayList<Pair<Long, String>>()
-            var lastProgressEmitMs = 0L
 
             for ((folderTitle, rawFiles) in groupedByTitle) {
                 val files = rawFiles.sortedWith(
-                    compareBy<ScannedBookFile> { naturalSortKey(it.subfolderGroup.orEmpty()) }
-                        .thenBy { naturalSortKey(it.fileName) }
+                    compareBy<ScannedBookFile> { treeNaturalSortKey(it.subfolderGroup.orEmpty()) }
+                        .thenBy { treeNaturalSortKey(it.fileName) }
                 )
                 val singleFile = files.singleOrNull()
                 val singleFileIsRootLevel = singleFile != null && !singleFile.relativePath.contains('/')
@@ -351,278 +263,29 @@ object LocalBookTreeScanner {
                     !folderGroupAlreadyExists &&
                     (singleFileIsRootLevel || singleFileMatchesFolderName)
                 if (isSingleDirectFile) {
-                    val file = files.first()
-                    val fileStemTitle = file.fileName.substringBeforeLast('.').trim().ifBlank { file.fileName }
-                    val moonRenamedTitle = resolveMoonRenamedTitle(file.fileName)
-                    val cleanDisplay = moonRenamedTitle ?: fileStemTitle
-                    val volToken = com.omnitrack.app.data.localbooks.LocalEpubScanner.extractVolumeToken(fileStemTitle)
-                    val exactPathKey = file.relativePath.trim().lowercase()
-                    val strictFileKey = "${folderTitle.trim().lowercase()}||${file.fileName.trim().lowercase()}"
-                    val existingByUri = existingEpubsByUri[file.uri]
-                    val relink = if (existingByUri == null) findPendingRelink(file) else null
-                    val candidateExisting = existingByUri?.mediaId?.let { existingById[it] }
-                        ?: relink?.mediaId?.let { existingById[it] }
-                        ?: existingByExactPath[exactPathKey]
-                        ?: existingByExactPath[strictFileKey]
-                    // Preserve manual volume links (isPinned / manualSortOrder != null); otherwise enforce 1 EPUB = 1 entry.
-                    val isManuallyLinked = existingByUri != null && (existingByUri.isPinned || existingByUri.manualSortOrder != null)
-                    val existing = candidateExisting?.takeIf { isManuallyLinked || it.id !in claimedMediaIds }
-                    val mediaId: Long = if (existing != null) {
-                        claimedMediaIds.add(existing.id)
-                        val updatedTitle = if (moonRenamedTitle != null && existing.isCustomEntry && existing.title != moonRenamedTitle) {
-                            moonRenamedTitle
-                        } else existing.title
-                        if (existing.localEpubUri.isNullOrBlank() || updatedTitle != existing.title) {
-                            repository.updateMedia(
-                                existing.copy(
-                                    title = updatedTitle,
-                                    localEpubUri = existing.localEpubUri ?: file.uri,
-                                    localEpubFolderId = existing.localEpubFolderId ?: rootFolderId
-                                )
-                            )
-                        }
-                        if (file.extension == "epub") {
-                            coversToExtract.add(existing.id to file.uri)
-                        }
-                        existing.id
-                    } else {
-                        val newItem = MediaItemEntity(
-                            title = moonRenamedTitle ?: folderTitle,
-                            mediaType = MediaType.BOOK,
-                            status = TrackingStatus.PLAN_TO_TRACK,
-                            coverUrl = "",
-                            customCoverPath = null,
-                            isCustomEntry = true,
-                            localEpubUri = file.uri,
-                            localEpubFolderId = rootFolderId,
-                            platform = "Local Book"
-                        )
-                        createdEntries++
-                        val insertedId = repository.insertMedia(newItem)
-                        claimedMediaIds.add(insertedId)
-                        val saved = newItem.copy(id = insertedId)
-                        if (exactPathKey.isNotBlank()) existingByExactPath[exactPathKey] = saved
-                        existingByExactPath[strictFileKey] = saved
-                        if (file.extension == "epub") {
-                            coversToExtract.add(insertedId to file.uri)
-                        }
-                        insertedId
-                    }
-
-                    importedFiles++
-                    val now = System.currentTimeMillis()
-                    if (now - lastProgressEmitMs >= 80L || importedFiles == total) {
-                        lastProgressEmitMs = now
-                        withContext(Dispatchers.Main.immediate) {
-                            onProgress(importedFiles, total, file.fileName)
-                        }
-                    }
-                    val existingRow = existingEpubsByUri[file.uri]
-                    allEntitiesToUpsert.add(
-                        applyRelinkToEntity(
-                            (existingRow ?: LocalEpubFileEntity(
-                                uri = file.uri,
-                                folderId = rootFolderId,
-                                mediaId = mediaId,
-                                fileName = file.fileName,
-                                displayTitle = cleanDisplay,
-                                seriesTitle = folderTitle
-                            )).copy(
-                                folderId = rootFolderId,
-                                mediaId = mediaId,
-                                fileName = file.fileName,
-                                displayTitle = existingRow?.displayTitle ?: cleanDisplay,
-                                seriesTitle = folderTitle,
-                                volumeNumber = existingRow?.volumeNumber ?: volToken?.volumeNumber,
-                                volumeLabel = existingRow?.volumeLabel ?: volToken?.label,
-                                volumeSortKey = existingRow?.volumeSortKey ?: volToken?.sortKey,
-                                lastModifiedMs = file.lastModifiedMs,
-                                fileSizeBytes = file.sizeBytes,
-                                subfolderGroup = null,
-                                readablePath = file.relativePath
-                            ),
-                            relink
-                        )
-                    )
+                    session.importSingleDirectFile(folderTitle, files.first())
                 } else {
-                    // Smart Hybrid 1B: Folder with multiple ebooks or subfolders -> LibraryGroup + nested child groups,
-                    // with every individual ebook imported as its own MediaType.BOOK entry scoped to its folder!
-                    val parentGroupId = repository.createOrGetLibraryGroup(
-                        name = folderTitle,
-                        parentGroupId = null
-                    )
-                    val directMediaIds = ArrayList<Long>()
-                    val childGroupMediaIds = LinkedHashMap<Long, MutableList<Long>>()
-
-                    for (file in files) {
-                        val fileStemTitle = file.fileName.substringBeforeLast('.').trim().ifBlank { file.fileName }
-                        val moonRenamedTitle = resolveMoonRenamedTitle(file.fileName)
-                        val cleanDisplay = moonRenamedTitle ?: fileStemTitle
-                        val volToken = com.omnitrack.app.data.localbooks.LocalEpubScanner.extractVolumeToken(fileStemTitle)
-                        val exactPathKey = file.relativePath.trim().lowercase()
-                        val subKey = file.subfolderGroup?.trim()?.lowercase().orEmpty()
-                        val strictFileKey = "${folderTitle.trim().lowercase()}|$subKey|${file.fileName.trim().lowercase()}"
-                        val existingByUri = existingEpubsByUri[file.uri]
-                        val relink = if (existingByUri == null) findPendingRelink(file) else null
-                        // STRICT 1-EPUB-per-entry: match only by exact URI, restored relink manifest, or exact folder+subfolder+filename path.
-                        // Never auto-merge separate EPUBs across main folder, subfolders, or fanfiction subfolders.
-                        val candidateExisting = existingByUri?.mediaId?.let { existingById[it] }
-                            ?: relink?.mediaId?.let { existingById[it] }
-                            ?: existingByExactPath[exactPathKey]
-                            ?: existingByExactPath[strictFileKey]
-                        val isManuallyLinked = existingByUri != null && (existingByUri.isPinned || existingByUri.manualSortOrder != null)
-                        val existing = candidateExisting?.takeIf { isManuallyLinked || it.id !in claimedMediaIds }
-                        val mediaId: Long = if (existing != null) {
-                            claimedMediaIds.add(existing.id)
-                            if (existing.localEpubUri.isNullOrBlank()) {
-                                repository.updateMedia(
-                                    existing.copy(
-                                        localEpubUri = file.uri,
-                                        localEpubFolderId = existing.localEpubFolderId ?: rootFolderId
-                                    )
-                                )
-                            }
-                            if (file.extension == "epub") {
-                                coversToExtract.add(existing.id to file.uri)
-                            }
-                            existing.id
-                        } else {
-                            val newItem = MediaItemEntity(
-                                title = cleanDisplay,
-                                mediaType = MediaType.BOOK,
-                                status = TrackingStatus.PLAN_TO_TRACK,
-                                coverUrl = "",
-                                customCoverPath = null,
-                                isCustomEntry = true,
-                                localEpubUri = file.uri,
-                                localEpubFolderId = rootFolderId,
-                                platform = "Local Book"
-                            )
-                            createdEntries++
-                            val insertedId = repository.insertMedia(newItem)
-                            claimedMediaIds.add(insertedId)
-                            val saved = newItem.copy(id = insertedId)
-                            if (exactPathKey.isNotBlank()) existingByExactPath[exactPathKey] = saved
-                            existingByExactPath[strictFileKey] = saved
-                            if (file.extension == "epub") {
-                                coversToExtract.add(insertedId to file.uri)
-                            }
-                            insertedId
-                        }
-
-                        val subPath = file.subfolderGroup?.trim().orEmpty()
-                        if (subPath.isNotBlank()) {
-                            var curParentId = parentGroupId
-                            subPath.split('/').map { it.trim() }.filter { it.isNotBlank() }.forEach { seg ->
-                                curParentId = repository.createOrGetLibraryGroup(
-                                    name = seg,
-                                    parentGroupId = curParentId
-                                )
-                            }
-                            childGroupMediaIds.getOrPut(curParentId) { mutableListOf() }.add(mediaId)
-                        } else {
-                            directMediaIds.add(mediaId)
-                        }
-
-                        importedFiles++
-                        val now = System.currentTimeMillis()
-                        if (now - lastProgressEmitMs >= 80L || importedFiles == total) {
-                            lastProgressEmitMs = now
-                            withContext(Dispatchers.Main.immediate) {
-                                onProgress(importedFiles, total, file.fileName)
-                            }
-                        }
-
-                        val existingRow = existingEpubsByUri[file.uri]
-                        allEntitiesToUpsert.add(
-                            applyRelinkToEntity(
-                                (existingRow ?: LocalEpubFileEntity(
-                                    uri = file.uri,
-                                    folderId = rootFolderId,
-                                    mediaId = mediaId,
-                                    fileName = file.fileName,
-                                    displayTitle = cleanDisplay,
-                                    seriesTitle = folderTitle
-                                )).copy(
-                                    folderId = rootFolderId,
-                                    mediaId = mediaId,
-                                    fileName = file.fileName,
-                                    displayTitle = existingRow?.displayTitle ?: cleanDisplay,
-                                    seriesTitle = folderTitle,
-                                    volumeNumber = existingRow?.volumeNumber ?: volToken?.volumeNumber,
-                                    volumeLabel = existingRow?.volumeLabel ?: volToken?.label,
-                                    volumeSortKey = existingRow?.volumeSortKey ?: volToken?.sortKey,
-                                    lastModifiedMs = file.lastModifiedMs,
-                                    fileSizeBytes = file.sizeBytes,
-                                    subfolderGroup = file.subfolderGroup,
-                                    readablePath = file.relativePath
-                                ),
-                                relink
-                            )
-                        )
-                    }
-
-                    if (directMediaIds.isNotEmpty()) {
-                        repository.assignMediaIdsToLibraryGroup(parentGroupId, directMediaIds)
-                    }
-                    childGroupMediaIds.forEach { (childGid, mIds) ->
-                        repository.assignMediaIdsToLibraryGroup(childGid, mIds)
-                    }
+                    session.importFolderGroupedFiles(folderTitle, files)
                 }
             }
 
-            // Single batched DB upsert instead of N separate writes
-            if (allEntitiesToUpsert.isNotEmpty()) {
-                allEntitiesToUpsert.chunked(250).forEach { chunk ->
+            if (session.allEntitiesToUpsert.isNotEmpty()) {
+                session.allEntitiesToUpsert.chunked(250).forEach { chunk ->
                     repository.upsertLocalEpubs(chunk)
                 }
-                if (claimedRelinkMediaIds.isNotEmpty()) {
+                if (session.claimedRelinkMediaIds.isNotEmpty()) {
                     PendingEpubRelinkStore.removeClaimed(
                         context = context,
-                        claimedMediaIds = claimedRelinkMediaIds,
-                        claimedFileNamesLower = claimedRelinkFileNamesLower
+                        claimedMediaIds = session.claimedRelinkMediaIds,
+                        claimedFileNamesLower = session.claimedRelinkFileNamesLower
                     )
                 }
-                // Apply Moon+ group member ordering if present in preferences
-                if (moonGroupOrder.isNotEmpty() && prefManager != null) {
-                    val allGroups = repository.getAllLibraryGroupsOnce()
-                    val allMemberships = repository.getAllLibraryGroupMemberships().first()
-                    val epubsByMedia = allEntitiesToUpsert.groupBy { it.mediaId }
-                    for (grp in allGroups) {
-                        val orderKeys = moonGroupOrder[grp.name]
-                            ?: moonGroupOrder.entries.firstOrNull { it.key.equals(grp.name, ignoreCase = true) }?.value
-                            ?: continue
-                        val memberIds = allMemberships
-                            .filter { it.groupId == grp.id }.map { it.mediaId }.distinct()
-                        if (memberIds.size <= 1) continue
-                        val indexByKey = orderKeys.withIndex().associate { (i, k) -> k to i }
-                        val sortedIds = memberIds.sortedBy { mId ->
-                            val keys = epubsByMedia[mId].orEmpty().flatMap { e ->
-                                listOf(
-                                    com.omnitrack.app.data.localbooks.MoonReaderSyncParser.normalizeMoonBookKey(e.fileName),
-                                    com.omnitrack.app.data.localbooks.MoonReaderSyncParser.normalizeMoonBookKey(e.displayTitle)
-                                )
-                            }
-                            keys.mapNotNull { indexByKey[it] }.minOrNull() ?: Int.MAX_VALUE
-                        }
-                        if (sortedIds != memberIds) {
-                            runCatching {
-                                repository.reorderLibraryGroupMembers(grp.id, sortedIds)
-                                prefManager.updatePerGroupSettings(grp.id) { cur ->
-                                    cur.copy(sortOption = "CUSTOM_ORDER", sortAscending = true)
-                                }
-                            }
-                        }
-                    }
-                }
-                // Batched pending reader-data claim (loads pending URIs & positions ONCE instead of N*4 SQLite queries!)
-                val claimTargets = allEntitiesToUpsert.map { entity ->
+                applyMoonGroupOrderIfNeeded(repository, prefManager, moonGroupOrder, session.allEntitiesToUpsert)
+                val claimTargets = session.allEntitiesToUpsert.map { entity ->
                     MediaRepository.PendingClaimBookTarget(
                         epubUri = entity.uri,
                         fileName = entity.fileName,
                         displayTitle = entity.displayTitle,
-                        // Series title is not a book identity: every volume would match
-                        // the same pending key. Only filename/display/media titles claim.
                         mediaTitle = null
                     )
                 }
@@ -635,12 +298,10 @@ object LocalBookTreeScanner {
                 }
             }
 
-            // Extract covers inline for the first 24 books so Library shows real covers right away,
-            // and finish any remaining books in the background with frequent Room flushes.
-            if (coversToExtract.isNotEmpty()) {
+            if (session.coversToExtract.isNotEmpty()) {
                 val appCtx = context.applicationContext
-                val inlineTargets = coversToExtract.take(24)
-                val remainingTargets = coversToExtract.drop(24)
+                val inlineTargets = session.coversToExtract.take(24)
+                val remainingTargets = session.coversToExtract.drop(24)
                 val doneCount = AtomicInteger(0)
                 val inlineTotal = inlineTargets.size
                 extractCoversBatch(
@@ -649,7 +310,6 @@ object LocalBookTreeScanner {
                     repository = repository,
                     onEachDone = {
                         val done = doneCount.incrementAndGet()
-                        val frac = (done.toFloat() / inlineTotal.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
                         onProgress(done, inlineTotal, "Extracting covers $done / $inlineTotal")
                     }
                 )
@@ -658,7 +318,7 @@ object LocalBookTreeScanner {
                 }
             }
 
-            createdEntries to importedFiles
+            session.createdEntries to session.importedFiles
         } finally {
             isBusy = false
         }
