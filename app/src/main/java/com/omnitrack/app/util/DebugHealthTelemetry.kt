@@ -215,8 +215,9 @@ object DebugHealthTelemetry {
     }
 
     /**
-     * Records an outgoing HTTP request and returns `true` if the exact same method + template
-     * fired again within [DUPLICATE_HTTP_WINDOW_MS].
+     * Records an outgoing HTTP request and returns `true` if the exact same method + sanitized URL
+     * fired again within [DUPLICATE_HTTP_WINDOW_MS]. Duplicate summary buckets are grouped using
+     * privacy-safe [toEndpointTemplate] keys so tokens/queries/IDs are never printed.
      */
     fun recordHttpRequest(
         method: String,
@@ -230,16 +231,17 @@ object DebugHealthTelemetry {
         if (upperMethod == "POST" && template.lowercase(Locale.US).contains("graphql")) {
             return false
         }
-        val key = "$upperMethod $template"
+        val exactKey = "$upperMethod $sanitizedUrl"
+        val displayKey = "$upperMethod $template"
         var deltaMs = -1L
         val isDuplicate: Boolean
         synchronized(urlLock) {
-            val prev = recentHttpTimestamps[key]
-            recentHttpTimestamps[key] = nowMs
+            val prev = recentHttpTimestamps[exactKey]
+            recentHttpTimestamps[exactKey] = nowMs
             if (prev != null && nowMs >= prev && (nowMs - prev) <= DUPLICATE_HTTP_WINDOW_MS) {
                 isDuplicate = true
                 deltaMs = nowMs - prev
-                duplicateUrlCounts[key] = (duplicateUrlCounts[key] ?: 0) + 1
+                duplicateUrlCounts[displayKey] = (duplicateUrlCounts[displayKey] ?: 0) + 1
                 if (duplicateUrlCounts.size > MAX_TRACKED_URLS) {
                     val firstKey = duplicateUrlCounts.keys.firstOrNull()
                     if (firstKey != null) duplicateUrlCounts.remove(firstKey)
@@ -253,7 +255,7 @@ object DebugHealthTelemetry {
             logCallback?.invoke(
                 "W",
                 "Health",
-                "[DUP-HTTP] Duplicate request after ${deltaMs}ms: $key"
+                "[DUP-HTTP] Duplicate request after ${deltaMs}ms: $displayKey"
             )
         }
         return isDuplicate

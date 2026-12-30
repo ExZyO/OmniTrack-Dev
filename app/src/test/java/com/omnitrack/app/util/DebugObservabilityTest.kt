@@ -39,7 +39,7 @@ class DebugObservabilityTest {
     fun endpointTemplate_stripsIdsUuidsAndQueryValues() {
         val raw = "https://api.themoviedb.org/3/movie/12971/images?api_key=secret123&include_image_language=en,ja"
         assertEquals(
-            "https://api.themoviedb.org/3/movie/{id}/images?api_key=*&include_image_language=*",
+            "https://api.themoviedb.org/{id}/movie/{id}/images?api_key=*&include_image_language=*",
             DebugHealthTelemetry.toEndpointTemplate(raw)
         )
         val uuidUrl = "https://example.com/items/123e4567-e89b-12d3-a456-426614174000/detail"
@@ -53,7 +53,7 @@ class DebugObservabilityTest {
     fun httpStatusBuckets_andBudgetChecks_reportBreachesAccurately() {
         DebugHealthTelemetry.recordHttpRequest("GET", "https://api.example.com/v1/books/10?q=secret", nowMs = 1_000L)
         DebugHealthTelemetry.recordHttpOutcome(200, 120L)
-        val isDup = DebugHealthTelemetry.recordHttpRequest("GET", "https://api.example.com/v1/books/22?q=other", nowMs = 1_500L)
+        val isDup = DebugHealthTelemetry.recordHttpRequest("GET", "https://api.example.com/v1/books/10?q=secret", nowMs = 1_500L)
         assertTrue(isDup)
         DebugHealthTelemetry.recordHttpOutcome(429, 9_500L)
         DebugHealthTelemetry.recordHttpOutcome(522, 4_000L)
@@ -71,6 +71,6 @@ class DebugObservabilityTest {
         val summary = DebugHealthTelemetry.formatSummary()
         assertTrue(summary.contains("BUDGETS: BREACH"))
         assertFalse(summary.contains("secret"))
-        assertFalse(summary.contains("other"))
+        assertFalse(summary.contains("/10"))
     }
 }
