@@ -144,9 +144,25 @@ internal class ReadiumHostRefs {
     var appliedScrollMode: Boolean = true
 }
 
+private fun stopWebViewsInTree(view: android.view.View?) {
+    if (view == null) return
+    if (view is WebView) {
+        runCatching { view.stopLoading() }
+        return
+    }
+    if (view is android.view.ViewGroup) {
+        for (i in 0 until view.childCount) {
+            stopWebViewsInTree(view.getChildAt(i))
+        }
+    }
+}
+
 @OptIn(ExperimentalReadiumApi::class)
 internal fun teardownReadiumHost(refs: ReadiumHostRefs, controller: ReadiumReaderController) {
     val nav = refs.navigator
+    if (nav != null) {
+        runCatching { stopWebViewsInTree(nav.view) }
+    }
     val childCb = refs.childFragmentLifecycleCallbacks
     if (nav != null && childCb != null) {
         runCatching {
@@ -161,16 +177,21 @@ internal fun teardownReadiumHost(refs: ReadiumHostRefs, controller: ReadiumReade
             val fm = act.supportFragmentManager
             listOf(READIUM_CANVAS_TAG, READIUM_SPIKE_TAG).forEach { tag ->
                 fm.findFragmentByTag(tag)?.let { existing ->
+                    runCatching { stopWebViewsInTree(existing.view) }
                     fm.beginTransaction().remove(existing).commitNowAllowingStateLoss()
                 }
             }
-            // Reset factory so it never retains the closed Publication.
+            // Reset factory so it never retains the outgoing Publication.
             fm.fragmentFactory = ReadiumEpubEngine.createDummyNavigatorFactory()
         }
     }
     refs.navigator?.let { controller.detach(it) }
     refs.navigator = null
-    runCatching { refs.publication?.close() }
+    // Defer ZipFile close off the main thread so Chromium's ThreadPoolForeg threads finish
+    // cancelling in-flight resource reads cleanly (SafeResourceContainer also guards reads).
+    refs.publication?.let { pub ->
+        com.omnitrack.app.data.reader.ReadiumSafeCloser.closeDeferred(pub, delayMs = 1_500L)
+    }
     refs.publication = null
     refs.chapterProgression = 0.0
     refs.jsAtTop = true

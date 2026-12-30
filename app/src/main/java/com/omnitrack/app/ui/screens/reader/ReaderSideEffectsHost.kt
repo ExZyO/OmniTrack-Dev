@@ -223,8 +223,9 @@ fun ReaderSideEffectsHost(
             val loadedChapter: ParsedChapterContent
             val destBlk: Int
             val destOff: Int
+            val openExtractImages = !readiumEnabled
             if (initialAudioTarget != null) {
-                val candidateChapter = opened.loadChapter(initialAudioTarget.chapterIndex)
+                val candidateChapter = opened.loadChapter(initialAudioTarget.chapterIndex, extractImages = openExtractImages)
                 val sameChapterSavedFrac = if (initialAudioTarget.chapterIndex == savedChapter && candidateChapter.blocks.isNotEmpty()) {
                     savedBlkRaw.coerceIn(0, candidateChapter.blocks.lastIndex).toFloat() / candidateChapter.blocks.size.toFloat()
                 } else null
@@ -255,7 +256,7 @@ fun ReaderSideEffectsHost(
                 }
             } else {
                 resolvedChapterIdx = savedChapter
-                loadedChapter = opened.loadChapter(savedChapter)
+                loadedChapter = opened.loadChapter(savedChapter, extractImages = openExtractImages)
                 destBlk = savedBlkRaw.coerceIn(0, (loadedChapter.blocks.size - 1).coerceAtLeast(0))
                 destOff = savedOffRaw
             }
@@ -288,7 +289,7 @@ fun ReaderSideEffectsHost(
             }
 
             launch(Dispatchers.IO) {
-                runCatching { opened.prefetchAdjacent(resolvedChapterIdx) }
+                runCatching { opened.prefetchAdjacent(resolvedChapterIdx, extractImages = !readiumEnabled) }
             }
             launch(Dispatchers.IO) {
                 runCatching {
@@ -296,7 +297,7 @@ fun ReaderSideEffectsHost(
                         launch(Dispatchers.Main) { onIndexProgressChange(done to total) }
                     }
                     withContext(Dispatchers.Main) { onBookIndexChange(idx) }
-                    opened.extractAllIllustrationsInBackground()
+                    opened.extractAllIllustrationsInBackground(skipEagerExtraction = readiumEnabled)
                 }.onFailure { err ->
                     AppLogger.e("OmniReader", "buildSearchAndStatsIndex failed: ${err.message}", err)
                 }

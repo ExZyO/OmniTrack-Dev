@@ -212,7 +212,7 @@ internal class OmniReaderReadiumState(
             controller.goChapterProgression(safeIdx, 0.999, -1, enforceLanding = true)
         } else if (blockIdx > 0) {
             scope.launch {
-                val loaded = withContext(Dispatchers.IO) { session.loadChapter(safeIdx) }
+                val loaded = withContext(Dispatchers.IO) { session.loadChapter(safeIdx, extractImages = false) }
                 if (getCurrentChapterIndex() == safeIdx) onChapterLoaded(loaded)
                 val prog = if (loaded.blocks.isEmpty()) 0.0 else
                     blockIdx.toDouble() / loaded.blocks.size
@@ -223,7 +223,7 @@ internal class OmniReaderReadiumState(
             controller.goChapter(safeIdx, direction = direction)
         }
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) { session.loadChapter(safeIdx) }
+            val loaded = withContext(Dispatchers.IO) { session.loadChapter(safeIdx, extractImages = false) }
             if (getCurrentChapterIndex() == safeIdx) onChapterLoaded(loaded)
         }
     }
@@ -245,7 +245,7 @@ internal class OmniReaderReadiumState(
             controller.goChapter(safeIdx)
         }
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) { session.loadChapter(safeIdx) }
+            val loaded = withContext(Dispatchers.IO) { session.loadChapter(safeIdx, extractImages = false) }
             if (getCurrentChapterIndex() == safeIdx) onChapterLoaded(loaded)
         }
     }
@@ -263,7 +263,7 @@ internal class OmniReaderReadiumState(
         onChapterIndexChange(safeIdx)
         chapterIndex = safeIdx
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) { session.loadChapter(safeIdx) }
+            val loaded = withContext(Dispatchers.IO) { session.loadChapter(safeIdx, extractImages = false) }
             if (getCurrentChapterIndex() == safeIdx) onChapterLoaded(loaded)
             val chapterText = loaded.blocks.joinToString("\n") { b ->
                 ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules).orEmpty()
@@ -304,7 +304,7 @@ internal class OmniReaderReadiumState(
                         ?: controller.chapterProgression
                     val topSnippet = runCatching { controller.visibleTopParagraphSnippet() }.getOrNull()
                     val loaded = session?.let { s ->
-                        withContext(Dispatchers.IO) { runCatching { s.loadChapter(chapterIndex) }.getOrNull() }
+                        withContext(Dispatchers.IO) { runCatching { s.loadChapter(chapterIndex, extractImages = false) }.getOrNull() }
                     } ?: currentChapter
                     resolvedNativeBlock = resolveExactNativeBlock(
                         loaded = loaded,
@@ -337,7 +337,7 @@ internal class OmniReaderReadiumState(
             if (enabled) {
                 val loaded = currentChapter?.takeIf { it.chapterIndex == nativeChapter }
                     ?: session?.let { s ->
-                        withContext(Dispatchers.IO) { runCatching { s.loadChapter(nativeChapter) }.getOrNull() }
+                        withContext(Dispatchers.IO) { runCatching { s.loadChapter(nativeChapter, extractImages = false) }.getOrNull() }
                     }
                 val blocks = loaded?.blocks.orEmpty()
                 val chapterHref = session?.chapters?.getOrNull(nativeChapter)?.href.orEmpty()
@@ -571,7 +571,7 @@ internal class OmniReaderReadiumState(
                 val snippet = visibleSnippet ?: locatorSnippet ?: title
                 val loaded = currentChapter?.takeIf { it.chapterIndex == chIdx }
                     ?: session?.let { s ->
-                        withContext(Dispatchers.IO) { runCatching { s.loadChapter(chIdx) }.getOrNull() }
+                        withContext(Dispatchers.IO) { runCatching { s.loadChapter(chIdx, extractImages = false) }.getOrNull() }
                     }
                 val exactBlock = resolveExactNativeBlock(
                     loaded = loaded,
@@ -651,7 +651,7 @@ internal class OmniReaderReadiumState(
                     controller.goHref(href)
                     scope.launch {
                         val loaded = withContext(Dispatchers.IO) {
-                            s.loadChapter(target.chapterIndex)
+                            s.loadChapter(target.chapterIndex, extractImages = false)
                         }
                         if (getCurrentChapterIndex() == target.chapterIndex) {
                             onChapterLoaded(loaded)

@@ -146,6 +146,22 @@ class EpubBookSession internal constructor(
             return size > 24
         }
     }
+    private val textOnlyChapterCache = object : LinkedHashMap<Int, ParsedChapterContent>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, ParsedChapterContent>?): Boolean {
+            return size > 24
+        }
+    }
+
+    private class ZipEntryIndex(
+        val exactLower: Map<String, java.util.zip.ZipEntry>,
+        val uniqueTail: Map<String, java.util.zip.ZipEntry>,
+        val uniqueNormName: Map<String, java.util.zip.ZipEntry>,
+        val uniqueStem: Map<String, java.util.zip.ZipEntry>
+    )
+
+    @Volatile
+    private var cachedZipEntryIndex: ZipEntryIndex? = null
+    private val zipEntryIndexLock = Any()
 
     private val searchStore = BookSearchIndexStore(File(cacheDirPath, "book_search_v1.db"))
     @Volatile
@@ -341,56 +357,75 @@ class EpubBookSession internal constructor(
 
     fun getCachedChapter(chapterIndex: Int): ParsedChapterContent? {
         if (chapterIndex !in chapters.indices) return null
-        return synchronized(chapterCacheLock) { chapterCache[chapterIndex] }
+        return synchronized(chapterCacheLock) { chapterCache[chapterIndex] ?: textOnlyChapterCache[chapterIndex] }
     }
 
-    suspend fun loadChapter(chapterIndex: Int): ParsedChapterContent = withContext(Dispatchers.IO) {
+    suspend fun loadChapter(chapterIndex: Int, extractImages: Boolean = true): ParsedChapterContent = withContext(Dispatchers.IO) {
         if (chapters.isEmpty()) {
             return@withContext ParsedChapterContent(0, title, emptyList(), 0, 0, emptyMap(), emptyMap())
         }
         val safeIdx = chapterIndex.coerceIn(0, chapters.lastIndex)
         synchronized(chapterCacheLock) {
             chapterCache[safeIdx]?.let { return@withContext it }
+            if (!extractImages) {
+                textOnlyChapterCache[safeIdx]?.let { return@withContext it }
+            }
         }
 
         val meta = chapters[safeIdx]
         val html = readEntryText(meta.href).orEmpty()
         val chapterDir = NativeEpubParser.parentDir(meta.href)
-
-        // Pre-extract images referenced in this chapter on IO thread so the parser callback is non-suspending
-        val chapterImagePaths = HashMap<String, Pair<Int, String>>()
         val doc = Jsoup.parse(html)
-        val body = doc.body()
-        if (body != null) {
-            val rawSrcs = LinkedHashMap<String, Boolean>()
-            body.select("img").forEach { img ->
-                val s = img.attr("src")
-                val alt = img.attr("alt").trim().lowercase()
-                val isDecorative = alt in DECORATIVE_ALT_NAMES
-                if (s.isNotBlank() && !s.startsWith("data:", true)) {
-                    rawSrcs[s] = rawSrcs[s] ?: isDecorative
+
+        // Only extract chapter images on IO when Native rendering needs local files.
+        // Readium serves art directly inside WebView, so Readium-mode metadata/annotation
+        // calls skip image extraction completely for instant chapter opens even on 1GB+ EPUBs.
+        val chapterImagePaths = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, String>>()
+        if (extractImages) {
+            val body = doc.body()
+            if (body != null) {
+                val rawSrcs = LinkedHashMap<String, Boolean>()
+                body.select("img").forEach { img ->
+                    val s = img.attr("src")
+                    val alt = img.attr("alt").trim().lowercase()
+                    val isDecorative = alt in DECORATIVE_ALT_NAMES
+                    if (s.isNotBlank() && !s.startsWith("data:", true)) {
+                        rawSrcs[s] = rawSrcs[s] ?: isDecorative
+                    }
                 }
-            }
-            body.select("svg image").forEach { img ->
-                val s = img.attr("xlink:href").ifBlank { img.attr("href") }
-                if (s.isNotBlank() && !s.startsWith("data:", true)) {
-                    rawSrcs[s] = rawSrcs[s] ?: false
+                body.select("svg image").forEach { img ->
+                    val s = img.attr("xlink:href").ifBlank { img.attr("href") }
+                    if (s.isNotBlank() && !s.startsWith("data:", true)) {
+                        rawSrcs[s] = rawSrcs[s] ?: false
+                    }
                 }
-            }
-            for ((rawSrc, isDecorative) in rawSrcs) {
-                val resolved = NativeEpubParser.resolveZipPath(chapterDir, Uri.decode(rawSrc.substringBefore('#')))
-                val filePath = extractImageOnDemand(resolved) ?: continue
-                val illusIdx = if (isDecorative || isDuplicateOfCover(resolved, filePath)) {
-                    -1
-                } else {
-                    registerDiscoveredIllustration(
-                        resolvedHref = resolved,
-                        filePath = filePath,
-                        chapterIndex = safeIdx,
-                        chapterTitle = meta.title
-                    )
+                if (rawSrcs.isNotEmpty()) {
+                    val sem = Semaphore(4)
+                    coroutineScope {
+                        rawSrcs.entries.map { (rawSrc, isDecorative) ->
+                            async(Dispatchers.IO) {
+                                sem.withPermit {
+                                    val resolved = NativeEpubParser.resolveZipPath(
+                                        chapterDir,
+                                        Uri.decode(rawSrc.substringBefore('#'))
+                                    )
+                                    val filePath = extractImageOnDemand(resolved) ?: return@withPermit
+                                    val illusIdx = if (isDecorative || isDuplicateOfCover(resolved, filePath)) {
+                                        -1
+                                    } else {
+                                        registerDiscoveredIllustration(
+                                            resolvedHref = resolved,
+                                            filePath = filePath,
+                                            chapterIndex = safeIdx,
+                                            chapterTitle = meta.title
+                                        )
+                                    }
+                                    chapterImagePaths[resolved.lowercase()] = illusIdx to filePath
+                                }
+                            }
+                        }.awaitAll()
+                    }
                 }
-                chapterImagePaths[resolved.lowercase()] = illusIdx to filePath
             }
         }
 
@@ -401,28 +436,37 @@ class EpubBookSession internal constructor(
             tocTitle = meta.title,
             cssStyles = cssStyles,
             cssStylesheet = cssStylesheet,
-            onResolveImage = { rawSrc, _ ->
-                val resolved = NativeEpubParser.resolveZipPath(chapterDir, Uri.decode(rawSrc.substringBefore('#')))
-                chapterImagePaths[resolved.lowercase()]
+            onResolveImage = if (extractImages) {
+                { rawSrc, _ ->
+                    val resolved = NativeEpubParser.resolveZipPath(chapterDir, Uri.decode(rawSrc.substringBefore('#')))
+                    chapterImagePaths[resolved.lowercase()]
+                }
+            } else {
+                { _, _ -> null }
             },
             preParsedDoc = doc
         )
 
         synchronized(chapterCacheLock) {
-            chapterCache[safeIdx] = parsed
+            if (extractImages) {
+                chapterCache[safeIdx] = parsed
+                textOnlyChapterCache.remove(safeIdx)
+            } else {
+                textOnlyChapterCache[safeIdx] = parsed
+            }
         }
         parsed
     }
 
-    suspend fun prefetchAdjacent(chapterIndex: Int) = withContext(Dispatchers.IO) {
+    suspend fun prefetchAdjacent(chapterIndex: Int, extractImages: Boolean = true) = withContext(Dispatchers.IO) {
         if (chapters.isEmpty()) return@withContext
         val next = chapterIndex + 1
         if (next in chapters.indices) {
-            runCatching { loadChapter(next) }
+            runCatching { loadChapter(next, extractImages = extractImages) }
         }
         val prev = chapterIndex - 1
         if (prev in chapters.indices) {
-            runCatching { loadChapter(prev) }
+            runCatching { loadChapter(prev, extractImages = extractImages) }
         }
     }
 
@@ -646,16 +690,21 @@ class EpubBookSession internal constructor(
     }
 
     /**
-     * Pass 2: Extracts all discovered illustrations in parallel (Semaphore(6)) after the fast
-     * search index is ready. Files are written directly to their deterministic paths without
-     * re-emitting illustrationsFlow so the Art grid stays rock-solid with zero flashing.
+     * Pass 2: Extracts discovered illustrations gently (`Semaphore(2)`) in the background for
+     * modest EPUBs. For huge art-heavy EPUBs (150 MB+ or 80+ plates), eager extraction is skipped
+     * so storage I/O and cache space are never saturated; images extract instantly on demand when
+     * viewing a chapter or scrolling the Art gallery.
      */
-    suspend fun extractAllIllustrationsInBackground() = artExtractMutex.withLock {
-        if (artExtractionFinished) return@withLock
+    suspend fun extractAllIllustrationsInBackground(skipEagerExtraction: Boolean = false) = artExtractMutex.withLock {
+        if (artExtractionFinished || skipEagerExtraction) return@withLock
         val refs = discoveredImageRefs
+        if (!shouldRunEagerFullArtExtraction(fileSizeBytes, refs.size)) {
+            artExtractionFinished = true
+            return@withLock
+        }
         withContext(Dispatchers.IO) {
-            val sem = Semaphore(6)
-            val batchSize = 18
+            val sem = Semaphore(2)
+            val batchSize = 12
             for (batchStart in refs.indices step batchSize) {
                 val batchEnd = (batchStart + batchSize).coerceAtMost(refs.size)
                 coroutineScope {
@@ -783,50 +832,120 @@ class EpubBookSession internal constructor(
         return null
     }
 
-    private suspend fun readEntryBytes(href: String): ByteArray? {
-        source?.let { s ->
-            s.readBytes(href)?.let { if (it.isNotEmpty()) return it }
+    private fun getOrBuildZipEntryIndex(z: ZipFile): ZipEntryIndex {
+        cachedZipEntryIndex?.let { return it }
+        return synchronized(zipEntryIndexLock) {
+            cachedZipEntryIndex?.let { return it }
+            val allEntries = synchronized(z) {
+                buildList {
+                    val en = z.entries()
+                    while (en.hasMoreElements()) {
+                        val e = en.nextElement()
+                        if (!e.isDirectory) add(e)
+                    }
+                }
+            }
+            val exactLower = HashMap<String, java.util.zip.ZipEntry>(allEntries.size * 2)
+            val tailCounts = HashMap<String, Int>(allEntries.size)
+            val tailFirst = HashMap<String, java.util.zip.ZipEntry>(allEntries.size)
+            val normCounts = HashMap<String, Int>(allEntries.size)
+            val normFirst = HashMap<String, java.util.zip.ZipEntry>(allEntries.size)
+            val stemCounts = HashMap<String, Int>(allEntries.size)
+            val stemFirst = HashMap<String, java.util.zip.ZipEntry>(allEntries.size)
+
+            for (e in allEntries) {
+                val normPath = e.name.replace('\\', '/').trimStart('/').lowercase()
+                exactLower.putIfAbsent(normPath, e)
+                val tail = e.name.substringAfterLast('/').lowercase()
+                if (tail.isNotBlank()) {
+                    tailCounts[tail] = (tailCounts[tail] ?: 0) + 1
+                    tailFirst.putIfAbsent(tail, e)
+                }
+                val nk = normalizeImageNameKey(e.name)
+                if (nk.isNotBlank()) {
+                    normCounts[nk] = (normCounts[nk] ?: 0) + 1
+                    normFirst.putIfAbsent(nk, e)
+                }
+                val sk = normalizeImageStemKey(e.name)
+                if (sk.isNotBlank()) {
+                    stemCounts[sk] = (stemCounts[sk] ?: 0) + 1
+                    stemFirst.putIfAbsent(sk, e)
+                }
+            }
+            val built = ZipEntryIndex(
+                exactLower = exactLower,
+                uniqueTail = tailFirst.filter { (k, _) -> tailCounts[k] == 1 },
+                uniqueNormName = normFirst.filter { (k, _) -> normCounts[k] == 1 },
+                uniqueStem = stemFirst.filter { (k, _) -> stemCounts[k] == 1 }
+            )
+            cachedZipEntryIndex = built
+            built
         }
-        val z = zipFile ?: return null
+    }
+
+    private fun resolveZipEntry(z: ZipFile, href: String): java.util.zip.ZipEntry? {
         val norm = href.replace('\\', '/').trimStart('/')
         val decoded = runCatching { Uri.decode(norm) }.getOrDefault(norm)
         val candidates = listOf(norm, decoded, norm.removePrefix("OEBPS/"), decoded.removePrefix("OEBPS/"), "OEBPS/$norm", "OEBPS/$decoded")
             .distinct()
-        var entry = candidates.firstNotNullOfOrNull { c -> z.getEntry(c) }
-        if (entry == null) {
-            val lowerSet = candidates.map { it.lowercase() }.toSet()
-            val allEntries = synchronized(z) { z.entries().toList() }
-            entry = allEntries.firstOrNull { !it.isDirectory && it.name.replace('\\', '/').trimStart('/').lowercase() in lowerSet }
-            if (entry == null) {
-                val tail = decoded.substringAfterLast('/').lowercase()
-                if (tail.isNotBlank()) {
-                    val tailMatches = allEntries.filter { !it.isDirectory && it.name.substringAfterLast('/').lowercase() == tail }
-                    if (tailMatches.size == 1) entry = tailMatches.first()
-                }
-            }
-            if (entry == null) {
-                val targetKey = normalizeImageNameKey(decoded)
-                if (targetKey.isNotBlank()) {
-                    val normMatches = allEntries.filter { !it.isDirectory && normalizeImageNameKey(it.name) == targetKey }
-                    if (normMatches.size == 1) {
-                        entry = normMatches.first()
-                    } else if (normMatches.isEmpty()) {
-                        val targetStem = normalizeImageStemKey(decoded)
-                        if (targetStem.isNotBlank()) {
-                            val stemMatches = allEntries.filter { !it.isDirectory && normalizeImageStemKey(it.name) == targetStem }
-                            if (stemMatches.size == 1) entry = stemMatches.first()
+        candidates.firstNotNullOfOrNull { c -> runCatching { z.getEntry(c) }.getOrNull() }?.let { return it }
+
+        // O(1) cached index lookup instead of re-enumerating all entries in a 1GB+ EPUB ZIP!
+        val idx = getOrBuildZipEntryIndex(z)
+        for (c in candidates) {
+            idx.exactLower[c.lowercase()]?.let { return it }
+        }
+        val tail = decoded.substringAfterLast('/').lowercase()
+        if (tail.isNotBlank()) {
+            idx.uniqueTail[tail]?.let { return it }
+        }
+        val targetKey = normalizeImageNameKey(decoded)
+        if (targetKey.isNotBlank()) {
+            idx.uniqueNormName[targetKey]?.let { return it }
+        }
+        val targetStem = normalizeImageStemKey(decoded)
+        if (targetStem.isNotBlank()) {
+            idx.uniqueStem[targetStem]?.let { return it }
+        }
+        com.omnitrack.app.util.AppLogger.w("EpubImage", "Unresolved EPUB image entry: '$href'")
+        return null
+    }
+
+    /**
+     * Streams an EPUB image directly to [destFile] using a 64 KB buffer so huge 10-30 MB plates
+     * in 1GB+ art-heavy EPUBs never allocate full multi-MB byte arrays on the Java heap.
+     */
+    private suspend fun streamEntryToFile(href: String, destFile: File): Long {
+        val z = zipFile
+        if (z != null) {
+            val entry = resolveZipEntry(z, href)
+            if (entry != null) {
+                return runCatching {
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    z.getInputStream(entry).use { input ->
+                        java.io.BufferedOutputStream(FileOutputStream(destFile), 64 * 1024).use { out ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                total += n
+                            }
                         }
                     }
-                }
+                    total
+                }.getOrDefault(-1L)
             }
         }
-        if (entry == null) {
-            com.omnitrack.app.util.AppLogger.w("EpubImage", "Unresolved EPUB image entry: '$href'")
-            return null
+        source?.let { s ->
+            val bytes = s.readBytes(href) ?: return -1L
+            if (bytes.isEmpty()) return -1L
+            return runCatching {
+                FileOutputStream(destFile).use { it.write(bytes) }
+                bytes.size.toLong()
+            }.getOrDefault(-1L)
         }
-        return runCatching {
-            synchronized(z) { z.getInputStream(entry).use { it.readBytes() } }
-        }.getOrNull()
+        return -1L
     }
 
     private fun targetImageFile(resolvedHref: String): File {
@@ -868,21 +987,9 @@ class EpubBookSession internal constructor(
                 }
             }
 
-            val bytes = readEntryBytes(resolvedHref) ?: run {
-                pruneFailedIllustrationPath(outFile.absolutePath)
-                return@withLock null
-            }
-            if (bytes.size < 256) {
-                pruneFailedIllustrationPath(outFile.absolutePath)
-                return@withLock null
-            }
-
             val tmpFile = File(imagesDir, "${outFile.name}.tmp.${System.nanoTime()}")
-            val wroteOk = runCatching {
-                FileOutputStream(tmpFile).use { it.write(bytes) }
-                true
-            }.getOrDefault(false)
-            if (!wroteOk || !tmpFile.exists()) {
+            val writtenBytes = streamEntryToFile(resolvedHref, tmpFile)
+            if (writtenBytes < 256L || !tmpFile.exists()) {
                 tmpFile.delete()
                 pruneFailedIllustrationPath(outFile.absolutePath)
                 return@withLock null
@@ -951,6 +1058,21 @@ class EpubBookSession internal constructor(
     }
 
     companion object {
+        internal const val EAGER_ART_EXTRACT_MAX_FILE_BYTES = 150L * 1024L * 1024L
+        internal const val EAGER_ART_EXTRACT_MAX_IMAGES = 80
+
+        /**
+         * Pure JVM policy deciding whether to eagerly extract all EPUB plates in the background.
+         * Skips eager extraction for large/art-heavy books (150 MB+ or 80+ images) so chapter
+         * opening stays snappy and cache storage stays lean; plates still extract on demand.
+         */
+        internal fun shouldRunEagerFullArtExtraction(
+            fileSizeBytes: Long,
+            discoveredImageCount: Int
+        ): Boolean = discoveredImageCount > 0 &&
+            fileSizeBytes < EAGER_ART_EXTRACT_MAX_FILE_BYTES &&
+            discoveredImageCount < EAGER_ART_EXTRACT_MAX_IMAGES
+
         /**
          * Normalizes image basenames (URL-decode, NFC unicode, curly vs straight quotes/apostrophes,
          * collapsed whitespace) so ORV-style apostrophe mismatches resolve cleanly inside EPUB ZIPs.

@@ -986,7 +986,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 // Load native chapter for RSVP words / seed first.
                 scope.launch {
                     val loaded = withContext(Dispatchers.IO) {
-                        activeSession.loadChapter(readiumChapterIndex)
+                        activeSession.loadChapter(readiumChapterIndex, extractImages = false)
                     }
                     onLoadedChapter(readiumChapterIndex, loaded, 0)
                     onIsAutoScrollingChange(true)

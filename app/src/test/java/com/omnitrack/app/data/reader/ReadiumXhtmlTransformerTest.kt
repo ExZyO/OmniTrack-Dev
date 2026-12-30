@@ -373,5 +373,23 @@ class ReadiumXhtmlTransformerTest {
             org.xml.sax.helpers.DefaultHandler()
         )
     }
+
+    @Test
+    fun isClosedZipThrowable_matchesDirectAndNestedClosedErrors() {
+        assertTrue(isClosedZipThrowable(IllegalStateException("zip file closed")))
+        assertTrue(isClosedZipThrowable(RuntimeException("wrap", IllegalStateException("Zip file closed"))))
+        assertTrue(isClosedZipThrowable(java.io.IOException("Stream closed")))
+        assertFalse(isClosedZipThrowable(IllegalStateException("other error")))
+        assertFalse(isClosedZipThrowable(null))
+    }
+
+    @Test
+    fun shouldRunEagerFullArtExtraction_skipsHugeArtHeavyEpubs() {
+        assertTrue(EpubBookSession.shouldRunEagerFullArtExtraction(fileSizeBytes = 20L * 1024 * 1024, discoveredImageCount = 12))
+        assertFalse(EpubBookSession.shouldRunEagerFullArtExtraction(fileSizeBytes = 20L * 1024 * 1024, discoveredImageCount = 0))
+        assertFalse("1GB+ EPUB must skip eager extraction", EpubBookSession.shouldRunEagerFullArtExtraction(fileSizeBytes = 1024L * 1024 * 1024, discoveredImageCount = 40))
+        assertFalse("150MB threshold must skip eager extraction", EpubBookSession.shouldRunEagerFullArtExtraction(fileSizeBytes = 150L * 1024 * 1024, discoveredImageCount = 5))
+        assertFalse("80+ image book must skip eager extraction", EpubBookSession.shouldRunEagerFullArtExtraction(fileSizeBytes = 40L * 1024 * 1024, discoveredImageCount = 80))
+    }
 }
 

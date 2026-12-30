@@ -4,8 +4,17 @@ import android.content.Context
 import android.net.Uri
 import com.omnitrack.app.util.AppLogger
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.util.AbsoluteUrl
 import org.readium.r2.shared.util.Try
 import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.asset.AssetRetriever
@@ -169,16 +178,20 @@ internal object ReadiumEpubEngine {
                     asset,
                     allowUserInteraction = false,
                     onCreatePublication = {
-                        if (transformConfig != null &&
-                            container !is XhtmlTransformingContainer
-                        ) {
-                            // onCreatePublication may run twice for one open
-                            // (upstream bug #853); never stack a second
-                            // XhtmlTransformingContainer on an already-wrapped one.
-                            container = XhtmlTransformingContainer(
-                                container,
-                                transformConfig
-                            )
+                        // Always wrap with SafeResourceContainer so Chromium WebView's
+                        // ThreadPoolForeg threads can never throw uncaught
+                        // IllegalStateException("zip file closed") across JNI during teardown.
+                        if (container !is SafeResourceContainer) {
+                            val transformed = if (transformConfig != null &&
+                                container !is XhtmlTransformingContainer
+                            ) {
+                                // onCreatePublication may run twice for one open
+                                // (upstream bug #853); never stack a second wrapper.
+                                XhtmlTransformingContainer(container, transformConfig)
+                            } else {
+                                container
+                            }
+                            container = SafeResourceContainer(transformed)
                         }
                     }
                 )
@@ -406,6 +419,143 @@ private class XhtmlTransformingContainer(
         }
 }
 
+/**
+ * Pure JVM helper identifying exceptions caused by a closed underlying ZipFile/Stream.
+ */
+internal fun isClosedZipThrowable(t: Throwable?): Boolean {
+    var cur = t
+    var depth = 0
+    while (cur != null && depth < 6) {
+        if (cur is IllegalStateException && cur.message?.contains("closed", ignoreCase = true) == true) {
+            return true
+        }
+        if (cur is java.io.IOException && cur.message?.contains("closed", ignoreCase = true) == true) {
+            return true
+        }
+        cur = cur.cause
+        depth++
+    }
+    return false
+}
+
+/**
+ * Closes a Readium [Publication] gracefully off the main thread so Chromium WebView's
+ * in-flight `ThreadPoolForeg` resource reads have time to abort before the OS closes the ZipFile.
+ */
+internal object ReadiumSafeCloser {
+    private val closeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun closeDeferred(publication: Publication, delayMs: Long = 1_500L) {
+        closeScope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            runCatching { publication.close() }
+        }
+    }
+}
+
+/**
+ * Thread-safe Readium [Container] guard wrapping EVERY resource (XHTML, images, fonts, CSS)
+ * so concurrent `close()` and Chromium WebView `read()` calls never throw uncaught
+ * `IllegalStateException: zip file closed` across JNI.
+ */
+private class SafeResourceContainer(
+    private val delegate: Container<Resource>
+) : Container<Resource> by delegate {
+    private val closed = AtomicBoolean(false)
+    private val delegateClosed = AtomicBoolean(false)
+    private val activeReads = AtomicInteger(0)
+    private val closeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun get(url: Url): Resource? {
+        if (closed.get()) return null
+        val resource = runCatching { delegate[url] }.getOrNull() ?: return null
+        return SafeResource(resource)
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        if (activeReads.get() == 0) {
+            if (delegateClosed.compareAndSet(false, true)) {
+                runCatching { delegate.close() }
+            }
+            return
+        }
+        closeScope.launch {
+            val deadlineNs = System.nanoTime() + 2_000_000_000L
+            while (activeReads.get() > 0 && System.nanoTime() < deadlineNs) {
+                delay(25L)
+            }
+            if (delegateClosed.compareAndSet(false, true)) {
+                runCatching { delegate.close() }
+            }
+        }
+    }
+
+    private inner class SafeResource(
+        private val inner: Resource
+    ) : Resource {
+        override val sourceUrl: AbsoluteUrl? get() = inner.sourceUrl
+
+        private fun <S> closedError(): Try<S, ReadError> =
+            Try.failure(ReadError.Decoding("Resource closed"))
+
+        private fun <S> handleFailure(t: Throwable): Try<S, ReadError> {
+            return if (closed.get() || isClosedZipThrowable(t)) {
+                closedError()
+            } else {
+                Try.failure(ReadError.Decoding(t as? Exception ?: Exception(t)))
+            }
+        }
+
+        override suspend fun properties(): Try<Resource.Properties, ReadError> {
+            if (closed.get()) return closedError()
+            activeReads.incrementAndGet()
+            return try {
+                if (closed.get()) closedError() else inner.properties()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                handleFailure(t)
+            } finally {
+                activeReads.decrementAndGet()
+            }
+        }
+
+        override suspend fun length(): Try<Long, ReadError> {
+            if (closed.get()) return closedError()
+            activeReads.incrementAndGet()
+            return try {
+                if (closed.get()) closedError() else inner.length()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                handleFailure(t)
+            } finally {
+                activeReads.decrementAndGet()
+            }
+        }
+
+        override suspend fun read(range: LongRange?): Try<ByteArray, ReadError> {
+            if (closed.get()) return closedError()
+            activeReads.incrementAndGet()
+            return try {
+                if (closed.get()) closedError() else inner.read(range)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                handleFailure(t)
+            } finally {
+                activeReads.decrementAndGet()
+            }
+        }
+
+        override fun close() {
+            if (closed.get() && delegateClosed.get()) return
+            runCatching { inner.close() }
+        }
+    }
+}
+
 private class ReadiumPublicationSource(
     private val publication: Publication
 ) : EpubContainerSource {
@@ -565,21 +715,21 @@ private class ReadiumPublicationSource(
 
     override suspend fun readText(href: String): String? {
         val link = resolveLink(href) ?: return null
-        val resource = publication.get(link) ?: return null
+        val resource = runCatching { publication.get(link) }.getOrNull() ?: return null
         return try {
-            resource.read().getOrNull()?.toString(Charsets.UTF_8)
+            runCatching { resource.read().getOrNull()?.toString(Charsets.UTF_8) }.getOrNull()
         } finally {
-            resource.close()
+            runCatching { resource.close() }
         }
     }
 
     override suspend fun readBytes(href: String): ByteArray? {
         val link = resolveLink(href) ?: return null
-        val resource = publication.get(link) ?: return null
+        val resource = runCatching { publication.get(link) }.getOrNull() ?: return null
         return try {
-            resource.read().getOrNull()
+            runCatching { resource.read().getOrNull() }.getOrNull()
         } finally {
-            resource.close()
+            runCatching { resource.close() }
         }
     }
 

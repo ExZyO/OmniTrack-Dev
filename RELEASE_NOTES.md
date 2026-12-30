@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Fixed Readium Crash on Closing/Switching Chapters & Optimized Huge (1 GB+) Art-Heavy EPUBs:**
+  - **Eliminated the "zip file closed" Readium Crash:** Fixed the crash where closing the book, changing reader settings, or switching quickly while WebView was still loading an image or page could close the EPUB archive underneath an active read. Readium now stops in-flight page loads first, waits briefly before closing the file in the background, and safely catches any late closed-archive reads without crashing.
+  - **Much Faster Chapter Opens on 1 GB+ Illustrated EPUBs:** Readium mode no longer wastes time extracting every chapter illustration to disk behind the scenes (since it already reads art directly inside the page). For huge art-heavy books (150 MB+ or 80+ images), the reader now skips eager background extraction of the entire gallery and loads art on demand instead. Native mode also extracts a chapter's images in parallel, streams large plates directly to disk without big memory spikes, and caches the EPUB's internal file index for instant lookups.
+
 - **Fixed Library Category Tab Tap Snapping Back to Previous Tab (e.g. Books Returning to Anime):**
   - Fixed the race where tapping a category tab like **Books** after scrolling the tab row (or right after closing Library Settings / during background sync) snapped the tab bar back to **Anime** and left the poster grid unmoved.
   - Tapping any Library category tab now smoothly opens that tab every time (even during rapid taps or live sync updates), and the category tab strip now scrolls only as much as needed to keep the active tab visible instead of yanking it to the far left edge or fighting your finger drag.
@@ -471,6 +475,13 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Readium Closed-Zip Crash Guard & 1 GB+ Illustrated EPUB Optimization (`ReadiumEpubEngine`, `ReadiumHostHelpers`, `ReadiumCanvasHost`, `EpubBookSession`, `OmniReaderReadiumBridge`, `OmniReaderLoadedContent`, `ReaderSideEffectsHost`, `ReadiumXhtmlTransformerTest`):**
+  - Wrapped every Readium publication container unconditionally in `SafeResourceContainer` (atomic `closed` flag + `activeReads` counter + `isClosedZipThrowable` guard returning `Try.failure(ReadError.Decoding("Resource closed"))` cleanly across `properties`, `length`, and `read`, waiting up to 2s off-thread for active reads to drain before closing `delegate`).
+  - Added `stopWebViewsInTree` and `ReadiumSafeCloser.closeDeferred` (`1500ms` on `Dispatchers.IO`) inside `teardownReadiumHost` and superseded `openPublication` cancellation in `ReadiumCanvasHost` so Chromium `ThreadPoolForeg` threads finish aborting before the OS closes the `ZipFile`.
+  - Added `extractImages: Boolean = true` + separate `textOnlyChapterCache` on `EpubBookSession.loadChapter` and passed `extractImages = false` across Readium metadata/annotation/position call sites (`OmniReaderReadiumBridge`, `OmniReaderLoadedContent`, `ReaderSideEffectsHost`) so Readium never redundantly extracts chapter images to disk.
+  - Added lazy cached `ZipEntryIndex` (eliminating O(N) `z.entries().toList()` scans on fallback image misses), 64 KB direct `streamEntryToFile` (eliminating multi-MB `ByteArray` heap allocations for large art plates), parallel per-chapter extraction (`Semaphore(4)`) in Native mode, and `shouldRunEagerFullArtExtraction` (skipping eager background full-book extraction for 150 MB+ or 80+ image books while capping smaller books to `Semaphore(2)`).
+  - Added JVM unit tests for `isClosedZipThrowable` and `shouldRunEagerFullArtExtraction` in `ReadiumXhtmlTransformerTest`.
 
 - **Single-Source-of-Truth Library Pager & Reveal-Not-Pin Category Tab Row (`LibraryTabNavigationPolicy`, `LibraryTabNavigationPolicyTest`, `Wave1LibraryTabVisualTest`, `HomeScreen`, `HomeLibraryTabScaffold`, `HomeTabContentSection`):**
   - Extracted `LibraryTabNavigationPolicy` and `LibraryPagerNavigationCoordinator` as the single source of truth for Library pager navigation (net shrinking `HomeScreen.kt`), removing competing `savedLibraryTabKey` scroll triggers, duplicate `FanficTagFilterBus` / `LibrarySearchBus` direct `scrollToPage` calls, and `uiState.allMediaSummaries` churn on `dynamicTabs` (isolated to a single `hasUncategorizedInCategoryMode` boolean).

@@ -2052,7 +2052,7 @@ fun ReadiumCanvasHost(
         }
         if (!isActive) {
             // Superseded by a newer reopen/dispose while opening.
-            runCatching { publication?.close() }
+            publication?.let { com.omnitrack.app.data.reader.ReadiumSafeCloser.closeDeferred(it, delayMs = 500L) }
             return@LaunchedEffect
         }
         if (publication == null) {
