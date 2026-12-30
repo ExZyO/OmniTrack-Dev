@@ -339,7 +339,7 @@ object ReaderAnnotationLocator {
             return if (e > s) listOf(s until e) else emptyList()
         }
         // Single block containing internal line breaks (<br> / StyledBox): check exact block match first!
-        if (targetBlockIndex == startBlockIndex) {
+        if (targetBlockIndex == startBlockIndex && targetBlockText.contains('\n')) {
             val s = startOffset.coerceIn(0, targetBlockText.length)
             val e = endOffset.coerceIn(s, targetBlockText.length)
             val trimmedSel = selectedText.trim()
@@ -351,8 +351,10 @@ object ReaderAnnotationLocator {
                     return listOf(s until e)
                 }
             }
-            val wholeInBlock = findRangeInBlockText(targetBlockText, trimmedSel, s)
-            if (wholeInBlock != null) return listOf(wholeInBlock)
+            val directWhole = targetBlockText.indexOf(trimmedSel, startIndex = 0, ignoreCase = true)
+            if (directWhole >= 0) {
+                return listOf(directWhole until (directWhole + trimmedSel.length).coerceAtMost(targetBlockText.length))
+            }
         }
         val segments = selectedText.split('\n')
             .map { it.trim() }
@@ -616,9 +618,10 @@ object ReaderAnnotationLocator {
 
         // ALWAYS check whether the saved block itself contains the full highlight text first —
         // even when `selectedText` contains `\n` (from `<br>` inside a single paragraph or
-        // multi-line StyledBox). Otherwise splitting on `\n` spills line 2 onto the next paragraph!
+        // multi-line StyledBox). Require an exact (non-fuzzy) match inside a block that actually
+        // contains `\n` so true multi-paragraph highlights never collapse onto block 0 via head-only fuzzy fallback.
         val singleBlockText = blockPlainText(blocks[startBlkHint], compiledReplaceRules)
-        if (!singleBlockText.isNullOrEmpty() && trimmedSelected.contains('\n')) {
+        if (!singleBlockText.isNullOrEmpty() && trimmedSelected.contains('\n') && singleBlockText.contains('\n')) {
             val replacedFull = if (compiledReplaceRules.isNotEmpty()) {
                 ReaderTextReplacer.apply(trimmedSelected, compiledReplaceRules).trim()
             } else ""
@@ -641,21 +644,26 @@ object ReaderAnnotationLocator {
                     perBlockRanges = mapOf(startBlkHint to (sRaw until eRaw))
                 )
             }
-            val foundWhole = findRangeInBlockText(singleBlockText, trimmedSelected, sRaw)
+            val directIdx = singleBlockText.indexOf(trimmedSelected, startIndex = 0, ignoreCase = true)
+                .takeIf { it >= 0 }
                 ?: replacedFull.takeIf { it.isNotEmpty() && !it.equals(trimmedSelected, ignoreCase = true) }
-                    ?.let { findRangeInBlockText(singleBlockText, it, sRaw) }
-            if (foundWhole != null) {
-                val fs = foundWhole.first.coerceIn(0, singleBlockText.length)
-                val fe = (foundWhole.last + 1).coerceIn(fs, singleBlockText.length)
-                if (fe > fs) {
+                    ?.let { singleBlockText.indexOf(it, startIndex = 0, ignoreCase = true).takeIf { i -> i >= 0 } }
+            if (directIdx != null) {
+                val matchLen = if (singleBlockText.regionMatches(directIdx, trimmedSelected, 0, trimmedSelected.length, ignoreCase = true)) {
+                    trimmedSelected.length
+                } else {
+                    replacedFull.length
+                }
+                val fe = (directIdx + matchLen).coerceIn(directIdx, singleBlockText.length)
+                if (fe > directIdx) {
                     return ResolvedHighlightSpan(
                         highlight = highlight,
                         startBlockIndex = startBlkHint,
-                        startOffset = fs,
+                        startOffset = directIdx,
                         endBlockIndex = startBlkHint,
                         endOffset = fe,
-                        fullText = singleBlockText.substring(fs, fe),
-                        perBlockRanges = mapOf(startBlkHint to (fs until fe))
+                        fullText = singleBlockText.substring(directIdx, fe),
+                        perBlockRanges = mapOf(startBlkHint to (directIdx until fe))
                     )
                 }
             }
