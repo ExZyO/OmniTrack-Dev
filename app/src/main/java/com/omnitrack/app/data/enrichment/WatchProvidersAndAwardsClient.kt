@@ -313,6 +313,9 @@ object WatchProvidersAndAwardsClient {
     }
 
     private fun executeWikidataAwardsSparql(sparql: String): List<AwardHonorItem> {
+        if (com.omnitrack.app.data.network.ApiHostCooldown.isCoolingDown(com.omnitrack.app.data.network.ApiHostCooldown.HOST_WIKIDATA)) {
+            return emptyList()
+        }
         return runCatching {
             val encoded = URLEncoder.encode(sparql, "UTF-8")
             val req = Request.Builder()
@@ -320,7 +323,11 @@ object WatchProvidersAndAwardsClient {
                 .addHeader("Accept", "application/sparql-results+json")
                 .addHeader("User-Agent", "OmniTrackAndroid/1.0")
                 .build()
-            NetworkClient.sharedClient.newCall(req).execute().use { resp ->
+            com.omnitrack.app.data.network.ApiHostCooldown.fastClient(NetworkClient.sharedClient).newCall(req).execute().use { resp ->
+                com.omnitrack.app.data.network.ApiHostCooldown.recordIfTransientFailure(
+                    com.omnitrack.app.data.network.ApiHostCooldown.HOST_WIKIDATA,
+                    resp
+                )
                 if (!resp.isSuccessful) return@runCatching emptyList()
                 val raw = resp.body?.string().orEmpty()
                 val bindings = JSONObject(raw)
@@ -350,6 +357,11 @@ object WatchProvidersAndAwardsClient {
                 }
                 out
             }
+        }.onFailure { err ->
+            com.omnitrack.app.data.network.ApiHostCooldown.recordIfTimeout(
+                com.omnitrack.app.data.network.ApiHostCooldown.HOST_WIKIDATA,
+                err
+            )
         }.getOrDefault(emptyList())
     }
 
@@ -453,7 +465,14 @@ object WatchProvidersAndAwardsClient {
                 .addHeader("Accept", "application/sparql-results+json")
                 .addHeader("User-Agent", "OmniTrackAndroid/1.0")
                 .build()
-            NetworkClient.sharedClient.newCall(req).execute().use { resp ->
+            if (com.omnitrack.app.data.network.ApiHostCooldown.isCoolingDown(com.omnitrack.app.data.network.ApiHostCooldown.HOST_WIKIDATA)) {
+                return@runCatching emptyList()
+            }
+            com.omnitrack.app.data.network.ApiHostCooldown.fastClient(NetworkClient.sharedClient).newCall(req).execute().use { resp ->
+                com.omnitrack.app.data.network.ApiHostCooldown.recordIfTransientFailure(
+                    com.omnitrack.app.data.network.ApiHostCooldown.HOST_WIKIDATA,
+                    resp
+                )
                 if (!resp.isSuccessful) return@runCatching emptyList()
                 val bindings = JSONObject(resp.body?.string().orEmpty())
                     .optJSONObject("results")
@@ -476,6 +495,11 @@ object WatchProvidersAndAwardsClient {
                 }
                 list.distinctBy { it.imdbId ?: it.title }
             }
+        }.onFailure { err ->
+            com.omnitrack.app.data.network.ApiHostCooldown.recordIfTimeout(
+                com.omnitrack.app.data.network.ApiHostCooldown.HOST_WIKIDATA,
+                err
+            )
         }.getOrDefault(emptyList())
 
         val enriched = coroutineScope {

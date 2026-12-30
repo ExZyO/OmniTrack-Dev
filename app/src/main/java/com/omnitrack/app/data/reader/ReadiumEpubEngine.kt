@@ -717,7 +717,11 @@ private class ReadiumPublicationSource(
         val link = resolveLink(href) ?: return null
         val resource = runCatching { publication.get(link) }.getOrNull() ?: return null
         return try {
-            runCatching { resource.read().getOrNull()?.toString(Charsets.UTF_8) }.getOrNull()
+            val len = runCatching { resource.length().getOrNull() }.getOrNull()
+            if (len != null && len > 16L * 1024L * 1024L) return null
+            val bytes = runCatching { resource.read().getOrNull() }.getOrNull() ?: return null
+            if (bytes.size > 16 * 1024 * 1024) return null
+            bytes.toString(Charsets.UTF_8)
         } finally {
             runCatching { resource.close() }
         }

@@ -287,9 +287,9 @@ class TrackerTokenManager(private val context: Context) {
         saveToken(key, cookie?.trim()?.takeIf { it.isNotBlank() })
     }
 
-    suspend fun getFanficCookie(site: FanficSite): String? {
-        val key = fanficKeyFor(site) ?: return null
-        return context.dataStore.data.firstOrNull()?.get(key)?.let { decrypt(it) }
+    suspend fun getFanficCookie(site: FanficSite): String? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val key = fanficKeyFor(site) ?: return@withContext null
+        context.dataStore.data.firstOrNull()?.get(key)?.let { decrypt(it) }
     }
 
     suspend fun saveAo3Username(username: String?) {

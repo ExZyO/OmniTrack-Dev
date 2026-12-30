@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 object ApiHostCooldown {
     const val HOST_COMICK = "api.comick.io"
     const val HOST_GOOGLE_BOOKS = "www.googleapis.com/books"
+    const val HOST_WIKIDATA = "query.wikidata.org"
 
     private const val DEFAULT_COOLDOWN_MS = 60_000L
     private val cooldownUntilMs = ConcurrentHashMap<String, Long>()
@@ -50,5 +51,11 @@ object ApiHostCooldown {
         baseClient.newBuilder()
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.SECONDS)
+            .build()
+
+    fun fastClient(baseClient: OkHttpClient, connectSec: Long = 5, readSec: Long = 6): OkHttpClient =
+        baseClient.newBuilder()
+            .connectTimeout(connectSec, TimeUnit.SECONDS)
+            .readTimeout(readSec, TimeUnit.SECONDS)
             .build()
 }
