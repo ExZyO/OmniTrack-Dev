@@ -16,6 +16,8 @@ import java.util.Locale
 
 internal data class BackupDumpPresence(
     val backupEpubs: List<LocalEpubFileEntity> = emptyList(),
+    val parsedMediaCount: Int = 0,
+    val parsedCategoryCount: Int = 0,
     val hasLocalEpubs: Boolean = false,
     val hasBookmarks: Boolean = false,
     val hasHighlights: Boolean = false,
@@ -26,11 +28,52 @@ internal data class BackupDumpPresence(
     val hasAudiobookBookmarks: Boolean = false
 )
 
+/**
+ * Pure semantic pre-delete validator for REPLACE restores:
+ * rejects missing dumps, checksum mismatches, blank checksums, empty dumps when the manifest
+ * promises entries, or partial/truncated dumps whose parsed row counts fall short of the manifest.
+ */
+internal fun validateReplaceRestorePrecondition(
+    dbDumpExists: Boolean,
+    dbDumpSizeBytes: Long,
+    expectedChecksumSha256: String,
+    actualChecksumSha256: String,
+    manifestMediaCount: Int,
+    manifestCategoryCount: Int,
+    parsedMediaCount: Int,
+    parsedCategoryCount: Int
+): String? {
+    if (!dbDumpExists) {
+        return "Full Replace aborted: database_dump.json is missing from the backup archive"
+    }
+    if (dbDumpSizeBytes < 10L) {
+        return "Full Replace aborted: backup database dump is empty or truncated"
+    }
+    if (expectedChecksumSha256.isBlank()) {
+        return "Full Replace requires a verified backup checksum — use Merge mode or create a new backup first"
+    }
+    if (!expectedChecksumSha256.equals(actualChecksumSha256, ignoreCase = true)) {
+        return "Integrity check failed: database checksum does not match manifest"
+    }
+    if (manifestMediaCount > 0 && parsedMediaCount == 0) {
+        return "Full Replace aborted: backup claims $manifestMediaCount entries but database dump contained none"
+    }
+    if (manifestMediaCount > 0 && parsedMediaCount < manifestMediaCount) {
+        return "Full Replace aborted: backup database dump is incomplete ($parsedMediaCount of $manifestMediaCount entries)"
+    }
+    if (manifestCategoryCount > 0 && parsedCategoryCount < manifestCategoryCount) {
+        return "Full Replace aborted: backup categories are incomplete ($parsedCategoryCount of $manifestCategoryCount categories)"
+    }
+    return null
+}
+
 internal suspend fun prescanBackupDumpImpl(
     dbFileToRestore: File,
     json: Json
 ): BackupDumpPresence {
     val backupEpubs = ArrayList<LocalEpubFileEntity>()
+    var parsedMediaCount = 0
+    var parsedCategoryCount = 0
     var hasLocalEpubs = false
     var hasBookmarks = false
     var hasHighlights = false
@@ -42,6 +85,8 @@ internal suspend fun prescanBackupDumpImpl(
     BufferedReader(InputStreamReader(FileInputStream(dbFileToRestore), StandardCharsets.UTF_8), 32 * 1024).use { reader ->
         OmniDatabaseJsonStreamReader.streamObjectOfArrays(reader, onArrayEnd = {}) { field, rawElem ->
             when (field) {
+                "mediaItems" -> parsedMediaCount++
+                "categories" -> parsedCategoryCount++
                 "localEpubFiles" -> {
                     hasLocalEpubs = true
                     backupEpubs += json.decodeFromString(LocalEpubFileEntity.serializer(), rawElem)
@@ -58,6 +103,8 @@ internal suspend fun prescanBackupDumpImpl(
     }
     return BackupDumpPresence(
         backupEpubs = backupEpubs,
+        parsedMediaCount = parsedMediaCount,
+        parsedCategoryCount = parsedCategoryCount,
         hasLocalEpubs = hasLocalEpubs,
         hasBookmarks = hasBookmarks,
         hasHighlights = hasHighlights,

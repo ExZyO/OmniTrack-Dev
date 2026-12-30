@@ -274,7 +274,15 @@ class AudiobookPlayerController(
     fun stopAndClose() {
         openRequestSeq++
         mainScope.launch {
-            persistCurrentPosition(forceLibraryUpdate = true)
+            syncPositionFromPlayer()
+            val snapshot = _uiState.value
+            if (snapshot.audiobookUri != null) {
+                val now = System.currentTimeMillis()
+                lastSavedAtMs = now
+                ioScope.launch {
+                    AudiobookPlayerPersistence.savePositionAndSyncLibrary(snapshot, now, true, repository)
+                }
+            }
             sleepTimer.cancel()
             positionPollJob?.cancel()
             positionPollJob = null
@@ -282,6 +290,8 @@ class AudiobookPlayerController(
             audioEffects.release()
             exoPlayerOrNull?.stop()
             exoPlayerOrNull?.clearMediaItems()
+            exoPlayerOrNull?.release()
+            exoPlayerOrNull = null
             activeEntity = null
             _showGlobalFullPlayer.value = false
             _uiState.value = AudiobookPlayerUiState()

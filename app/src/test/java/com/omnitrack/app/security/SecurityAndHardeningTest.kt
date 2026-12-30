@@ -2,12 +2,18 @@ package com.omnitrack.app.security
 
 import com.omnitrack.app.crash.CrashRedactor
 import com.omnitrack.app.data.backup.OmniBackupManager
+import com.omnitrack.app.data.backup.OmniDatabaseJsonStreamReader
+import com.omnitrack.app.data.backup.validateReplaceRestorePrecondition
 import com.omnitrack.app.data.chimanew.ChimanewBridgeReceiver
 import com.omnitrack.app.data.sync.OAuthCallbackPolicy
+import java.io.StringReader
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class SecurityAndHardeningTest {
@@ -21,7 +27,6 @@ class SecurityAndHardeningTest {
         assertEquals("simkl", OAuthCallbackPolicy.resolveService("omnitrack", "simkl-auth", null))
         assertEquals("anilist", OAuthCallbackPolicy.resolveService("omnitrack", "anilist-auth", null))
 
-        // Spoofed/unknown schemes or substring paths must be rejected
         assertNull(OAuthCallbackPolicy.resolveService("https", "evil.example", "anilist"))
         assertNull(OAuthCallbackPolicy.resolveService("omnitrack", "evil-host", "anilist"))
         assertNull(OAuthCallbackPolicy.resolveService("omnitrack", "auth", "mal-evil"))
@@ -30,18 +35,61 @@ class SecurityAndHardeningTest {
     }
 
     @Test
-    fun oauthCallbackPolicy_stateCheckFailsClosedForAllAuthCodeServices() {
-        assertTrue(OAuthCallbackPolicy.isValidOAuthState("abc123XYZ", "abc123XYZ"))
-        assertFalse("Missing expected state must fail closed", OAuthCallbackPolicy.isValidOAuthState(null, "abc"))
-        assertFalse("Blank expected state must fail closed", OAuthCallbackPolicy.isValidOAuthState("  ", "abc"))
-        assertFalse("Missing received state must fail closed", OAuthCallbackPolicy.isValidOAuthState("abc", null))
-        assertFalse("Mismatched state must fail closed", OAuthCallbackPolicy.isValidOAuthState("abc123", "abc124"))
-        assertFalse("Different-length state must fail closed", OAuthCallbackPolicy.isValidOAuthState("abc", "abcd"))
-        assertTrue("SIMKL must be included in auth-code state checks", "simkl" in OAuthCallbackPolicy.AUTH_CODE_SERVICES)
+    fun oauthCallbackPolicy_serviceBoundStateRejectsTokenOnlyMissingAndCrossServiceReplay() {
+        val anilistBound = OAuthCallbackPolicy.bindState("anilist", "nonce123")
+        val malBound = OAuthCallbackPolicy.bindState("myanimelist", "nonce123")
+
+        assertTrue(OAuthCallbackPolicy.isValidBoundOAuthState(anilistBound, "anilist", anilistBound))
+        assertTrue(OAuthCallbackPolicy.isValidBoundOAuthState(malBound, "mal", malBound))
+        assertFalse("Cross-service replay must be rejected", OAuthCallbackPolicy.isValidBoundOAuthState(malBound, "anilist", malBound))
+        assertFalse("Missing state on implicit callback must fail closed", OAuthCallbackPolicy.isValidBoundOAuthState(anilistBound, "anilist", null))
+        assertFalse("Blank expected state must fail closed", OAuthCallbackPolicy.isValidBoundOAuthState("", "anilist", anilistBound))
+        assertFalse("Unbound legacy nonce must fail closed", OAuthCallbackPolicy.isValidBoundOAuthState("nonce123", "anilist", "nonce123"))
+        assertTrue("AniList must require state", "anilist" in OAuthCallbackPolicy.STATE_REQUIRED_SERVICES)
+        assertTrue("SIMKL must require state", "simkl" in OAuthCallbackPolicy.STATE_REQUIRED_SERVICES)
     }
 
     @Test
-    fun backupSensitiveKeyCheck_protectsWebhooksTelegramCookiesAndTokens() {
+    fun replaceRestorePrecondition_blocksMissingTruncatedEmptyAndCountMismatch() {
+        // Missing DB file
+        assertNotNull(validateReplaceRestorePrecondition(false, 0L, "abc", "abc", 10, 2, 10, 2))
+        // Empty / tiny DB dump
+        assertNotNull(validateReplaceRestorePrecondition(true, 4L, "abc", "abc", 0, 0, 0, 0))
+        // Missing checksum
+        assertNotNull(validateReplaceRestorePrecondition(true, 1024L, "", "abc", 10, 2, 10, 2))
+        // Mismatched checksum
+        assertNotNull(validateReplaceRestorePrecondition(true, 1024L, "abc", "def", 10, 2, 10, 2))
+        // Checksum-valid empty dump when manifest promises items
+        assertNotNull(validateReplaceRestorePrecondition(true, 1024L, "abc", "abc", 10, 2, 0, 2))
+        // Checksum-valid truncated/incomplete dump (only 8 of 10 media items)
+        assertNotNull(validateReplaceRestorePrecondition(true, 1024L, "abc", "abc", 10, 2, 8, 2))
+        // Incomplete categories
+        assertNotNull(validateReplaceRestorePrecondition(true, 1024L, "abc", "abc", 10, 2, 10, 1))
+        // Valid dump passes cleanly
+        assertNull(validateReplaceRestorePrecondition(true, 1024L, "abc", "abc", 10, 2, 10, 2))
+    }
+
+    @Test
+    fun backupStreamReader_throwsOnTruncatedOrMalformedJsonInsteadOfSilentStop() = runBlocking {
+        try {
+            OmniDatabaseJsonStreamReader.streamObjectOfArrays(
+                StringReader("""{"mediaItems":[{"id":1}""")
+            ) { _, _ -> }
+            fail("Expected truncated backup JSON to throw")
+        } catch (_: IllegalStateException) {
+            // Expected
+        }
+        try {
+            OmniDatabaseJsonStreamReader.streamObjectOfArrays(
+                StringReader("""{"mediaItems":[{"id":1}]}""")
+            ) { _, _ -> }
+        } catch (e: Exception) {
+            fail("Valid backup JSON should parse cleanly, got: ${e.message}")
+        }
+    }
+
+    @Test
+    fun backupSensitiveKeyCheck_protectsWebhooksTelegramCookiesSecretsAndTokens() {
         assertTrue(OmniBackupManager.isSensitiveCredentialKey("release_alert_discord_webhook"))
         assertTrue(OmniBackupManager.isSensitiveCredentialKey("release_alert_telegram_bot"))
         assertTrue(OmniBackupManager.isSensitiveCredentialKey("release_alert_telegram_chat_id"))
@@ -50,8 +98,9 @@ class SecurityAndHardeningTest {
         assertTrue(OmniBackupManager.isSensitiveCredentialKey("custom_api_key"))
         assertTrue(OmniBackupManager.isSensitiveCredentialKey("mal_refresh_token"))
         assertTrue(OmniBackupManager.isSensitiveCredentialKey("tmdb_session_id"))
+        assertTrue(OmniBackupManager.isSensitiveCredentialKey("future_oauth_secret"))
+        assertTrue(OmniBackupManager.isSensitiveCredentialKey("user_credential_blob"))
 
-        // Normal user presentation preferences must stay in standard settings backup
         assertFalse(OmniBackupManager.isSensitiveCredentialKey("release_alert_enabled"))
         assertFalse(OmniBackupManager.isSensitiveCredentialKey("theme_accent_color"))
         assertFalse(OmniBackupManager.isSensitiveCredentialKey("reader_theme_settings_json"))

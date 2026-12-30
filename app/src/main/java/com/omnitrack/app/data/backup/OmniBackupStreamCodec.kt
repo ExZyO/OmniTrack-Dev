@@ -154,32 +154,56 @@ object OmniDatabaseJsonStreamReader {
     ) {
         val buf = if (reader is BufferedReader) reader else BufferedReader(reader, 32 * 1024)
         var ch = skipWs(buf)
-        if (ch != '{'.code) return
+        if (ch != '{'.code) {
+            throw IllegalStateException("Backup database JSON is truncated or missing root object")
+        }
 
+        var closedRoot = false
         while (true) {
             ch = skipWs(buf)
-            if (ch < 0 || ch == '}'.code) break
+            if (ch < 0) break
+            if (ch == '}'.code) {
+                closedRoot = true
+                break
+            }
             if (ch == ','.code) continue
-            if (ch != '"'.code) break
+            if (ch != '"'.code) {
+                throw IllegalStateException("Malformed backup database JSON: expected field name")
+            }
             val key = readJsonStringContents(buf)
             ch = skipWs(buf)
-            if (ch != ':'.code) break
+            if (ch != ':'.code) {
+                throw IllegalStateException("Malformed backup database JSON: expected ':' after '$key'")
+            }
             ch = skipWs(buf)
             if (ch == '['.code) {
+                var closedArray = false
                 while (true) {
                     val elemStart = skipWs(buf)
-                    if (elemStart < 0 || elemStart == ']'.code) break
+                    if (elemStart < 0) break
+                    if (elemStart == ']'.code) {
+                        closedArray = true
+                        break
+                    }
                     if (elemStart == ','.code) continue
                     val rawElement = readJsonValue(buf, elemStart)
                     if (rawElement.isNotEmpty()) {
                         onElement(key, rawElement)
                     }
                 }
+                if (!closedArray) {
+                    throw IllegalStateException("Backup database JSON truncated inside array '$key'")
+                }
                 onArrayEnd(key)
             } else if (ch >= 0) {
                 // Gracefully skip unknown non-array future fields
                 skipJsonValue(buf, ch)
+            } else {
+                throw IllegalStateException("Backup database JSON truncated at field '$key'")
             }
+        }
+        if (!closedRoot) {
+            throw IllegalStateException("Backup database JSON is truncated before closing '}'")
         }
     }
 

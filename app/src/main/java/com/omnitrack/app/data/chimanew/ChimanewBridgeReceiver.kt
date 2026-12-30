@@ -21,6 +21,8 @@ class ChimanewBridgeReceiver : BroadcastReceiver() {
             if (sender != null && sender !in ALLOWED_SENDER_PACKAGES) return
         }
         val app = context.applicationContext as? OmniTrackApplication ?: return
+        // Require a real Chimanew package installed on the device before accepting live updates.
+        if (com.omnitrack.app.data.launcher.ExternalAppLauncher.findInstalledChimanewPackage(context) == null) return
         val title = intent.getStringExtra("title")?.trim().orEmpty()
         if (title.isBlank() || title.length > 500) return
         val chimanewMangaId = intent.getLongExtra("chimanew_manga_id", 0L)

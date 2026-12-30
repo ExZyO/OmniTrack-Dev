@@ -420,18 +420,20 @@ class MainActivity : FragmentActivity() {
 
         var token: String? = null
         var fragmentRefresh: String? = null
+        var fragmentState: String? = null
         val fragment = data.fragment
         if (!fragment.isNullOrBlank()) {
             val params = fragment.split("&").associate {
-                val parts = it.split("=")
-                if (parts.size == 2) parts[0] to parts[1] else parts[0] to ""
+                val parts = it.split("=", limit = 2)
+                if (parts.size == 2) parts[0] to Uri.decode(parts[1]) else parts[0] to ""
             }
             token = params["access_token"]
             fragmentRefresh = params["refresh_token"]
+            fragmentState = params["state"]
         }
 
         val code = data.getQueryParameter("code")
-        val oauthState = data.getQueryParameter("state")
+        val oauthState = fragmentState?.takeIf { it.isNotBlank() } ?: data.getQueryParameter("state")
         val tmdbRequestToken = data.getQueryParameter("request_token")
         val tmdbApproved = data.getQueryParameter("approved")
         val queryRefresh = data.getQueryParameter("refresh_token")
@@ -470,14 +472,16 @@ class MainActivity : FragmentActivity() {
                 return@launch
             }
 
-            // Fail-closed OAuth2 CSRF state verification for authorization-code redirects
-            if (!code.isNullOrBlank() && service in com.omnitrack.app.data.sync.OAuthCallbackPolicy.AUTH_CODE_SERVICES) {
+            // Service-bound fail-closed OAuth2 CSRF verification for ALL credential callbacks
+            // (both authorization-code exchanges and token-only implicit redirects like AniList).
+            val hasCredentialPayload = !code.isNullOrBlank() || !token.isNullOrBlank()
+            if (hasCredentialPayload && service in com.omnitrack.app.data.sync.OAuthCallbackPolicy.STATE_REQUIRED_SERVICES) {
                 val expectedState = TrackerAccountVerifier.pendingOAuthState?.takeIf { it.isNotBlank() }
                     ?: tokenManager.getOAuthState()
                 TrackerAccountVerifier.pendingOAuthState = null
                 tokenManager.saveOAuthState(null)
-                if (!com.omnitrack.app.data.sync.OAuthCallbackPolicy.isValidOAuthState(expectedState, oauthState)) {
-                    AppLogger.w("OAuth", "Rejected callback for $service: missing or mismatched state")
+                if (!com.omnitrack.app.data.sync.OAuthCallbackPolicy.isValidBoundOAuthState(expectedState, service, oauthState)) {
+                    AppLogger.w("OAuth", "Rejected callback for $service: missing, mismatched, or cross-service state")
                     launch(Dispatchers.Main) {
                         Toast.makeText(this@MainActivity, "OAuth verification failed — please sign in again", Toast.LENGTH_LONG).show()
                     }

@@ -517,12 +517,20 @@ fun TrackerAccountsSheet(
                     onLaunchOAuth = {
                         when (activeService) {
                             TrackerServiceId.ANILIST -> {
-                                context.startActivity(
-                                    Intent(
-                                        Intent.ACTION_VIEW,
-                                        Uri.parse("https://anilist.co/api/v2/oauth/authorize?client_id=${TrackerAccountVerifier.ANILIST_CLIENT_ID}&response_type=token")
+                                scope.launch {
+                                    val state = com.omnitrack.app.data.sync.OAuthCallbackPolicy.bindState(
+                                        "anilist",
+                                        TrackerAccountVerifier.generateOAuthState()
                                     )
-                                )
+                                    TrackerAccountVerifier.pendingOAuthState = state
+                                    tokenManager.saveOAuthState(state)
+                                    context.startActivity(
+                                        Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://anilist.co/api/v2/oauth/authorize?client_id=${TrackerAccountVerifier.ANILIST_CLIENT_ID}&response_type=token&state=${Uri.encode(state)}")
+                                        )
+                                    )
+                                }
                             }
                             TrackerServiceId.MAL -> {
                                 scope.launch {
@@ -537,13 +545,16 @@ fun TrackerAccountsSheet(
                                         return@launch
                                     }
                                     val verifier = PkceUtil.generateCodeVerifier()
-                                    val state = TrackerAccountVerifier.generateOAuthState()
+                                    val state = com.omnitrack.app.data.sync.OAuthCallbackPolicy.bindState(
+                                        "mal",
+                                        TrackerAccountVerifier.generateOAuthState()
+                                    )
                                     TrackerAccountVerifier.pendingMalVerifier = verifier
                                     TrackerAccountVerifier.pendingOAuthState = state
                                     tokenManager.saveMalVerifier(verifier)
                                     tokenManager.saveOAuthState(state)
                                     val redirectUri = "omnitrack://auth/mal"
-                                    val url = "https://myanimelist.net/v1/oauth2/authorize?response_type=code&client_id=$effectiveClientId&code_challenge=$verifier&code_challenge_method=plain&redirect_uri=$redirectUri&state=$state"
+                                    val url = "https://myanimelist.net/v1/oauth2/authorize?response_type=code&client_id=$effectiveClientId&code_challenge=$verifier&code_challenge_method=plain&redirect_uri=$redirectUri&state=${Uri.encode(state)}"
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                 }
                             }
@@ -552,13 +563,16 @@ fun TrackerAccountsSheet(
                                     val effectiveClientId = customTraktClientId.takeIf { it.isNotBlank() } ?: TrackerAccountVerifier.TRAKT_CLIENT_ID
                                     val verifier = TrackerAccountVerifier.generatePkceVerifier()
                                     val challenge = TrackerAccountVerifier.generatePkceS256Challenge(verifier)
-                                    val state = TrackerAccountVerifier.generateOAuthState()
+                                    val state = com.omnitrack.app.data.sync.OAuthCallbackPolicy.bindState(
+                                        "trakt",
+                                        TrackerAccountVerifier.generateOAuthState()
+                                    )
                                     TrackerAccountVerifier.pendingTraktVerifier = verifier
                                     TrackerAccountVerifier.pendingOAuthState = state
                                     tokenManager.saveTraktVerifier(verifier)
                                     tokenManager.saveOAuthState(state)
                                     val authUri = Uri.parse(
-                                        "https://trakt.tv/oauth/authorize?response_type=code&client_id=$effectiveClientId&redirect_uri=omnitrack://auth/trakt&code_challenge=$challenge&code_challenge_method=S256&state=$state"
+                                        "https://trakt.tv/oauth/authorize?response_type=code&client_id=$effectiveClientId&redirect_uri=omnitrack://auth/trakt&code_challenge=$challenge&code_challenge_method=S256&state=${Uri.encode(state)}"
                                     )
                                     context.startActivity(Intent(Intent.ACTION_VIEW, authUri))
                                 }
@@ -584,13 +598,16 @@ fun TrackerAccountsSheet(
                                         ).show()
                                         return@launch
                                     }
-                                    val state = TrackerAccountVerifier.generateOAuthState()
+                                    val state = com.omnitrack.app.data.sync.OAuthCallbackPolicy.bindState(
+                                        "bangumi",
+                                        TrackerAccountVerifier.generateOAuthState()
+                                    )
                                     TrackerAccountVerifier.pendingOAuthState = state
                                     tokenManager.saveOAuthState(state)
                                     context.startActivity(
                                         Intent(
                                             Intent.ACTION_VIEW,
-                                            Uri.parse("https://bgm.tv/oauth/authorize?client_id=${TrackerAccountVerifier.BANGUMI_CLIENT_ID}&response_type=code&redirect_uri=omnitrack://auth/bangumi&state=$state")
+                                            Uri.parse("https://bgm.tv/oauth/authorize?client_id=${TrackerAccountVerifier.BANGUMI_CLIENT_ID}&response_type=code&redirect_uri=omnitrack://auth/bangumi&state=${Uri.encode(state)}")
                                         )
                                     )
                                 }
@@ -598,12 +615,15 @@ fun TrackerAccountsSheet(
                             TrackerServiceId.COMICK -> {
                                 scope.launch {
                                     val pkce = PkceUtil.generateS256Codes()
-                                    val state = TrackerAccountVerifier.generateOAuthState()
+                                    val state = com.omnitrack.app.data.sync.OAuthCallbackPolicy.bindState(
+                                        "comick",
+                                        TrackerAccountVerifier.generateOAuthState()
+                                    )
                                     TrackerAccountVerifier.pendingComickVerifier = pkce.codeVerifier
                                     TrackerAccountVerifier.pendingOAuthState = state
                                     tokenManager.saveComickVerifier(pkce.codeVerifier)
                                     tokenManager.saveOAuthState(state)
-                                    val url = "https://comick.dev/api/auth/oauth2/authorize?client_id=${TrackerAccountVerifier.COMICK_CLIENT_ID}&redirect_uri=${TrackerAccountVerifier.COMICK_REDIRECT_URI}&response_type=code&scope=library:read%20library:write%20offline_access&resource=https://api.comick.dev/integrations/v1&code_challenge=${pkce.codeChallenge}&code_challenge_method=S256&state=$state"
+                                    val url = "https://comick.dev/api/auth/oauth2/authorize?client_id=${TrackerAccountVerifier.COMICK_CLIENT_ID}&redirect_uri=${TrackerAccountVerifier.COMICK_REDIRECT_URI}&response_type=code&scope=library:read%20library:write%20offline_access&resource=https://api.comick.dev/integrations/v1&code_challenge=${pkce.codeChallenge}&code_challenge_method=S256&state=${Uri.encode(state)}"
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                 }
                             }

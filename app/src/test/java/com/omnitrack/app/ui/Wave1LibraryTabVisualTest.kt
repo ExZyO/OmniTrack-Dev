@@ -20,10 +20,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import com.omnitrack.app.data.model.MediaType
@@ -187,15 +189,11 @@ class Wave1LibraryTabVisualTest {
         rule.waitForIdle()
         assertEquals(1, currentPagerPage)
 
-        // Close settings sheet, then drag tab row repeatedly to reveal Books 1364 and tap Books
+        // Close settings sheet, then scroll the tab row (first scroll-to-index node) to reveal Books and tap it
         settingsOpen = false
         rule.waitForIdle()
-        repeat(3) {
-            if (rule.onAllNodesWithText("Books").fetchSemanticsNodes().isEmpty()) {
-                rule.onNodeWithText("All").performTouchInput { swipeLeft() }
-                rule.waitForIdle()
-            }
-        }
+        rule.onAllNodes(hasScrollToIndexAction())[0].performScrollToNode(hasText("Books"))
+        rule.waitForIdle()
         rule.onNodeWithText("Books").performClick()
 
         // Simulate background sync updating counts while pager is animating

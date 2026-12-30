@@ -92,7 +92,14 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
         manifestBytes = null
 
         val dbFileToRestore = tempRestoreDbFile
-        if (dbFileToRestore != null && dbFileToRestore.exists() && (options.includeLibrary || options.includeSubEntries)) {
+        val wantsDbRestore = options.includeLibrary || options.includeSubEntries
+        if (wantsDbRestore && restoreMode == BackupRestoreMode.REPLACE && (dbFileToRestore == null || !dbFileToRestore.exists())) {
+            return@withContext RestoreResult(
+                success = false,
+                errorMessage = "Full Replace aborted: database_dump.json is missing from the backup archive"
+            )
+        }
+        if (dbFileToRestore != null && dbFileToRestore.exists() && wantsDbRestore) {
             if (dbFileToRestore.length() < 10L) {
                 return@withContext RestoreResult(
                     success = false,
@@ -129,10 +136,33 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
         var backupToTargetMediaIds: Map<Long, Long> = emptyMap()
         val pendingRelinks = ArrayList<PendingEpubRelinkEntry>()
 
-        if (dbFileToRestore != null && dbFileToRestore.exists() && (options.includeLibrary || options.includeSubEntries)) {
+        if (dbFileToRestore != null && dbFileToRestore.exists() && wantsDbRestore) {
+            onProgress?.invoke("Verifying backup contents…", 0.50f)
+            val dumpPresence = try {
+                prescanBackupDumpImpl(dbFileToRestore, json)
+            } catch (e: Exception) {
+                return@withContext RestoreResult(
+                    success = false,
+                    errorMessage = "Restore aborted: ${e.message ?: "backup database dump is corrupted or truncated"}"
+                )
+            }
+            if (restoreMode == BackupRestoreMode.REPLACE) {
+                val validationError = validateReplaceRestorePrecondition(
+                    dbDumpExists = true,
+                    dbDumpSizeBytes = dbFileToRestore.length(),
+                    expectedChecksumSha256 = manifest.databaseChecksumSha256,
+                    actualChecksumSha256 = restoreDbSha256.orEmpty(),
+                    manifestMediaCount = manifest.mediaCount,
+                    manifestCategoryCount = manifest.categoryCount,
+                    parsedMediaCount = dumpPresence.parsedMediaCount,
+                    parsedCategoryCount = dumpPresence.parsedCategoryCount
+                )
+                if (validationError != null) {
+                    return@withContext RestoreResult(success = false, errorMessage = validationError)
+                }
+            }
             onProgress?.invoke("Restoring database…", 0.55f)
             hasRestoredDb = true
-            val dumpPresence = prescanBackupDumpImpl(dbFileToRestore, json)
             val targetEpubsBeforeRestore = database.localEpubDao().getAllOnce()
             val epubMapCtx = buildBackupEpubMappingImpl(context, dumpPresence.backupEpubs, targetEpubsBeforeRestore)
             val targetEpubByUri = epubMapCtx.targetEpubByUri

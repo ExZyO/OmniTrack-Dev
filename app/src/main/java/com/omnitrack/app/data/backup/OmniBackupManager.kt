@@ -91,18 +91,25 @@ object OmniBackupManager {
             k.startsWith("fanfic_cookie_") ||
             k.contains("tmdb_pending") ||
             k.contains("api_key") ||
+            k.contains("access_key") ||
+            k.contains("private_key") ||
             k.contains("client_secret") ||
             k.contains("client_id") ||
+            k.contains("secret") ||
             k.contains("webhook") ||
             k.contains("telegram_bot") ||
             k.contains("telegram_chat") ||
             k.contains("bot_token") ||
             k.contains("cookie") ||
+            k.contains("oauth") ||
+            k.contains("bearer") ||
             k.contains("session_id") ||
             k.contains("refresh_token") ||
             k.contains("auth_token") ||
+            k.contains("auth_header") ||
             k.contains("_password") ||
             k.contains("_username") ||
+            k.contains("_credential") ||
             k.endsWith("_token")
     }
 
