@@ -86,6 +86,7 @@ fun MultiSelectTopBar(
     onInvertSelection: () -> Unit,
     onClearSelection: () -> Unit = {},
     onExitMultiSelect: () -> Unit,
+    subtitle: String? = null,
     modifier: Modifier = Modifier
 ) {
     val allSelected = totalCount > 0 && selectedCount >= totalCount
@@ -103,7 +104,8 @@ fun MultiSelectTopBar(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
             ) {
                 IconButton(
                     onClick = onExitMultiSelect,
@@ -116,12 +118,23 @@ fun MultiSelectTopBar(
                         modifier = Modifier.size(22.dp)
                     )
                 }
-                Text(
-                    text = "$selectedCount",
-                    color = TextPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Column {
+                    Text(
+                        text = "$selectedCount",
+                        color = TextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            color = TextSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
             Row(
