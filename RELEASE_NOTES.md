@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Split Four Near-Limit Screens Into Smaller, Faster-to-Optimize Parts (Same Look & Behavior):**
+  - Broke down the **Library Folder Detail** screen (was 99.9% of Android's debug limit), **Local Books Settings** screen (was 99.4%), **Manual Entry Editor** sheet (was 98.8%), and **Poster Card Style** sheet (was 97.6%) into smaller, focused sections while keeping identical visuals, buttons, sorting, and saving behavior.
+  - Added new automated tests verifying folder filtering/sorting/subgroup counts and manual entry field saving.
+
 - **Backup Restore Engine Split Into Smaller, Safer Parts (Same Behavior, Expanded Test Coverage):**
   - Broke the oversized backup restore engine into smaller, focused helper routines so it stays well below Android's method-size limit in both debug and release builds, keeping identical merge, full-replace, checksum, and safety behavior.
   - Added full end-to-end automated backup restore tests covering full replace, nested group merging, duplicate-safe re-imports, sub-entries-only restores, preserving existing reader data when older backups omit it, keeping newer local audiobook progress, scrubbing stale note image paths, and aborting safely on corrupted, truncated, or mismatched backups without touching your library.
@@ -513,6 +517,13 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Screen Split Wave #2 — #3–#6 (`LibraryGroupDetailScreen`, `LibraryGroupDetailStateHelpers`, `LibraryGroupDetailSheetsHost`, `LocalBooksSettingsScreen`, `LocalBooksSettingsSections`, `CustomEntryEditorSheet`, `CustomEntryEditorSections`, `PosterCustomizationSheet`, `PosterCustomizationSections`, `SplitHelpersParityTest`):**
+  - Extracted pure filter/sort/descendant aggregation helpers and multi-select dock/sheet hosts from `LibraryGroupDetailScreen` (was 16,360 debug code units / 99.9%).
+  - Extracted header, relink banner, built-in reader links, EPUB folders, metadata maintenance, and Moon+ sync sections from `LocalBooksSettingsScreen` (was 16,278 debug code units / 99.4%).
+  - Extracted media/artwork, creators/progress, series-link/lock sections, and pure `buildUpdatedCustomEntry` helper from `CustomEntryEditorSheet` (was 16,191 debug code units / 98.8%).
+  - Extracted header/reset dialog, live preview card, sizing/radius controls, display/depth controls, and rating-visibility toggles from `PosterCustomizationSheet` (was 15,996 debug code units / 97.6%).
+  - Added unit tests in `SplitHelpersParityTest` covering `hasActiveGroupFilters`, `buildChildGroupCardModels`, `collectGroupAvailableMediaTypes`, `collectAllDescendantGroupEntries`, `filterAndSortGroupMembers`, and `buildUpdatedCustomEntry`.
 
 - **Backup Restore Split #1 & Integration Tests (`OmniBackupManagerRestore`, `OmniBackupRestoreDbState`, `OmniBackupRestoreDbHandlers`, `OmniBackupRestoreIntegrationTest`):**
   - Decomposed `restoreBackupImpl` (878 lines, 104% debug / 97% release instruction budget) into cohesive same-package functions: orchestrator `OmniBackupManagerRestore.kt` (~216 lines), state/flush/reconcile holder `BackupDbRestoreState` + `clearBackupTablesForReplaceIfNeeded` + `createBackupDbRestoreState` in `OmniBackupRestoreDbState.kt`, and `restoreDatabaseDumpTransactionImpl` with `handleCoreBackupField`, `handleSubEntryBackupField`, and `handleReaderAndAudioBackupField` in `OmniBackupRestoreDbHandlers.kt`.

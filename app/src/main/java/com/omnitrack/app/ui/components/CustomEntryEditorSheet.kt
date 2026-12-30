@@ -5,35 +5,24 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,10 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -59,14 +45,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.cache.CoverCache
 import com.omnitrack.app.data.db.dto.MediaCardSummary
@@ -74,14 +56,12 @@ import com.omnitrack.app.data.db.entity.CategoryEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.VnRouteEntity
 import com.omnitrack.app.data.model.MediaType
-import com.omnitrack.app.data.model.TrackingStatus
 import com.omnitrack.app.data.model.VnDetailMeta
 import com.omnitrack.app.data.preferences.DEFAULT_MEDIA_TYPE_ORDER
 import com.omnitrack.app.ui.screens.detail.components.VnRoutePhotoSelection
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.OnAccentColor
-import com.omnitrack.app.ui.theme.TextMuted
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
@@ -151,39 +131,17 @@ fun CustomEntryEditorSheet(
 
     val selectableTypes = initFields.selectableTypes
 
-    var selectedType by remember(existingItemId, initialMediaType, selectableTypes) {
-        mutableStateOf(initFields.selectedType)
-    }
-    var title by remember(existingItemId, initialTitle) {
-        mutableStateOf(initFields.title)
-    }
-    var nativeTitle by remember(existingItemId) {
-        mutableStateOf(initFields.nativeTitle)
-    }
-    var originCountryCode by remember(existingItemId) {
-        mutableStateOf(initFields.originCountryCode)
-    }
-    var primaryCreator by remember(existingItemId) {
-        mutableStateOf(initFields.primaryCreator)
-    }
-    var secondaryCreator by remember(existingItemId) {
-        mutableStateOf(initFields.secondaryCreator)
-    }
-    var releaseYear by remember(existingItemId) {
-        mutableStateOf(initFields.releaseYear)
-    }
-    var formatSubtype by remember(existingItemId) {
-        mutableStateOf(initFields.formatSubtype)
-    }
-    var selectedStatus by remember(existingItemId) {
-        mutableStateOf(initFields.selectedStatus)
-    }
-    var currentProgressStr by remember(existingItemId) {
-        mutableStateOf(initFields.currentProgressStr)
-    }
-    var totalProgressStr by remember(existingItemId) {
-        mutableStateOf(initFields.totalProgressStr)
-    }
+    var selectedType by remember(existingItemId, initialMediaType, selectableTypes) { mutableStateOf(initFields.selectedType) }
+    var title by remember(existingItemId, initialTitle) { mutableStateOf(initFields.title) }
+    var nativeTitle by remember(existingItemId) { mutableStateOf(initFields.nativeTitle) }
+    var originCountryCode by remember(existingItemId) { mutableStateOf(initFields.originCountryCode) }
+    var primaryCreator by remember(existingItemId) { mutableStateOf(initFields.primaryCreator) }
+    var secondaryCreator by remember(existingItemId) { mutableStateOf(initFields.secondaryCreator) }
+    var releaseYear by remember(existingItemId) { mutableStateOf(initFields.releaseYear) }
+    var formatSubtype by remember(existingItemId) { mutableStateOf(initFields.formatSubtype) }
+    var selectedStatus by remember(existingItemId) { mutableStateOf(initFields.selectedStatus) }
+    var currentProgressStr by remember(existingItemId) { mutableStateOf(initFields.currentProgressStr) }
+    var totalProgressStr by remember(existingItemId) { mutableStateOf(initFields.totalProgressStr) }
     var selectedProgressUnit by remember(existingItemId, initialProgressUnit, selectedType) {
         mutableStateOf(
             when (initialProgressUnit?.uppercase()) {
@@ -194,50 +152,23 @@ fun CustomEntryEditorSheet(
             }
         )
     }
-    var userRatingStr by remember(existingItemId) {
-        mutableStateOf(initFields.userRatingStr)
-    }
-    var categoryNames by remember(existingItemId) {
-        mutableStateOf(initFields.categoryNames)
-    }
-    var selectedCustomCatIds by remember(existingItemId, initialCategoryIds) {
-        mutableStateOf(initialCategoryIds)
-    }
+    var userRatingStr by remember(existingItemId) { mutableStateOf(initFields.userRatingStr) }
+    var categoryNames by remember(existingItemId) { mutableStateOf(initFields.categoryNames) }
+    var selectedCustomCatIds by remember(existingItemId, initialCategoryIds) { mutableStateOf(initialCategoryIds) }
     var showNewCatInline by remember { mutableStateOf(false) }
     var newCatNameDraft by remember { mutableStateOf("") }
-
-    var synopsis by remember(existingItemId) {
-        mutableStateOf(initFields.synopsis)
-    }
+    var synopsis by remember(existingItemId) { mutableStateOf(initFields.synopsis) }
     val initialCoverUrl = initFields.initialCoverUrl
-    var coverUrlInput by remember(existingItemId) {
-        mutableStateOf(initFields.coverUrlInput)
-    }
-    var customCoverPath by remember(existingItemId) {
-        mutableStateOf(initFields.customCoverPath)
-    }
-    var pickedLocalCover by remember(existingItemId) {
-        mutableStateOf(false)
-    }
+    var coverUrlInput by remember(existingItemId) { mutableStateOf(initFields.coverUrlInput) }
+    var customCoverPath by remember(existingItemId) { mutableStateOf(initFields.customCoverPath) }
+    var pickedLocalCover by remember(existingItemId) { mutableStateOf(false) }
     val initialBannerUrl = initFields.initialBannerUrl
-    var bannerUrlInput by remember(existingItemId) {
-        mutableStateOf(initFields.bannerUrlInput)
-    }
-    var customBannerPath by remember(existingItemId) {
-        mutableStateOf(initFields.customBannerPath)
-    }
-    var pickedLocalBanner by remember(existingItemId) {
-        mutableStateOf(false)
-    }
-    var manualProtected by remember(existingItemId) {
-        mutableStateOf(initFields.manualProtected)
-    }
-    var linkedParentMediaId by remember(existingItemId) {
-        mutableStateOf(initFields.linkedParentMediaId)
-    }
-    var linkedSeasonNumberStr by remember(existingItemId) {
-        mutableStateOf(initFields.linkedSeasonNumberStr)
-    }
+    var bannerUrlInput by remember(existingItemId) { mutableStateOf(initFields.bannerUrlInput) }
+    var customBannerPath by remember(existingItemId) { mutableStateOf(initFields.customBannerPath) }
+    var pickedLocalBanner by remember(existingItemId) { mutableStateOf(false) }
+    var manualProtected by remember(existingItemId) { mutableStateOf(initFields.manualProtected) }
+    var linkedParentMediaId by remember(existingItemId) { mutableStateOf(initFields.linkedParentMediaId) }
+    var linkedSeasonNumberStr by remember(existingItemId) { mutableStateOf(initFields.linkedSeasonNumberStr) }
     var showParentPickerDialog by remember { mutableStateOf(false) }
     var parentPickerQuery by remember { mutableStateOf("") }
 
@@ -283,7 +214,6 @@ fun CustomEntryEditorSheet(
             }
         }
     }
-
     val bannerPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
@@ -339,7 +269,6 @@ fun CustomEntryEditorSheet(
     )
 
     ModalBottomSheet(
-
         modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -401,382 +330,61 @@ fun CustomEntryEditorSheet(
                     .padding(top = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Wrapped Category FlowRow (All 10 verticals visible at once!)
-                Text(
-                    text = "MEDIA CATEGORY",
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextSecondary,
-                    letterSpacing = 0.9.sp
-                )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    selectableTypes.forEach { type ->
-                        val selected = selectedType == type
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (selected) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
-                                .clickable { selectedType = type }
-                                .padding(horizontal = 11.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                text = type.displayName,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) AccentGold else TextSecondary
-                            )
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-
-                // Cover + Banner Live Artwork Strip
-                Text(
-                    text = "ARTWORK",
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextSecondary,
-                    letterSpacing = 0.9.sp
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(70.dp)
-                            .aspectRatio(2f / 3f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .clickable {
-                                coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (previewCoverModel != null) {
-                            AsyncImage(
-                                model = previewCoverModel,
-                                contentDescription = "Cover Preview",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Icon(Icons.Default.Image, contentDescription = null, tint = TextSecondary)
-                        }
-                    }
-
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color.White.copy(alpha = 0.06f))
-                                    .clickable {
-                                        coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Default.Folder, contentDescription = null, tint = AccentGold, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Cover File", fontSize = 11.5.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color.White.copy(alpha = 0.06f))
-                                    .clickable {
-                                        bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Default.Image, contentDescription = null, tint = AccentGold, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = if (previewBannerModel != null) "Change Banner" else "Banner File",
-                                    fontSize = 11.5.sp,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = coverUrlInput,
-                            onValueChange = {
-                                coverUrlInput = it
-                                pickedLocalCover = false
-                                customCoverPath = null
-                            },
-                            label = { Text("Cover URL (optional)") },
-                            singleLine = true,
-                            colors = fieldColors,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = bannerUrlInput,
-                    onValueChange = {
+                CustomEntryMediaAndArtworkSection(
+                    selectableTypes = selectableTypes,
+                    selectedType = selectedType,
+                    onSelectType = { selectedType = it },
+                    previewCoverModel = previewCoverModel,
+                    previewBannerModel = previewBannerModel,
+                    coverUrlInput = coverUrlInput,
+                    bannerUrlInput = bannerUrlInput,
+                    title = title,
+                    nativeTitle = nativeTitle,
+                    originCountryCode = originCountryCode,
+                    onPickCoverFile = { coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onPickBannerFile = { bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onCoverUrlChange = {
+                        coverUrlInput = it
+                        pickedLocalCover = false
+                        customCoverPath = null
+                    },
+                    onBannerUrlChange = {
                         bannerUrlInput = it
                         pickedLocalBanner = false
                         customBannerPath = null
                     },
-                    label = { Text("Wide Banner URL (optional)") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
+                    onTitleChange = { title = it },
+                    onNativeTitleChange = { nativeTitle = it },
+                    onOriginCountryChange = { originCountryCode = it },
+                    fieldColors = fieldColors
                 )
 
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Title *") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
+                CustomEntryCreatorsAndProgressSection(
+                    selectedType = selectedType,
+                    primaryCreatorLabel = primaryCreatorLabel,
+                    secondaryCreatorLabel = secondaryCreatorLabel,
+                    formatPlaceholder = formatPlaceholder,
+                    primaryCreator = primaryCreator,
+                    secondaryCreator = secondaryCreator,
+                    formatSubtype = formatSubtype,
+                    releaseYear = releaseYear,
+                    selectedStatus = selectedStatus,
+                    selectedProgressUnit = selectedProgressUnit,
+                    currentProgressStr = currentProgressStr,
+                    totalProgressStr = totalProgressStr,
+                    userRatingStr = userRatingStr,
+                    onPrimaryCreatorChange = { primaryCreator = it },
+                    onSecondaryCreatorChange = { secondaryCreator = it },
+                    onFormatSubtypeChange = { formatSubtype = it },
+                    onReleaseYearChange = { releaseYear = it },
+                    onStatusChange = { selectedStatus = it },
+                    onProgressUnitChange = { selectedProgressUnit = it },
+                    onCurrentProgressChange = { currentProgressStr = it },
+                    onTotalProgressChange = { totalProgressStr = it },
+                    onUserRatingChange = { userRatingStr = it },
+                    fieldColors = fieldColors
                 )
 
-                OutlinedTextField(
-                    value = nativeTitle,
-                    onValueChange = { nativeTitle = it },
-                    label = { Text("Alternative / Native Title") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Text(
-                    text = "ORIGIN / LANGUAGE (OPTIONAL)",
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextSecondary,
-                    letterSpacing = 0.9.sp
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    listOf(
-                        "" to "Auto",
-                        "CN" to "Chinese",
-                        "JP" to "Japanese",
-                        "KR" to "Korean",
-                        "US" to "English",
-                        "FR" to "French",
-                        "ES" to "Spanish",
-                        "DE" to "German",
-                        "RU" to "Russian"
-                    ).forEach { (code, label) ->
-                        val selected = originCountryCode == code
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (selected) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
-                                .clickable { originCountryCode = code }
-                                .padding(horizontal = 11.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) AccentGold else TextSecondary
-                            )
-                        }
-                    }
-                }
-
-                // Smart Dual Creator Fields (e.g. Mangaka + Artist/Publisher, Original Author + Studio, Director + Studio)
-                Text(
-                    text = "CREATORS & STUDIO",
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextSecondary,
-                    letterSpacing = 0.9.sp
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedTextField(
-                        value = primaryCreator,
-                        onValueChange = { primaryCreator = it },
-                        label = { Text(primaryCreatorLabel) },
-                        singleLine = true,
-                        colors = fieldColors,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = secondaryCreator,
-                        onValueChange = { secondaryCreator = it },
-                        label = { Text(secondaryCreatorLabel) },
-                        singleLine = true,
-                        colors = fieldColors,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedTextField(
-                        value = formatSubtype,
-                        onValueChange = { formatSubtype = it },
-                        label = { Text("Format ($formatPlaceholder)") },
-                        singleLine = true,
-                        colors = fieldColors,
-                        modifier = Modifier.weight(1.4f)
-                    )
-                    OutlinedTextField(
-                        value = releaseYear,
-                        onValueChange = { releaseYear = it.filter { c -> c.isDigit() || c == '-' }.take(10) },
-                        label = { Text("Year") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        colors = fieldColors,
-                        modifier = Modifier.weight(0.75f)
-                    )
-                }
-
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-
-                // Tracking Status
-                Text(
-                    text = "TRACKING STATUS",
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextSecondary,
-                    letterSpacing = 0.9.sp
-                )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    listOf(
-                        TrackingStatus.IN_PROGRESS,
-                        TrackingStatus.PLAN_TO_TRACK,
-                        TrackingStatus.COMPLETED,
-                        TrackingStatus.ON_HOLD,
-                        TrackingStatus.DROPPED
-                    ).forEach { st ->
-                        val selected = selectedStatus == st
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (selected) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
-                                .clickable { selectedStatus = st }
-                                .padding(horizontal = 11.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                text = st.labelFor(selectedType),
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) AccentGold else TextSecondary
-                            )
-                        }
-                    }
-                }
-
-                // Progress unit selector for Books & Novels (Pages / Chapters / Volumes)
-                if (selectedType == MediaType.BOOK || selectedType == MediaType.NOVEL) {
-                    val unitOptions = listOf("PAGES" to "Pages", "CHAPTERS" to "Chapters", "VOLUMES" to "Volumes")
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Unit:",
-                            fontSize = 12.sp,
-                            color = TextSecondary,
-                            fontWeight = FontWeight.Medium
-                        )
-                        unitOptions.forEach { (key, label) ->
-                            val sel = selectedProgressUnit == key
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (sel) AccentGold.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.06f))
-                                    .border(
-                                        width = 0.75.dp,
-                                        color = if (sel) AccentGold else Color.White.copy(alpha = 0.14f),
-                                        shape = RoundedCornerShape(8.dp)
-                                    )
-                                    .clickable { selectedProgressUnit = key }
-                                    .padding(horizontal = 12.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = label,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (sel) AccentGold else TextSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Progress / Total / Rating
-                val effectiveUnitLabel = when {
-                    selectedType == MediaType.BOOK || selectedType == MediaType.NOVEL -> when (selectedProgressUnit) {
-                        "VOLUMES" -> "Vol"
-                        "CHAPTERS" -> "Ch"
-                        else -> "Pages"
-                    }
-                    else -> selectedType.unitLabel
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedTextField(
-                        value = currentProgressStr,
-                        onValueChange = { currentProgressStr = it },
-                        label = { Text("Progress ($effectiveUnitLabel)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        colors = fieldColors,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = totalProgressStr,
-                        onValueChange = { totalProgressStr = it },
-                        label = { Text("Total") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        colors = fieldColors,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = userRatingStr,
-                        onValueChange = { userRatingStr = it },
-                        label = { Text("Score /10") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        colors = fieldColors,
-                        modifier = Modifier.weight(0.9f)
-                    )
-                }
-
-                // Visual Novel Routes & Endings (hours strictly optional)
                 if (selectedType == MediaType.VISUAL_NOVEL) {
                     CustomEntryVnRoutesSection(
                         vnRouteDrafts = vnRouteDrafts,
@@ -807,7 +415,6 @@ fun CustomEntryEditorSheet(
                     )
                 }
 
-                // Custom Library Categories Multi-Select Section
                 if (availableCategories.isNotEmpty() || onCreateCategory != null) {
                     CustomEntryCategoriesSection(
                         availableCategories = availableCategories,
@@ -821,9 +428,7 @@ fun CustomEntryEditorSheet(
                         newCatNameDraft = newCatNameDraft,
                         onNewCatNameDraftChange = { newCatNameDraft = it },
                         onCategoryCreated = { createdId ->
-                            if (createdId > 0L) {
-                                selectedCustomCatIds = selectedCustomCatIds + createdId
-                            }
+                            if (createdId > 0L) selectedCustomCatIds = selectedCustomCatIds + createdId
                         },
                         onResetNewCatDraft = {
                             newCatNameDraft = ""
@@ -854,119 +459,25 @@ fun CustomEntryEditorSheet(
                 val candidateParents = remember(linkableSeries, existingItemId) {
                     linkableSeries.filter { it.id > 0L && it.id != existingItemId }
                 }
-                if (candidateParents.isNotEmpty() || linkedParentMediaId != null) {
-                    val linkedParentSummary = remember(candidateParents, linkedParentMediaId) {
-                        candidateParents.firstOrNull { it.id == linkedParentMediaId }
-                    }
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Link,
-                                contentDescription = null,
-                                tint = AccentGold,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Link to Existing Series (Optional)",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.White.copy(alpha = 0.04f))
-                                .border(0.8.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
-                                .clickable { showParentPickerDialog = true }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = linkedParentSummary?.title
-                                        ?: linkedParentMediaId?.let { "Linked Series #$it" }
-                                        ?: "Tap to pick a parent series in your library",
-                                    color = if (linkedParentMediaId != null) TextPrimary else TextSecondary,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (linkedParentMediaId != null) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (linkedParentSummary != null) {
-                                    Text(
-                                        text = "${linkedParentSummary.mediaType.displayName} • Appears in parent's seasons",
-                                        color = TextMuted,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
-                            if (linkedParentMediaId != null) {
-                                TextButton(onClick = {
-                                    linkedParentMediaId = null
-                                    linkedSeasonNumberStr = ""
-                                }) {
-                                    Text("Unlink", color = Color(0xFFEF4444), fontSize = 12.sp)
-                                }
-                            }
-                        }
-                        if (linkedParentMediaId != null) {
-                            OutlinedTextField(
-                                value = linkedSeasonNumberStr,
-                                onValueChange = { raw -> linkedSeasonNumberStr = raw.filter { it.isDigit() } },
-                                label = { Text("Season / Part # (e.g. 2)") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                colors = fieldColors,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
+                val linkedParentSummary = remember(candidateParents, linkedParentMediaId) {
+                    candidateParents.firstOrNull { it.id == linkedParentMediaId }
                 }
-
-                if (existingItem != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { manualProtected = !manualProtected }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Manual Protection (Lock Details)",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = "Prevents background enrichment from overwriting custom fields",
-                                fontSize = 11.5.sp,
-                                color = TextSecondary
-                            )
-                        }
-                        Switch(
-                            checked = manualProtected,
-                            onCheckedChange = { manualProtected = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = OnAccentColor,
-                                checkedTrackColor = AccentGold,
-                                uncheckedThumbColor = TextSecondary,
-                                uncheckedTrackColor = Color.White.copy(alpha = 0.12f)
-                            )
-                        )
-                    }
-                }
+                CustomEntrySeriesLinkAndLockSection(
+                    linkedParentSummary = linkedParentSummary,
+                    linkedParentMediaId = linkedParentMediaId,
+                    showLinkBlock = candidateParents.isNotEmpty() || linkedParentMediaId != null,
+                    linkedSeasonNumberStr = linkedSeasonNumberStr,
+                    hasExistingItem = existingItem != null,
+                    manualProtected = manualProtected,
+                    onOpenParentPicker = { showParentPickerDialog = true },
+                    onUnlinkParent = {
+                        linkedParentMediaId = null
+                        linkedSeasonNumberStr = ""
+                    },
+                    onLinkedSeasonNumberChange = { linkedSeasonNumberStr = it },
+                    onManualProtectedChange = { manualProtected = it },
+                    fieldColors = fieldColors
+                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -974,67 +485,33 @@ fun CustomEntryEditorSheet(
             val canSave = title.trim().isNotBlank()
             Button(
                 onClick = {
-                    val curProg = currentProgressStr.trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-                    val totProg = totalProgressStr.trim().toDoubleOrNull()?.takeIf { it > 0.0 }
-                    val score = userRatingStr.trim().toFloatOrNull()?.coerceIn(0f, 10f)?.takeIf { it > 0f }
-                    val primaryTrim = primaryCreator.trim().takeIf { it.isNotBlank() }
-                    val secondaryTrim = secondaryCreator.trim().takeIf { it.isNotBlank() }
-                    val fmtTrim = formatSubtype.trim().takeIf { it.isNotBlank() }
-                    val base = existingItem ?: MediaItemEntity(
-                        title = title.trim(),
-                        coverUrl = "",
-                        mediaType = selectedType
-                    )
-                    val coverUrlTrim = coverUrlInput.trim()
-                    val coverUrlEdited = coverUrlTrim != initialCoverUrl && !pickedLocalCover
-                    val finalCustomCover = when {
-                        coverUrlEdited -> null
-                        customCoverPath != null -> customCoverPath
-                        coverUrlTrim.isBlank() -> null
-                        else -> base.customCoverPath
-                    }
-                    val resolvedCoverUrl = coverUrlTrim.ifBlank {
-                        finalCustomCover ?: base.coverUrl
-                    }
-                    val bannerUrlTrim = bannerUrlInput.trim()
-                    val bannerUrlEdited = bannerUrlTrim != initialBannerUrl && !pickedLocalBanner
-                    val finalCustomBanner = when {
-                        bannerUrlEdited -> null
-                        customBannerPath != null -> customBannerPath
-                        bannerUrlTrim.isBlank() -> null
-                        else -> base.customBannerPath
-                    }
-                    val resolvedBannerUrl = bannerUrlTrim.takeIf { it.isNotBlank() }
-                    val updated = base.copy(
-                        title = title.trim(),
-                        nativeTitle = nativeTitle.trim().takeIf { it.isNotBlank() },
-                        originCountry = originCountryCode.takeIf { it.isNotBlank() },
-                        synopsis = synopsis.trim().takeIf { it.isNotBlank() },
-                        coverUrl = resolvedCoverUrl,
-                        bannerUrl = resolvedBannerUrl,
-                        customCoverPath = finalCustomCover,
-                        customBannerPath = finalCustomBanner,
-                        mediaType = selectedType,
-                        status = selectedStatus,
-                        currentProgress = curProg,
-                        playtimeHours = if (selectedType == MediaType.VISUAL_NOVEL || selectedType == MediaType.GAME) curProg else base.playtimeHours,
-                        totalProgress = totProg,
-                        userRating = score,
-                        releaseYear = releaseYear.trim().takeIf { it.isNotBlank() },
-                        categoryNames = categoryNames.trim(),
-                        bookAuthor = primaryTrim,
-                        comicPublisher = if (selectedType == MediaType.COMIC) secondaryTrim else base.comicPublisher,
-                        fanficPrimaryFandom = if (selectedType == MediaType.FANFICTION) secondaryTrim else base.fanficPrimaryFandom,
-                        studioOrNetwork = if (selectedType != MediaType.COMIC && selectedType != MediaType.FANFICTION) secondaryTrim else base.studioOrNetwork,
-                        bookFormat = if (selectedType == MediaType.BOOK) fmtTrim else base.bookFormat,
-                        comicFormat = if (selectedType == MediaType.COMIC) fmtTrim else base.comicFormat,
-                        platform = if (selectedType != MediaType.BOOK && selectedType != MediaType.COMIC) fmtTrim else base.platform,
-                        isCustomEntry = manualProtected,
+                    val updated = buildUpdatedCustomEntry(
+                        existingItem = existingItem,
+                        selectedType = selectedType,
+                        title = title,
+                        nativeTitle = nativeTitle,
+                        originCountryCode = originCountryCode,
+                        primaryCreator = primaryCreator,
+                        secondaryCreator = secondaryCreator,
+                        formatSubtype = formatSubtype,
+                        releaseYear = releaseYear,
+                        selectedStatus = selectedStatus,
+                        currentProgressStr = currentProgressStr,
+                        totalProgressStr = totalProgressStr,
+                        userRatingStr = userRatingStr,
+                        categoryNames = categoryNames,
+                        synopsis = synopsis,
+                        initialCoverUrl = initialCoverUrl,
+                        coverUrlInput = coverUrlInput,
+                        customCoverPath = customCoverPath,
+                        pickedLocalCover = pickedLocalCover,
+                        initialBannerUrl = initialBannerUrl,
+                        bannerUrlInput = bannerUrlInput,
+                        customBannerPath = customBannerPath,
+                        pickedLocalBanner = pickedLocalBanner,
+                        manualProtected = manualProtected,
                         linkedParentMediaId = linkedParentMediaId,
-                        linkedSeasonNumber = if (linkedParentMediaId != null) {
-                            linkedSeasonNumberStr.trim().toIntOrNull()?.coerceAtLeast(1) ?: 2
-                        } else null,
-                        lastUpdated = System.currentTimeMillis()
+                        linkedSeasonNumberStr = linkedSeasonNumberStr
                     )
                     val finalRoutes = if (selectedType == MediaType.VISUAL_NOVEL) {
                         val pendingName = draftRouteName.trim()
@@ -1050,12 +527,8 @@ fun CustomEntryEditorSheet(
                                 isCompleted = draftRouteCompleted,
                                 isSpoiler = draftRouteSpoiler
                             )
-                        } else {
-                            vnRouteDrafts
-                        }
-                    } else {
-                        emptyList()
-                    }
+                        } else vnRouteDrafts
+                    } else emptyList()
                     if (selectedType == MediaType.BOOK || selectedType == MediaType.NOVEL) {
                         onProgressUnitSelected?.invoke(selectedProgressUnit)
                     }
@@ -1118,9 +591,7 @@ fun CustomEntryEditorSheet(
             fieldColors = fieldColors,
             onSelectParent = { id ->
                 linkedParentMediaId = id
-                if (linkedSeasonNumberStr.isBlank()) {
-                    linkedSeasonNumberStr = "2"
-                }
+                if (linkedSeasonNumberStr.isBlank()) linkedSeasonNumberStr = "2"
                 showParentPickerDialog = false
             },
             onDismiss = { showParentPickerDialog = false }
