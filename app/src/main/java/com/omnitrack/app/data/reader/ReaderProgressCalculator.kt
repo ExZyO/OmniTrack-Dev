@@ -24,10 +24,10 @@ data class ReaderProgressSnapshot(
 
 object ReaderProgressCalculator {
 
-    private const val WORDS_PER_MINUTE = 260.0
+    private const val WORDS_PER_MINUTE = 220.0
     private const val MIN_WORDS_PER_SCREEN = 45.0
     private const val MAX_WORDS_PER_SCREEN = 650.0
-    private const val DEFAULT_WORDS_PER_SCREEN = 135.0
+    private const val DEFAULT_WORDS_PER_SCREEN = 120.0
 
     /**
      * Typography-based starting estimate of words per screen before a prose chapter has been
@@ -53,28 +53,44 @@ object ReaderProgressCalculator {
     }
 
     /**
-     * Moon+ Reader style real screen-page calculation (`BaseEBook.getTxtViewPageCount` +
-     * `getEbookCurPageInChapter`) from exact rendered chapter pixel height, viewport height,
-     * and live scroll offset.
+     * Moon+ Reader exact screen-page calculation (`A.getPageHeight()` subtracting vertical page
+     * padding + `BaseEBook.getTxtViewPageCount` adding `pages * oneLineTagHeight / 3` for
+     * unsplit bottom lines + `getEbookCurPageInChapter`).
      */
     fun computeMoonStyleChapterPages(
         chapterHeightPx: Double,
         viewportHeightPx: Double,
-        scrollTopPx: Double
+        scrollTopPx: Double,
+        verticalPaddingPx: Double = 0.0,
+        lineHeightPx: Double = 0.0
     ): Pair<Int, Int> {
         if (!chapterHeightPx.isFinite() || !viewportHeightPx.isFinite() ||
             chapterHeightPx <= 1.0 || viewportHeightPx <= 1.0
         ) {
             return 1 to 1
         }
-        val rawPages = chapterHeightPx / viewportHeightPx
+        val safePad = verticalPaddingPx.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val effectivePageHeightPx = (viewportHeightPx - safePad).coerceAtLeast(viewportHeightPx * 0.55).coerceAtLeast(1.0)
+        val rawPages = chapterHeightPx / effectivePageHeightPx
         // Single-screen chapters with a few pixels of trailing margin stay 1/1.
-        val chPages = if (rawPages <= 1.06) 1 else ceil(rawPages - 0.04).toInt().coerceAtLeast(1)
+        if (rawPages <= 1.06) return 1 to 1
+        // Moon+ BaseEBook.getTxtViewPageCount: adds (pageCount * oneLineTagHeight / 3) for bottom line wraps.
+        val safeLineH = lineHeightPx.takeIf { it.isFinite() && it > 0.0 } ?: (effectivePageHeightPx / 24.0)
+        val oneLineTagH = safeLineH * 0.88
+        val lineAdjustPx = if (rawPages > 3.0) {
+            (rawPages * oneLineTagH) / 3.0
+        } else if (rawPages > 2.0) {
+            oneLineTagH / 2.0
+        } else {
+            0.0
+        }
+        val adjustedHeightPx = chapterHeightPx + lineAdjustPx
+        val chPages = ceil((adjustedHeightPx / effectivePageHeightPx) - 0.04).toInt().coerceAtLeast(1)
         if (chPages <= 1) return 1 to 1
         val safeScroll = scrollTopPx.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
         if (safeScroll <= 2.0) return 1 to chPages
         if (safeScroll + viewportHeightPx >= chapterHeightPx - 4.0) return chPages to chPages
-        val curPage = ((((safeScroll + viewportHeightPx * 0.20) * chPages.toDouble()) / chapterHeightPx).toInt() + 1)
+        val curPage = ((((safeScroll + effectivePageHeightPx * 0.20) * chPages.toDouble()) / chapterHeightPx).toInt() + 1)
             .coerceIn(1, chPages)
         return curPage to chPages
     }
@@ -234,6 +250,8 @@ object ReaderProgressCalculator {
         chapterHeightPx: Double = 0.0,
         viewportHeightPx: Double = 0.0,
         scrollTopPx: Double = 0.0,
+        verticalPaddingPx: Double = 0.0,
+        lineHeightPx: Double = 0.0,
         calibratedWordsPerScreen: Double = 0.0,
         fallbackWordsPerScreen: Double = DEFAULT_WORDS_PER_SCREEN
     ): ReaderProgressSnapshot {
@@ -275,7 +293,9 @@ object ReaderProgressCalculator {
             val (curP, totalChP) = computeMoonStyleChapterPages(
                 chapterHeightPx = chapterHeightPx,
                 viewportHeightPx = viewportHeightPx,
-                scrollTopPx = scrollTopPx
+                scrollTopPx = scrollTopPx,
+                verticalPaddingPx = verticalPaddingPx,
+                lineHeightPx = lineHeightPx
             )
             curChPage = curP
             chPages = totalChP

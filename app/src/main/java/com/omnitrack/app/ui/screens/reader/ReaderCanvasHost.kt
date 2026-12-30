@@ -1164,6 +1164,10 @@ fun ReaderCanvasHost(
             lineHeightMultiplier = liveReaderSettings.lineHeightMultiplier,
             horizontalMarginDp = liveReaderSettings.horizontalMarginDp.toFloat()
         )
+        val nativeVertPadPx = with(densityLocal) { (18.dp + 36.dp).toPx().toDouble() }
+        val nativeLineHeightPx = with(densityLocal) {
+            (liveReaderSettings.fontSizeSp * liveReaderSettings.lineHeightMultiplier).sp.toPx().toDouble()
+        }
         val progressStats = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeFooterStats(
             chapterIndex = displayChapter.chapterIndex,
             chapterFraction = screenMetrics.chapterFraction,
@@ -1175,6 +1179,8 @@ fun ReaderCanvasHost(
             chapterHeightPx = screenMetrics.chapterHeightPx,
             viewportHeightPx = screenMetrics.viewportHeightPx,
             scrollTopPx = screenMetrics.scrollTopPx,
+            verticalPaddingPx = nativeVertPadPx,
+            lineHeightPx = nativeLineHeightPx,
             calibratedWordsPerScreen = calibratedWordsPerScreen,
             fallbackWordsPerScreen = fallbackWordsPerScreen
         )

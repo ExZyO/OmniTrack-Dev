@@ -66,6 +66,44 @@ class ReaderSelectionAndHighlightParityTest {
     }
 
     @Test
+    fun multiParagraphHighlightEndingInBlockWithInternalLineBreak_highlightsEveryLineWithoutBleedingNextBlock() {
+        val lastLineA = "“It’s a risk you’ll have to live with,” Paran said."
+        val lastLineB = "The next thousand paces of silence belonged to Topper."
+        val block3Text = "$lastLineA\n$lastLineB"
+        val blocks = listOf(
+            EpubBlock.Paragraph(chapterIndex = 1, text = "“In case you were wondering,” Topper said, “such beliefs are held by fools.”"),
+            EpubBlock.Paragraph(chapterIndex = 1, text = "The mare snorted again."),
+            EpubBlock.Paragraph(chapterIndex = 1, text = "“I’ve shamed you into silence, then?”"),
+            EpubBlock.Paragraph(chapterIndex = 1, text = block3Text),
+            EpubBlock.Paragraph(chapterIndex = 1, text = "Completely unrelated next paragraph that must NEVER be highlighted.")
+        )
+        val selectedAll = listOf(
+            blocks[0].text,
+            blocks[1].text,
+            blocks[2].text,
+            block3Text
+        ).joinToString("\n\n")
+        val hl = ReaderHighlightEntity(
+            id = 44L,
+            epubUri = "content://book/test.epub",
+            chapterIndex = 1,
+            blockIndex = 0,
+            startOffset = 0,
+            endOffset = block3Text.length,
+            selectedText = selectedAll,
+            colorArgb = PRESET_HIGHLIGHT_COLORS.first(),
+            style = "HIGHLIGHT"
+        )
+        val span = ReaderAnnotationLocator.resolveHighlightSpan(blocks, hl)
+        assertNotNull(span)
+        assertEquals(4, span!!.perBlockRanges.size)
+        assertEquals(0, span.startBlockIndex)
+        assertEquals(3, span.endBlockIndex)
+        assertEquals(0 until block3Text.length, span.perBlockRanges[3])
+        assertFalse("Next unrelated paragraph must never be highlighted", span.perBlockRanges.containsKey(4))
+    }
+
+    @Test
     fun unscaleJustifiedHorizontalX_isExactInverseOfScaleUnjustifiedHorizontalRange() {
         val unjustLeft = 0f
         val unjustRight = 720f

@@ -50,7 +50,9 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
     var onJsSelectionDragEdge: ((Int, Float, Float, Float, String, String) -> Unit)? = null
     var onJsScrollProgress: ((Double, Boolean, Boolean) -> Unit)? = null
     var onJsScrollMetrics: ((Double, Double, Double) -> Unit)? = null
+    var isSelectionActive: () -> Boolean = { false }
     var isSelectionHandleDragging: () -> Boolean = { false }
+    var onTouchSelectionDragEdge: ((dir: Int, prox: Float, xFrac: Float, yFrac: Float) -> Unit)? = null
     var jsAtTopSnapshot: () -> Boolean = { false }
     var jsAtBottomSnapshot: () -> Boolean = { false }
     var onUserTouchUp: (() -> Unit)? = null
@@ -282,6 +284,7 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
     private var ttsDownY: Float = 0f
     private var ttsScrubbing: Boolean = false
     private var ttsLastScrubEmitMs: Long = 0L
+    private var touchSelectionEdgeDir: Int = 0
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (isTtsScreenLocked()) {
@@ -342,10 +345,47 @@ internal class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
                 isTouchingCanvas = true
                 lastCanvasTouchMs = System.currentTimeMillis()
+                if (event.actionMasked == MotionEvent.ACTION_MOVE &&
+                    event.pointerCount == 1 && !pinching &&
+                    (isSelectionActive() || isSelectionHandleDragging()) &&
+                    width > 0 && height > 0
+                ) {
+                    val edgePx = (88f * resources.displayMetrics.density).coerceAtMost(height * 0.22f)
+                    val y = event.y
+                    val dir: Int
+                    val prox: Float
+                    when {
+                        y < edgePx -> {
+                            dir = -1
+                            prox = ((edgePx - y) / edgePx).coerceIn(0.15f, 1f)
+                        }
+                        height - y < edgePx -> {
+                            dir = 1
+                            prox = ((edgePx - (height - y)) / edgePx).coerceIn(0.15f, 1f)
+                        }
+                        else -> {
+                            dir = 0
+                            prox = 0f
+                        }
+                    }
+                    if (dir != 0 || touchSelectionEdgeDir != 0) {
+                        touchSelectionEdgeDir = dir
+                        onTouchSelectionDragEdge?.invoke(
+                            dir,
+                            prox,
+                            (event.x / width.toFloat()).coerceIn(0.05f, 0.95f),
+                            (y / height.toFloat()).coerceIn(0.04f, 0.96f)
+                        )
+                    }
+                }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 isTouchingCanvas = false
                 lastCanvasTouchMs = System.currentTimeMillis()
+                if (touchSelectionEdgeDir != 0) {
+                    touchSelectionEdgeDir = 0
+                    onTouchSelectionDragEdge?.invoke(0, 0f, 0.5f, 0.5f)
+                }
             }
         }
         if (event.pointerCount >= 2 || pinching) {

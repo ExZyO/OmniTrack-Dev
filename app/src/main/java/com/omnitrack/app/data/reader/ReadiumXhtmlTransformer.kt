@@ -677,19 +677,22 @@ object ReadiumXhtmlTransformer {
             "prevSN=nr.startContainer;prevSO=nr.startOffset;prevEN=nr.endContainer;prevEO=nr.endOffset;" +
             "window.__otSyntheticSel={sn:nr.startContainer,so:nr.startOffset,en:nr.endContainer,eo:nr.endOffset};" +
             "return 1;}return 0;}catch(e){return 0;}};" +
-            "window.__otAutoScrollExtend=function(stepPx,xFrac,yFrac,movedEnd){" +
+            "window.__otAutoScrollExtend=function(stepPx,xFrac,yFrac,movedEnd,allowExtend){" +
             "try{var vp=otVp();if(vp.w<=0||vp.h<=0)return 'edge:vp0';" +
             "var el=otScrollEl(vp.h);if(!el)return 'edge:noel';" +
             "var curTop=(el.scrollTop||window.scrollY||0),sh=el.scrollHeight||0;" +
             "if(stepPx<0&&curTop<=1)return 'edge:top';" +
             "if(stepPx>0&&curTop+vp.h>=sh-2)return 'edge:bot';" +
             "var s=window.getSelection();if(!s||s.rangeCount===0||s.isCollapsed)return 'none';" +
-            // Scroll only — never call setBaseAndExtent() mid-drag because Chromium aborts the
-            // user's active native selection handle drag whenever JS mutates the selection.
             "window.scrollBy(0,stepPx);" +
             "var afterTop=(el.scrollTop||window.scrollY||0);" +
             "if(Math.abs(afterTop-curTop)<0.5){el.scrollTop=curTop+stepPx;afterTop=(el.scrollTop||window.scrollY||0);}" +
             "if(Math.abs(afterTop-curTop)<0.5){return 'stuck:'+Math.round(curTop)+'|sh='+Math.round(sh)+'|vh='+Math.round(vp.h)+'|tag='+el.tagName;}" +
+            // During touch-tracked long-press drag (allowExtend=true), actively extend the
+            // selection into newly revealed lines as the page scrolls. During Chromium PopupWindow
+            // handle drag (allowExtend=false), scroll only so Chromium never aborts the active handle drag.
+            "if(allowExtend&&typeof window.__otExtendSelectionAt==='function'){" +
+            "window.__otExtendSelectionAt(xFrac,yFrac,movedEnd,stepPx>0?1:-1);}" +
             "return 'ok:'+Math.round(curTop)+'->'+Math.round(afterTop)+'|sh='+Math.round(sh);}" +
             "catch(e){return 'err';}};" +
             "function sendEdge(br,dir,prox,xf,yf,end,diag){" +
@@ -717,13 +720,17 @@ object ReadiumXhtmlTransformer {
             "prevSN=r.startContainer;prevSO=r.startOffset;prevEN=r.endContainer;prevEO=r.endOffset;" +
             "if(startMoved||endMoved){" +
             "var er=otValidEndRect(r,movedEnd);" +
-            "var ez=Math.max(48,Math.min(84,vp.h*0.10));var dir=0,prox=0,ax=vp.w*0.5,ay=vp.h*0.5;" +
+            // Account for Chromium's ~45px blue teardrop handle hanging BELOW er.bottom plus
+            // paragraph spacing so dragging either handle near the screen edge reliably scrolls.
+            "var ezTop=Math.max(88,Math.min(136,vp.h*0.16));" +
+            "var ezBot=Math.max(112,Math.min(176,vp.h*0.22));" +
+            "var dir=0,prox=0,ax=vp.w*0.5,ay=vp.h*0.5;" +
             "if(er&&er.height>0){" +
             "ax=(movedEnd==='start')?er.left:er.right;" +
-            "if(er.top<ez){dir=-1;prox=Math.min(1,Math.max(0,(ez-er.top)/ez));ay=Math.max(12,er.top);}" +
-            "else if(vp.h-er.bottom<ez){dir=1;prox=Math.min(1,Math.max(0,(ez-(vp.h-er.bottom))/ez));ay=Math.min(vp.h-12,er.bottom);}}" +
+            "if(er.top<ezTop){dir=-1;prox=Math.min(1,Math.max(0.15,(ezTop-er.top)/ezTop));ay=Math.max(12,er.top);}" +
+            "else if(vp.h-er.bottom<ezBot){dir=1;prox=Math.min(1,Math.max(0.15,(ezBot-(vp.h-er.bottom))/ezBot));ay=Math.min(vp.h-12,er.bottom);}}" +
             "var sc=otScrollEl(vp.h);var st=sc?(sc.scrollTop||window.scrollY||0):0;var sh=sc?(sc.scrollHeight||0):0;" +
-            "var diag='t='+Math.round(er?er.top:-1)+',b='+Math.round(er?er.bottom:-1)+',vh='+Math.round(vp.h)+',ez='+Math.round(ez)+',st='+Math.round(st)+',sh='+Math.round(sh)+',tag='+(sc?sc.tagName:'none');" +
+            "var diag='t='+Math.round(er?er.top:-1)+',b='+Math.round(er?er.bottom:-1)+',vh='+Math.round(vp.h)+',ezt='+Math.round(ezTop)+',ezb='+Math.round(ezBot)+',st='+Math.round(st)+',sh='+Math.round(sh)+',tag='+(sc?sc.tagName:'none');" +
             "sendEdge(br,dir,prox,ax/vp.w,ay/vp.h,movedEnd,diag);}" +
             "else{sendEdge(br,0,0,0.5,0.5,'end','init');}" +
             "}}catch(e){}" +

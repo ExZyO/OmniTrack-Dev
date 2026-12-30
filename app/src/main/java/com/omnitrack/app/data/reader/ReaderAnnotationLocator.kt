@@ -796,52 +796,63 @@ object ReaderAnnotationLocator {
         val perBlock = LinkedHashMap<Int, IntRange>(segments.size)
         val joinedParts = ArrayList<String>(segments.size)
         var cursorBlk = startBlkHint
-        var matchedSegs = 0
-        while (cursorBlk <= blocks.lastIndex && matchedSegs < segments.size) {
+        var segIdx = 0
+        while (cursorBlk <= blocks.lastIndex && segIdx < segments.size) {
             val blockText = blockPlainText(blocks[cursorBlk], compiledReplaceRules)
             if (blockText.isNullOrBlank()) {
                 cursorBlk++
                 continue
             }
-            val seg = segments[matchedSegs]
+            val seg = segments[segIdx]
             val replacedSeg = if (compiledReplaceRules.isNotEmpty()) {
                 ReaderTextReplacer.apply(seg, compiledReplaceRules).trim()
             } else ""
-            val range = when (matchedSegs) {
-                0 -> {
-                    val clampedStart = highlight.startOffset.coerceIn(0, blockText.length)
-                    val foundRange = findRangeInBlockText(blockText, seg, clampedStart)
-                        ?: replacedSeg.takeIf { it.isNotEmpty() && !it.equals(seg, ignoreCase = true) }
-                            ?.let { findRangeInBlockText(blockText, it, clampedStart) }
-                    if (foundRange == null) {
-                        cursorBlk++
-                        continue
-                    }
-                    foundRange
+            val startHint = if (segIdx == 0) highlight.startOffset.coerceIn(0, blockText.length) else 0
+            val firstRange = findRangeInBlockText(blockText, seg, startHint)
+                ?: replacedSeg.takeIf { it.isNotEmpty() && !it.equals(seg, ignoreCase = true) }
+                    ?.let { findRangeInBlockText(blockText, it, startHint) }
+            if (firstRange == null) {
+                if (segIdx == 0) {
+                    cursorBlk++
+                    continue
                 }
-                segments.lastIndex -> {
-                    // Never fall back blindly to `0 until seg.length` on an unmatched next paragraph:
-                    // if the tail segment isn't actually in this block, stop instead of bleeding!
-                    val foundTail = findRangeInBlockText(blockText, seg, 0)
-                        ?: replacedSeg.takeIf { it.isNotEmpty() && !it.equals(seg, ignoreCase = true) }
-                            ?.let { findRangeInBlockText(blockText, it, 0) }
-                    if (foundTail == null) break
-                    foundTail
+                if (segIdx < segments.lastIndex) {
+                    perBlock[cursorBlk] = 0 until blockText.length
+                    joinedParts.add(blockText)
+                    segIdx++
+                    cursorBlk++
+                    continue
                 }
-                else -> {
-                    findRangeInBlockText(blockText, seg, 0)
-                        ?: replacedSeg.takeIf { it.isNotEmpty() && !it.equals(seg, ignoreCase = true) }
-                            ?.let { findRangeInBlockText(blockText, it, 0) }
-                        ?: (0 until blockText.length)
+                // Never blindly highlight an unmatched final block (prevents next-paragraph bleed).
+                break
+            }
+            val blockStart = firstRange.first.coerceIn(0, blockText.length)
+            var blockEnd = (firstRange.last + 1).coerceIn(blockStart, blockText.length)
+            segIdx++
+
+            // Consume any subsequent newline-separated lines that live inside this SAME block
+            // (e.g. `<br>` line breaks or multi-line StyledBox lines within one EpubBlock)
+            // instead of jumping to the next paragraph and dropping or bleeding them!
+            while (segIdx < segments.size && blockEnd < blockText.length) {
+                val nextSeg = segments[segIdx]
+                val nextReplaced = if (compiledReplaceRules.isNotEmpty()) {
+                    ReaderTextReplacer.apply(nextSeg, compiledReplaceRules).trim()
+                } else ""
+                val nextRange = findRangeInBlockText(blockText, nextSeg, blockEnd)
+                    ?: nextReplaced.takeIf { it.isNotEmpty() && !it.equals(nextSeg, ignoreCase = true) }
+                        ?.let { findRangeInBlockText(blockText, it, blockEnd) }
+                if (nextRange != null && nextRange.first >= blockEnd) {
+                    blockEnd = (nextRange.last + 1).coerceIn(blockEnd, blockText.length)
+                    segIdx++
+                } else {
+                    break
                 }
             }
-            val s = range.first.coerceIn(0, blockText.length)
-            val e = (range.last + 1).coerceIn(s, blockText.length)
-            if (e > s) {
-                perBlock[cursorBlk] = s until e
-                joinedParts.add(blockText.substring(s, e))
+
+            if (blockEnd > blockStart) {
+                perBlock[cursorBlk] = blockStart until blockEnd
+                joinedParts.add(blockText.substring(blockStart, blockEnd))
             }
-            matchedSegs++
             cursorBlk++
         }
         if (perBlock.isEmpty()) return null

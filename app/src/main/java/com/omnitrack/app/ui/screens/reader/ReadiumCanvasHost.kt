@@ -531,13 +531,15 @@ class ReadiumReaderController {
         stepPx: Double,
         xFrac: Float,
         yFrac: Float,
-        movedEnd: String
+        movedEnd: String,
+        allowExtend: Boolean = false
     ): String {
         lastProgrammaticScrollMs = System.currentTimeMillis()
         val endArg = if (movedEnd == "start") "'start'" else "'end'"
+        val extArg = if (allowExtend) "true" else "false"
         val raw = evaluateJs(
             "(function(){return (typeof window.__otAutoScrollExtend==='function')" +
-                "?window.__otAutoScrollExtend($stepPx,$xFrac,$yFrac,$endArg):'miss';})()"
+                "?window.__otAutoScrollExtend($stepPx,$xFrac,$yFrac,$endArg,$extArg):'miss';})()"
         )
         return runCatching {
             if (raw.isNullOrBlank() || raw == "null") "miss"
@@ -1730,6 +1732,7 @@ fun ReadiumCanvasHost(
     var illustrationJumpMask by remember { mutableStateOf(false) }
     var tappedHighlightHandles by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
     var edgeScrollDir by remember(navigatorState) { mutableIntStateOf(0) }
+    var edgeScrollFromTouch by remember(navigatorState) { mutableStateOf(false) }
     var edgeScrollProx by remember(navigatorState) { mutableFloatStateOf(0f) }
     var edgeScrollXFrac by remember(navigatorState) { mutableFloatStateOf(0.5f) }
     var edgeScrollYFrac by remember(navigatorState) { mutableFloatStateOf(0.5f) }
@@ -1741,6 +1744,7 @@ fun ReadiumCanvasHost(
     fun stopSelectionEdgeAutoScroll(emitSettled: Boolean = false) {
         val wasEdgeScrolling = edgeScrollDir != 0
         edgeScrollDir = 0
+        edgeScrollFromTouch = false
         edgeScrollProx = 0f
         controller.isDraggingSelectionHandle = false
         if (emitSettled && wasEdgeScrolling && controller.selectionActive) {
@@ -2657,18 +2661,20 @@ fun ReadiumCanvasHost(
                 val prevDir = edgeScrollDir
                 controller.selectionActive = true
                 controller.isDraggingSelectionHandle = true
-                edgeScrollDir = dir
-                edgeScrollProx = prox
-                edgeScrollXFrac = xf
-                edgeScrollYFrac = yf
-                edgeScrollMovedEnd = movedEnd
+                if (!edgeScrollFromTouch) {
+                    edgeScrollDir = dir
+                    edgeScrollProx = prox
+                    edgeScrollXFrac = xf
+                    edgeScrollYFrac = yf
+                    edgeScrollMovedEnd = movedEnd
+                }
                 if (prevDir != dir) {
                     AppLogger.d(
                         "ReadiumEdgeScroll",
                         "bridge edge dir=$dir prox=${"%.2f".format(prox)} xf=${"%.2f".format(xf)} yf=${"%.2f".format(yf)} end=$movedEnd $diag"
                     )
                 }
-            } else if (edgeScrollDir != 0) {
+            } else if (edgeScrollDir != 0 && !edgeScrollFromTouch) {
                 AppLogger.d("ReadiumEdgeScroll", "stop reason=dir_zero $diag")
                 edgeScrollDir = 0
                 edgeScrollProx = 0f
@@ -2678,9 +2684,9 @@ fun ReadiumCanvasHost(
             jsSelectionBridgeSeen = true
             if (edgeScrollDir == 0) {
                 controller.isDraggingSelectionHandle = false
-            }
-            hostScope.launch {
-                handleDecodedSelection(payload)
+                hostScope.launch {
+                    handleDecodedSelection(payload)
+                }
             }
         }
         val handleScrollProg: (Double, Boolean, Boolean) -> Unit = { liveProg, atTop, atBottom ->
@@ -2723,7 +2729,8 @@ fun ReadiumCanvasHost(
             }
             // Stop cleanly if finger is lifted straight off the edge without moving out of the zone.
             val idleMs = System.currentTimeMillis() - lastEdgeDragEventMs
-            if (idleMs > 1200L) {
+            val idleLimitMs = if (edgeScrollFromTouch) 1600L else 2400L
+            if (idleMs > idleLimitMs) {
                 AppLogger.d("ReadiumEdgeScroll", "stop reason=idle_watchdog(${idleMs}ms) ticks=$tick")
                 stopSelectionEdgeAutoScroll(emitSettled = true)
                 break
@@ -2731,24 +2738,33 @@ fun ReadiumCanvasHost(
             val stepPx = computeReadiumEdgeScrollStep(
                 edgeDir = edgeScrollDir,
                 edgeProximity = edgeScrollProx,
-                minStepPx = 4f,
-                maxStepPx = 18f
+                minStepPx = 5f,
+                maxStepPx = 20f
             )
             if (stepPx != 0.0) {
                 val res = controller.autoScrollAndExtendSelectionJs(
                     stepPx = stepPx,
                     xFrac = edgeScrollXFrac,
                     yFrac = edgeScrollYFrac,
-                    movedEnd = edgeScrollMovedEnd
+                    movedEnd = edgeScrollMovedEnd,
+                    allowExtend = edgeScrollFromTouch
                 )
                 tick++
                 if (tick == 1 || tick % 25 == 0) {
-                    AppLogger.d("ReadiumEdgeScroll", "tick=$tick step=${"%.1f".format(stepPx)} res=$res")
+                    AppLogger.d("ReadiumEdgeScroll", "tick=$tick step=${"%.1f".format(stepPx)} touch=$edgeScrollFromTouch res=$res")
                 }
                 if (res.startsWith("stuck:")) {
                     val density = gestureFrameRef?.resources?.displayMetrics?.density ?: 3f
                     val nativeMoved = gestureFrameRef?.scrollActiveWebViewByPx((stepPx * density).roundToInt()) == true
                     if (nativeMoved) {
+                        if (edgeScrollFromTouch) {
+                            controller.extendSelectionAtJs(
+                                xFrac = edgeScrollXFrac,
+                                yFrac = edgeScrollYFrac,
+                                movedEnd = edgeScrollMovedEnd,
+                                dir = edgeScrollDir
+                            )
+                        }
                         if (tick == 1) AppLogger.d("ReadiumEdgeScroll", "native WebView.scrollBy fallback moved")
                     } else {
                         AppLogger.d("ReadiumEdgeScroll", "stop reason=$res(native_stuck)")
@@ -2761,7 +2777,7 @@ fun ReadiumCanvasHost(
                     break
                 }
             }
-            delay(28L)
+            delay(24L)
         }
     }
 
@@ -2965,8 +2981,24 @@ fun ReadiumCanvasHost(
                         wrapper.gesturesBlocked = {
                             gesturesBlockedState.value() || controller.selectionActive || controller.isDraggingSelectionHandle
                         }
+                        wrapper.isSelectionActive = { controller.selectionActive }
                         wrapper.isSelectionHandleDragging = {
                             controller.isDraggingSelectionHandle || edgeScrollDir != 0
+                        }
+                        wrapper.onTouchSelectionDragEdge = { dir, prox, xf, yf ->
+                            lastEdgeDragEventMs = System.currentTimeMillis()
+                            if (dir != 0 && prox > 0f && settingsState.value.readiumScrollMode) {
+                                controller.isDraggingSelectionHandle = true
+                                onSelectionChangingState.value()
+                                edgeScrollFromTouch = true
+                                edgeScrollDir = dir
+                                edgeScrollProx = prox
+                                edgeScrollXFrac = xf
+                                edgeScrollYFrac = yf
+                                edgeScrollMovedEnd = if (dir < 0) "start" else "end"
+                            } else if (edgeScrollFromTouch && edgeScrollDir != 0) {
+                                stopSelectionEdgeAutoScroll(emitSettled = true)
+                            }
                         }
                         wrapper.isTtsActive = { isTtsActiveState.value }
                         wrapper.isTtsScreenLocked = { isTtsScreenLockedState.value }
@@ -3257,6 +3289,8 @@ fun ReadiumCanvasHost(
                     lineHeightMultiplier = settings.lineHeightMultiplier,
                     horizontalMarginDp = settings.horizontalMarginDp.toFloat()
                 )
+                val readiumVertPadCssPx = 48.0
+                val readiumLineHeightCssPx = (settings.fontSizeSp * settings.lineHeightMultiplier).toDouble()
                 val progressStats = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeFooterStats(
                     chapterIndex = chapterIndexState,
                     chapterFraction = chapterProgression,
@@ -3268,6 +3302,8 @@ fun ReadiumCanvasHost(
                     chapterHeightPx = liveScrollHeightPx,
                     viewportHeightPx = liveViewportHeightPx,
                     scrollTopPx = liveScrollTopPx,
+                    verticalPaddingPx = readiumVertPadCssPx,
+                    lineHeightPx = readiumLineHeightCssPx,
                     calibratedWordsPerScreen = calibratedWordsPerScreen,
                     fallbackWordsPerScreen = fallbackWordsPerScreen
                 )
