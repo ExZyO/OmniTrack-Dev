@@ -722,12 +722,21 @@ internal suspend fun ArtworkWaterfallRepository.fetchHardcoverBookArtImpl(
     }
 }
 
+@Volatile
+private var googleBooksCooldownUntilMs: Long = 0L
+
 internal fun ArtworkWaterfallRepository.fetchGoogleBooksCoversImpl(title: String): List<ArtworkCandidate> {
+    if (System.currentTimeMillis() < googleBooksCooldownUntilMs) return emptyList()
     return try {
         val encoded = URLEncoder.encode(title, "UTF-8")
         val url = "https://www.googleapis.com/books/v1/volumes?q=$encoded&maxResults=8"
         val request = Request.Builder().url(url).get().build()
         client.newCall(request).execute().use { response ->
+            if (response.code == 429) {
+                val retryAfterSec = response.header("Retry-After")?.toLongOrNull()?.coerceIn(15L, 300L) ?: 60L
+                googleBooksCooldownUntilMs = System.currentTimeMillis() + retryAfterSec * 1000L
+                return emptyList()
+            }
             if (!response.isSuccessful) return emptyList()
             val bodyStr = response.body?.string() ?: return emptyList()
             val root = json.parseToJsonElement(bodyStr) as? JsonObject ?: return emptyList()

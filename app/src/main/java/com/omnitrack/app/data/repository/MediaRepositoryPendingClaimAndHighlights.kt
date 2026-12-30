@@ -223,19 +223,9 @@ internal suspend fun MediaRepository.claimPendingReaderDataForBookImpl(
             if (clonedBm > 0 || clonedHl > 0) {
                 com.omnitrack.app.util.AppLogger.i(
                     "ReaderClaim",
-                    "Mirrored bm=$clonedBm hl=$clonedHl from sibling copy onto '$fileName'"
-                )
-            } else if (allPendingUris.isNotEmpty()) {
-                com.omnitrack.app.util.AppLogger.d(
-                    "ReaderClaim",
-                    "No pending match for candidates=$candidateRawNames pendingKeys=${allPendingUris.size} sample=${allPendingUris.take(5)}"
+                    "Mirrored bm=$clonedBm hl=$clonedHl from sibling copy"
                 )
             }
-        } else if (allPendingUris.isNotEmpty()) {
-            com.omnitrack.app.util.AppLogger.d(
-                "ReaderClaim",
-                "No pending match for candidates=$candidateRawNames pendingKeys=${allPendingUris.size} sample=${allPendingUris.take(5)}"
-            )
         }
     }
 

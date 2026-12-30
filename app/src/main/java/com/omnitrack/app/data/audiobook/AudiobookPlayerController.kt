@@ -135,12 +135,28 @@ class AudiobookPlayerController(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                AppLogger.e("AudiobookPlayer", "Playback error: ${error.message}", error)
+                val isOom = generateSequence<Throwable>(error) { it.cause }.any { it is OutOfMemoryError }
+                if (isOom) {
+                    runCatching { com.omnitrack.app.data.reader.NativeEpubParser.clearMemoryCache() }
+                    runCatching { coil3.SingletonImageLoader.get(context).memoryCache?.clear() }
+                    if (com.omnitrack.app.BuildConfig.DEBUG) {
+                        com.omnitrack.app.util.DebugHealthTelemetry.recordSilentError(
+                            "AudiobookOOM",
+                            error.message ?: "OutOfMemoryError"
+                        )
+                    }
+                }
+                AppLogger.e("AudiobookPlayer", "Playback error (oom=$isOom): ${error.message}", error)
+                val friendlyMessage = if (isOom) {
+                    "Not enough free memory to open this large audiobook chapter table. Try closing other heavy books or retrying."
+                } else {
+                    error.localizedMessage ?: "Unable to play audiobook file"
+                }
                 _uiState.update {
                     it.copy(
                         isPlaying = false,
                         isBuffering = false,
-                        errorMessage = error.localizedMessage ?: "Unable to play audiobook file"
+                        errorMessage = friendlyMessage
                     )
                 }
             }
@@ -208,6 +224,8 @@ class AudiobookPlayerController(
                 errorMessage = null
             )
 
+            // Trim idle EPUB memory cache before opening a new audiobook so large M4B sample tables have headroom.
+            runCatching { com.omnitrack.app.data.reader.NativeEpubParser.clearMemoryCache() }
             val player = ensurePlayer()
             val artUri = validatedCoverPath?.let { Uri.fromFile(File(it)) }
             val mediaItems = tracks.mapIndexed { idx, uriStr ->

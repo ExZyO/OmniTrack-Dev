@@ -84,7 +84,7 @@ internal suspend fun TrackerSyncEngine.syncSingleItemFromNuvioReturnImpl(item: M
                 }
                 val (code, body) = executeOnce(traktToken)
                 if ((code == 401 || code == 403)) {
-                    val refreshed = TrackerAccountVerifier.refreshAccessToken("TRAKT", tokenManager)
+                    val refreshed = TrackerAccountVerifier.refreshAccessToken("TRAKT", tokenManager, failedAccessToken = traktToken)
                     if (!refreshed.isNullOrBlank()) {
                         traktToken = refreshed
                         tokens = tokenManager.tokens.firstOrNull() ?: tokens
@@ -428,7 +428,11 @@ internal suspend fun TrackerSyncEngine.mdblistGet(path: String, auth: String): S
     try {
         val (code, body) = executeOnce(auth)
         if (code == 401 && auth.startsWith("bearer:")) {
-            val refreshed = TrackerAccountVerifier.refreshAccessToken("MDBLIST", tokenManager)
+            val refreshed = TrackerAccountVerifier.refreshAccessToken(
+                "MDBLIST",
+                tokenManager,
+                failedAccessToken = auth.removePrefix("bearer:")
+            )
             if (!refreshed.isNullOrBlank()) {
                 return@withGeneralPacing executeOnce("bearer:$refreshed").second
             }
@@ -535,7 +539,11 @@ internal suspend fun TrackerSyncEngine.mdblistPost(path: String, payload: String
     try {
         val first = executeOnce(auth)
         if (first.second == 401 && auth.startsWith("bearer:")) {
-            val refreshed = TrackerAccountVerifier.refreshAccessToken("MDBLIST", tokenManager)
+            val refreshed = TrackerAccountVerifier.refreshAccessToken(
+                "MDBLIST",
+                tokenManager,
+                failedAccessToken = auth.removePrefix("bearer:")
+            )
             if (!refreshed.isNullOrBlank()) {
                 return@withGeneralPacing executeOnce("bearer:$refreshed")
             }

@@ -262,7 +262,7 @@ object TrackerAccountVerifier {
     private val failedRefreshCooldownMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private const val REFRESH_FAILURE_COOLDOWN_MS = 15_000L
 
-    private fun currentAccessTokenFor(key: String, tokens: TrackerTokens): String? = when (key) {
+    internal fun currentAccessTokenFor(key: String, tokens: TrackerTokens): String? = when (key) {
         "MDBLIST" -> tokens.mdblistToken
         "MAL" -> tokens.malToken
         "TRAKT" -> tokens.traktToken

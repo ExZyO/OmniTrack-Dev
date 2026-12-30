@@ -392,7 +392,7 @@ internal suspend fun TrackerSyncEngine.pullTraktRatingsForItemImpl(item: MediaIt
         }
         var (code, body) = exec(token)
         if ((code == 401 || code == 403) && !tokens.traktRefreshToken.isNullOrBlank()) {
-            val refreshed = TrackerAccountVerifier.refreshAccessToken("TRAKT", tokenManager)
+            val refreshed = TrackerAccountVerifier.refreshAccessToken("TRAKT", tokenManager, failedAccessToken = token)
             if (!refreshed.isNullOrBlank()) {
                 token = refreshed
                 val retry = exec(token)
@@ -513,7 +513,7 @@ internal suspend fun TrackerSyncEngine.pushEpisodeCommentToTraktImpl(
             }
             var code = postComment(token)
             if ((code == 401 || code == 403) && !tokens.traktRefreshToken.isNullOrBlank()) {
-                val refreshed = TrackerAccountVerifier.refreshAccessToken("TRAKT", tokenManager)
+                val refreshed = TrackerAccountVerifier.refreshAccessToken("TRAKT", tokenManager, failedAccessToken = token)
                 if (!refreshed.isNullOrBlank()) {
                     token = refreshed
                     code = postComment(token)

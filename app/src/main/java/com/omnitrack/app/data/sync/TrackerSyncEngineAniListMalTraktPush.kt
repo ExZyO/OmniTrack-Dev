@@ -565,7 +565,7 @@ internal suspend fun TrackerSyncEngine.pushEpisodeRatingToTraktImpl(
             }
             var code = executePost(token)
             if ((code == 401 || code == 403) && !tokens.traktRefreshToken.isNullOrBlank()) {
-                val refreshed = TrackerAccountVerifier.refreshAccessToken("TRAKT", tokenManager)
+                val refreshed = TrackerAccountVerifier.refreshAccessToken("TRAKT", tokenManager, failedAccessToken = token)
                 if (!refreshed.isNullOrBlank()) {
                     token = refreshed
                     code = executePost(token)

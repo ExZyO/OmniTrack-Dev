@@ -849,12 +849,10 @@ fun BackupRestoreSheet(
                 }
 
                 // Local Device Backups List
-                val backupsDir = remember(context) {
-                    File(context.getExternalFilesDir(null) ?: context.filesDir, "backups")
-                }
                 var existingBackups by remember { mutableStateOf<List<File>>(emptyList()) }
-                LaunchedEffect(backupsDir, statusMessage) {
+                LaunchedEffect(context, statusMessage) {
                     existingBackups = withContext(Dispatchers.IO) {
+                        val backupsDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "backups")
                         backupsDir.listFiles()
                             ?.filter { it.extension == "omnibk" }
                             ?.sortedByDescending { it.lastModified() }

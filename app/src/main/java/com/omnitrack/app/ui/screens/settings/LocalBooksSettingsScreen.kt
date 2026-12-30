@@ -97,7 +97,12 @@ fun LocalBooksSettingsScreen(
     var isSyncingMoon by remember { mutableStateOf(false) }
     var localStatusText by remember { mutableStateOf<String?>(null) }
     val statusText = if (scanState.isScanning) scanState.statusText else (localStatusText ?: scanState.statusText)
-    var moonShelfCount by remember { mutableStateOf(MoonReaderSyncParser.loadMoonShelfBooks(context).size) }
+    var moonShelfCount by remember { mutableStateOf(0) }
+    LaunchedEffect(context, scanState.isScanning, isSyncingMoon) {
+        moonShelfCount = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { MoonReaderSyncParser.loadMoonShelfBooks(context).size }.getOrDefault(0)
+        }
+    }
     var pendingRelinkCount by remember { mutableStateOf(0) }
     var unlinkedLibraryBooksCount by remember { mutableStateOf(0) }
     var relinkingFolderId by remember { mutableStateOf<String?>(null) }
@@ -117,7 +122,11 @@ fun LocalBooksSettingsScreen(
     }
 
     LaunchedEffect(settings.folders, scanState.isScanning, permissionRefreshNonce) {
-        val pending = com.omnitrack.app.data.backup.PendingEpubRelinkStore.loadEntries(context).size
+        val pending = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                com.omnitrack.app.data.backup.PendingEpubRelinkStore.loadEntries(context).size
+            }.getOrDefault(0)
+        }
         val unlinked = runCatching {
             val allMedia = repository.getAllMediaOnce()
             allMedia.count { item ->

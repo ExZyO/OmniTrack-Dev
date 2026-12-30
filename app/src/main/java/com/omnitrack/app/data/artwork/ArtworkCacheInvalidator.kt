@@ -8,12 +8,19 @@ import com.omnitrack.app.ui.components.BackdropFocusCache
 import com.omnitrack.app.ui.components.CoverGlowCache
 import com.omnitrack.app.ui.components.invalidateArtworkBackdrop
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
 /**
  * Single shared invalidation point whenever an entry's cover or banner changes.
  * Clears L1/L2 cover glow palettes, blurred backdrops, backdrop focus profiles,
  * local path usability cache, and Coil memory/disk cache entries for the affected artwork.
  */
 object ArtworkCacheInvalidator {
+
+    private val diskScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun invalidate(context: Context? = null, vararg pathsOrUrls: String?) {
         val rawTargets = pathsOrUrls
@@ -47,8 +54,16 @@ object ArtworkCacheInvalidator {
                     loader.memoryCache?.remove(MemoryCache.Key(key))
                     loader.memoryCache?.remove(MemoryCache.Key("detail_banner:$key"))
                     loader.memoryCache?.remove(MemoryCache.Key("hero_slide_0:$key"))
-                    @Suppress("OPT_IN_USAGE")
-                    loader.diskCache?.remove(key)
+                }
+                val keysSnapshot = allVariants.toList()
+                diskScope.launch {
+                    runCatching {
+                        val diskCache = loader.diskCache ?: return@runCatching
+                        keysSnapshot.forEach { key ->
+                            @Suppress("OPT_IN_USAGE")
+                            diskCache.remove(key)
+                        }
+                    }
                 }
             }
         }

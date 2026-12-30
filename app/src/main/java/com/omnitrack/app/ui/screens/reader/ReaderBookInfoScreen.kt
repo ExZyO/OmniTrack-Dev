@@ -171,7 +171,16 @@ fun ReaderBookInfoScreen(
                             verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            if (!session.coverPath.isNullOrBlank() && File(session.coverPath).exists()) {
+                            val coverExists by androidx.compose.runtime.produceState(
+                                initialValue = false,
+                                session.coverPath
+                            ) {
+                                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    val p = session.coverPath
+                                    !p.isNullOrBlank() && File(p).exists()
+                                }
+                            }
+                            if (coverExists && !session.coverPath.isNullOrBlank()) {
                                 AsyncImage(
                                     model = File(session.coverPath),
                                     contentDescription = session.title,

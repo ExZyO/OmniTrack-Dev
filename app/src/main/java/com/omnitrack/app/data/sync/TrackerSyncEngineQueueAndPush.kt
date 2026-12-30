@@ -442,7 +442,8 @@ internal suspend fun TrackerSyncEngine.drainQueueDetailedImpl(targetTrackerKey: 
 
             if (!outcome.success && (outcome.httpCode == 401 || outcome.httpCode == 403) && key in refreshableServices) {
                 AppLogger.i("TrackerSync", "$key returned HTTP ${outcome.httpCode}; attempting token refresh")
-                val refreshed = TrackerAccountVerifier.refreshAccessToken(key, tokenManager)
+                val failedAccess = TrackerAccountVerifier.currentAccessTokenFor(key, activeTokens)
+                val refreshed = TrackerAccountVerifier.refreshAccessToken(key, tokenManager, failedAccessToken = failedAccess)
                 if (!refreshed.isNullOrBlank()) {
                     activeTokens = tokenManager.tokens.firstOrNull() ?: activeTokens
                     outcome = pushSingleTrackerInternal(
@@ -467,10 +468,17 @@ internal suspend fun TrackerSyncEngine.drainQueueDetailedImpl(targetTrackerKey: 
                     AppLogger.w("TrackerSync", "Auth expired for $key — preserving queued edits until reconnected in Tracker Accounts")
                 }
                 task.retryCount >= 4 -> {
-                    syncQueueDao.deleteTask(task.id)
+                    // Keep queued edits on transient server/network failures unless explicitly unrecoverable.
+                    val isClientPermanent = outcome.httpCode in listOf(400, 404, 410, 422)
+                    if (isClientPermanent) {
+                        syncQueueDao.deleteTask(task.id)
+                        AppLogger.w("TrackerSync", "Dropped unrecoverable $key task (code=${outcome.httpCode})")
+                    } else {
+                        syncQueueDao.incrementRetryCount(task.id)
+                        AppLogger.w("TrackerSync", "Preserved queued $key task after ${task.retryCount + 1} retries (code=${outcome.httpCode})")
+                    }
                     failedCount++
                     lastError = outcome.message.ifBlank { "HTTP ${outcome.httpCode}" }
-                    AppLogger.w("TrackerSync", "Dropped queued $key task after max retries (code=${outcome.httpCode}, msg=${outcome.message})")
                 }
                 else -> {
                     syncQueueDao.incrementRetryCount(task.id)
@@ -534,7 +542,8 @@ internal suspend fun TrackerSyncEngine.pushItemToTrackersImpl(
                 async {
                     var outcome = pushSingleTrackerInternal(key, item, tokens, null)
                     if (!outcome.success && (outcome.httpCode == 401 || outcome.httpCode == 403) && key in refreshableServices) {
-                        val refreshed = TrackerAccountVerifier.refreshAccessToken(key, tokenManager)
+                        val failedAccess = TrackerAccountVerifier.currentAccessTokenFor(key, tokens)
+                        val refreshed = TrackerAccountVerifier.refreshAccessToken(key, tokenManager, failedAccessToken = failedAccess)
                         if (!refreshed.isNullOrBlank()) {
                             tokens = tokenManager.tokens.firstOrNull() ?: tokens
                             outcome = pushSingleTrackerInternal(key, item, tokens, null)

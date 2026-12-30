@@ -138,56 +138,51 @@ class TrackerTokenManager(private val context: Context) {
         if (token.isNullOrBlank()) saveToken(Keys.MAL_REFRESH_TOKEN, null)
     }
 
-    suspend fun saveMalTokens(accessToken: String?, refreshToken: String?) {
-        saveToken(Keys.MAL_TOKEN, accessToken)
-        if (accessToken.isNullOrBlank()) {
-            saveToken(Keys.MAL_REFRESH_TOKEN, null)
-        } else if (!refreshToken.isNullOrBlank()) {
-            saveToken(Keys.MAL_REFRESH_TOKEN, refreshToken)
+    private suspend fun saveTokenPair(
+        accessKey: Preferences.Key<String>,
+        refreshKey: Preferences.Key<String>,
+        accessToken: String?,
+        refreshToken: String?
+    ) {
+        context.dataStore.edit { prefs ->
+            if (accessToken.isNullOrBlank()) {
+                prefs.remove(accessKey)
+                prefs.remove(refreshKey)
+            } else {
+                prefs[accessKey] = encrypt(accessToken)
+                if (!refreshToken.isNullOrBlank()) {
+                    prefs[refreshKey] = encrypt(refreshToken)
+                }
+            }
         }
     }
+
+    suspend fun saveMalTokens(accessToken: String?, refreshToken: String?) =
+        saveTokenPair(Keys.MAL_TOKEN, Keys.MAL_REFRESH_TOKEN, accessToken, refreshToken)
 
     suspend fun saveTraktToken(token: String?) {
         saveToken(Keys.TRAKT_TOKEN, token)
         if (token.isNullOrBlank()) saveToken(Keys.TRAKT_REFRESH_TOKEN, null)
     }
 
-    suspend fun saveTraktTokens(accessToken: String?, refreshToken: String?) {
-        saveToken(Keys.TRAKT_TOKEN, accessToken)
-        if (accessToken.isNullOrBlank()) {
-            saveToken(Keys.TRAKT_REFRESH_TOKEN, null)
-        } else if (!refreshToken.isNullOrBlank()) {
-            saveToken(Keys.TRAKT_REFRESH_TOKEN, refreshToken)
-        }
-    }
+    suspend fun saveTraktTokens(accessToken: String?, refreshToken: String?) =
+        saveTokenPair(Keys.TRAKT_TOKEN, Keys.TRAKT_REFRESH_TOKEN, accessToken, refreshToken)
 
     suspend fun saveSimklToken(token: String?) {
         saveToken(Keys.SIMKL_TOKEN, token)
         if (token.isNullOrBlank()) saveToken(Keys.SIMKL_REFRESH_TOKEN, null)
     }
 
-    suspend fun saveSimklTokens(accessToken: String?, refreshToken: String?) {
-        saveToken(Keys.SIMKL_TOKEN, accessToken)
-        if (accessToken.isNullOrBlank()) {
-            saveToken(Keys.SIMKL_REFRESH_TOKEN, null)
-        } else if (!refreshToken.isNullOrBlank()) {
-            saveToken(Keys.SIMKL_REFRESH_TOKEN, refreshToken)
-        }
-    }
+    suspend fun saveSimklTokens(accessToken: String?, refreshToken: String?) =
+        saveTokenPair(Keys.SIMKL_TOKEN, Keys.SIMKL_REFRESH_TOKEN, accessToken, refreshToken)
 
     suspend fun saveComickToken(token: String?) {
         saveToken(Keys.COMICK_TOKEN, token)
         if (token.isNullOrBlank()) saveToken(Keys.COMICK_REFRESH_TOKEN, null)
     }
 
-    suspend fun saveComickTokens(accessToken: String?, refreshToken: String?) {
-        saveToken(Keys.COMICK_TOKEN, accessToken)
-        if (accessToken.isNullOrBlank()) {
-            saveToken(Keys.COMICK_REFRESH_TOKEN, null)
-        } else if (!refreshToken.isNullOrBlank()) {
-            saveToken(Keys.COMICK_REFRESH_TOKEN, refreshToken)
-        }
-    }
+    suspend fun saveComickTokens(accessToken: String?, refreshToken: String?) =
+        saveTokenPair(Keys.COMICK_TOKEN, Keys.COMICK_REFRESH_TOKEN, accessToken, refreshToken)
 
     suspend fun saveVndbToken(token: String?) = saveToken(Keys.VNDB_TOKEN, token)
     suspend fun saveSteamApiKey(key: String?) = saveToken(Keys.STEAM_API_KEY, key)
@@ -198,14 +193,8 @@ class TrackerTokenManager(private val context: Context) {
         if (token.isNullOrBlank()) saveToken(Keys.BANGUMI_REFRESH_TOKEN, null)
     }
 
-    suspend fun saveBangumiTokens(accessToken: String?, refreshToken: String?) {
-        saveToken(Keys.BANGUMI_TOKEN, accessToken)
-        if (accessToken.isNullOrBlank()) {
-            saveToken(Keys.BANGUMI_REFRESH_TOKEN, null)
-        } else if (!refreshToken.isNullOrBlank()) {
-            saveToken(Keys.BANGUMI_REFRESH_TOKEN, refreshToken)
-        }
-    }
+    suspend fun saveBangumiTokens(accessToken: String?, refreshToken: String?) =
+        saveTokenPair(Keys.BANGUMI_TOKEN, Keys.BANGUMI_REFRESH_TOKEN, accessToken, refreshToken)
 
     suspend fun saveTmdbToken(token: String?) {
         saveToken(Keys.TMDB_TOKEN, token)
@@ -234,12 +223,7 @@ class TrackerTokenManager(private val context: Context) {
 
     suspend fun saveMdblistTokens(accessToken: String?, refreshToken: String?) {
         com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistAccessToken = accessToken?.trim().orEmpty()
-        saveToken(Keys.MDBLIST_TOKEN, accessToken)
-        if (accessToken.isNullOrBlank()) {
-            saveToken(Keys.MDBLIST_REFRESH_TOKEN, null)
-        } else if (!refreshToken.isNullOrBlank()) {
-            saveToken(Keys.MDBLIST_REFRESH_TOKEN, refreshToken)
-        }
+        saveTokenPair(Keys.MDBLIST_TOKEN, Keys.MDBLIST_REFRESH_TOKEN, accessToken, refreshToken)
     }
 
     suspend fun clearTrackerToken(serviceKey: String) {
