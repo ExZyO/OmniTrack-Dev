@@ -457,10 +457,13 @@ internal suspend fun TrackerSyncEngine.fetchMatchedTrackerSnapshotImpl(
         }
         "COMICK" -> {
             val cid = item.comickId?.takeIf { it.isNotBlank() } ?: return@withContext null
+            if (com.omnitrack.app.data.network.ApiHostCooldown.isCoolingDown(com.omnitrack.app.data.network.ApiHostCooldown.HOST_COMICK)) {
+                return@withContext null
+            }
             NetworkPacer.withGeneralPacing {
                 runCatching {
                     val enc = URLEncoder.encode(cid, "UTF-8")
-                    client.newCall(
+                    com.omnitrack.app.data.network.ApiHostCooldown.comickFastClient(client).newCall(
                         Request.Builder()
                             .url("https://api.comick.io/comic/$enc")
                             .header("User-Agent", "ExZyO/OmniTrack/1.0 (Android)")
@@ -468,6 +471,10 @@ internal suspend fun TrackerSyncEngine.fetchMatchedTrackerSnapshotImpl(
                             .get()
                             .build()
                     ).execute().use { resp ->
+                        com.omnitrack.app.data.network.ApiHostCooldown.recordIfTransientFailure(
+                            com.omnitrack.app.data.network.ApiHostCooldown.HOST_COMICK,
+                            resp
+                        )
                         if (!resp.isSuccessful) return@use null
                         val comic = json.parseToJsonElement(resp.body?.string().orEmpty()).asSafeObj()
                             ?.get("comic").asSafeObj() ?: return@use null

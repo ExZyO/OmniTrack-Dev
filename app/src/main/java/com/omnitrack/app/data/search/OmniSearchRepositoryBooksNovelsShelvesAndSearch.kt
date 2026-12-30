@@ -95,6 +95,9 @@ internal suspend fun OmniSearchRepository.fetchDiscoverBooksShelvesImpl(shelf: S
 
     suspend fun queryGoogleBooksShelf(q: String): List<SearchResultItem> =
         NetworkPacer.withGeneralPacing {
+            if (com.omnitrack.app.data.network.ApiHostCooldown.isCoolingDown(com.omnitrack.app.data.network.ApiHostCooldown.HOST_GOOGLE_BOOKS)) {
+                return@withGeneralPacing emptyList()
+            }
             try {
                 val startIndex = ((safePage - 1) * 16).coerceAtLeast(0)
                 val encoded = URLEncoder.encode(q, "UTF-8")
@@ -104,6 +107,10 @@ internal suspend fun OmniSearchRepository.fetchDiscoverBooksShelvesImpl(shelf: S
                     .get()
                     .build()
                 client.newCall(req).execute().use { resp ->
+                    com.omnitrack.app.data.network.ApiHostCooldown.recordIfTransientFailure(
+                        com.omnitrack.app.data.network.ApiHostCooldown.HOST_GOOGLE_BOOKS,
+                        resp
+                    )
                     if (!resp.isSuccessful) return@withGeneralPacing emptyList()
                     val items = (json.parseToJsonElement(resp.body?.string().orEmpty()) as? JsonObject)
                         ?.get("items") as? JsonArray ?: return@withGeneralPacing emptyList()

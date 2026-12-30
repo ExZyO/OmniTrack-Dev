@@ -325,11 +325,18 @@ internal suspend fun OmniSearchRepository.searchPoetryDbBooks(query: String): Li
 }
 
 internal suspend fun OmniSearchRepository.searchGoogleBooks(query: String): List<SearchResultItem> = NetworkPacer.withGeneralPacing {
+    if (com.omnitrack.app.data.network.ApiHostCooldown.isCoolingDown(com.omnitrack.app.data.network.ApiHostCooldown.HOST_GOOGLE_BOOKS)) {
+        return@withGeneralPacing emptyList()
+    }
     try {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val url = "https://www.googleapis.com/books/v1/volumes?q=$encoded&maxResults=10"
         val request = Request.Builder().url(url).get().build()
         client.newCall(request).execute().use { response ->
+            com.omnitrack.app.data.network.ApiHostCooldown.recordIfTransientFailure(
+                com.omnitrack.app.data.network.ApiHostCooldown.HOST_GOOGLE_BOOKS,
+                response
+            )
             if (!response.isSuccessful) return@withGeneralPacing emptyList()
             val body = response.body?.string() ?: return@withGeneralPacing emptyList()
             val root = json.parseToJsonElement(body) as? JsonObject ?: return@withGeneralPacing emptyList()

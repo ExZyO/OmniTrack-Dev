@@ -43,6 +43,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 internal fun ArtworkWaterfallRepository.fetchComickCoversImpl(title: String): List<ArtworkCandidate> {
+    if (com.omnitrack.app.data.network.ApiHostCooldown.isCoolingDown(com.omnitrack.app.data.network.ApiHostCooldown.HOST_COMICK)) {
+        return emptyList()
+    }
     return try {
         val encoded = URLEncoder.encode(title, "UTF-8")
         val url = "https://api.comick.io/v1.0/search?q=$encoded&limit=6"
@@ -52,7 +55,11 @@ internal fun ArtworkWaterfallRepository.fetchComickCoversImpl(title: String): Li
             .header("Referer", "https://comick.io")
             .get()
             .build()
-        client.newCall(request).execute().use { response ->
+        com.omnitrack.app.data.network.ApiHostCooldown.comickFastClient(client).newCall(request).execute().use { response ->
+            com.omnitrack.app.data.network.ApiHostCooldown.recordIfTransientFailure(
+                com.omnitrack.app.data.network.ApiHostCooldown.HOST_COMICK,
+                response
+            )
             if (!response.isSuccessful) return emptyList()
             val responseStr = response.body?.string() ?: return emptyList()
             val list = json.parseToJsonElement(responseStr) as? JsonArray ?: return emptyList()

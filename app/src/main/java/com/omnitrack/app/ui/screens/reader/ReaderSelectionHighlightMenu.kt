@@ -668,7 +668,12 @@ fun ReaderNoteEditorDialog(
                 }
 
                 val currentImg = attachedImagePath
-                if (!currentImg.isNullOrBlank() && File(currentImg).exists()) {
+                val currentImgExists by androidx.compose.runtime.produceState(initialValue = false, currentImg) {
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        !currentImg.isNullOrBlank() && File(currentImg).exists()
+                    }
+                }
+                if (currentImgExists && !currentImg.isNullOrBlank()) {
                     var showFullscreenPreview by remember(currentImg) { mutableStateOf(false) }
                     Box(
                         modifier = Modifier
@@ -1087,7 +1092,12 @@ fun ReaderNotePopupCard(
                                 fontFamily = FontFamily.Serif
                             )
                             val imgPath = highlight.imagePath
-                            if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
+                            val imgExists by androidx.compose.runtime.produceState(initialValue = false, imgPath) {
+                                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    !imgPath.isNullOrBlank() && File(imgPath).exists()
+                                }
+                            }
+                            if (imgExists && !imgPath.isNullOrBlank()) {
                                 Spacer(Modifier.height(8.dp))
                                 Box(
                                     modifier = Modifier

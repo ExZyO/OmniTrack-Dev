@@ -536,17 +536,18 @@ internal suspend fun TrackerSyncEngine.pushItemToTrackersImpl(
             return@withLock listOf(TrackerSyncOutcome("NONE", false, null, "No signed-in & bound trackers selected"))
         }
 
+        val initialTokens = tokens
         val refreshableServices = setOf("MAL", "TRAKT", "SIMKL", "BANGUMI", "COMICK", "MDBLIST")
         val outcomes = coroutineScope {
             targets.map { key ->
                 async {
-                    var outcome = pushSingleTrackerInternal(key, item, tokens, null)
+                    var outcome = pushSingleTrackerInternal(key, item, initialTokens, null)
                     if (!outcome.success && (outcome.httpCode == 401 || outcome.httpCode == 403) && key in refreshableServices) {
-                        val failedAccess = TrackerAccountVerifier.currentAccessTokenFor(key, tokens)
+                        val failedAccess = TrackerAccountVerifier.currentAccessTokenFor(key, initialTokens)
                         val refreshed = TrackerAccountVerifier.refreshAccessToken(key, tokenManager, failedAccessToken = failedAccess)
                         if (!refreshed.isNullOrBlank()) {
-                            tokens = tokenManager.tokens.firstOrNull() ?: tokens
-                            outcome = pushSingleTrackerInternal(key, item, tokens, null)
+                            val retryTokens = tokenManager.tokens.firstOrNull() ?: initialTokens
+                            outcome = pushSingleTrackerInternal(key, item, retryTokens, null)
                         }
                     }
                     AppLogger.i(

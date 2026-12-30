@@ -1324,7 +1324,12 @@ private fun HighlightOrNoteRow(
                 }
             }
             val imgPath = hl.imagePath
-            if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
+            val imgExists by androidx.compose.runtime.produceState(initialValue = false, imgPath) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    !imgPath.isNullOrBlank() && File(imgPath).exists()
+                }
+            }
+            if (imgExists && !imgPath.isNullOrBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Box(
                     modifier = Modifier

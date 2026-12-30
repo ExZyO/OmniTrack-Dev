@@ -566,9 +566,12 @@ internal suspend fun TrackerSyncEngine.searchVndbDirect(query: String): List<Rem
 
 internal suspend fun TrackerSyncEngine.searchComickDirect(query: String): List<RemoteTrackerEntrySnapshot> =
     NetworkPacer.withGeneralPacing {
+        if (com.omnitrack.app.data.network.ApiHostCooldown.isCoolingDown(com.omnitrack.app.data.network.ApiHostCooldown.HOST_COMICK)) {
+            return@withGeneralPacing emptyList()
+        }
         try {
             val enc = URLEncoder.encode(query, "UTF-8")
-            client.newCall(
+            com.omnitrack.app.data.network.ApiHostCooldown.comickFastClient(client).newCall(
                 Request.Builder()
                     .url("https://api.comick.io/v1.0/search?q=$enc&limit=10")
                     .header("User-Agent", "ExZyO/OmniTrack/1.0 (Android)")
@@ -576,6 +579,10 @@ internal suspend fun TrackerSyncEngine.searchComickDirect(query: String): List<R
                     .get()
                     .build()
             ).execute().use { resp ->
+                com.omnitrack.app.data.network.ApiHostCooldown.recordIfTransientFailure(
+                    com.omnitrack.app.data.network.ApiHostCooldown.HOST_COMICK,
+                    resp
+                )
                 if (!resp.isSuccessful) return@withGeneralPacing emptyList()
                 val arr = json.parseToJsonElement(resp.body?.string().orEmpty()).asSafeArr()
                     ?: return@withGeneralPacing emptyList()

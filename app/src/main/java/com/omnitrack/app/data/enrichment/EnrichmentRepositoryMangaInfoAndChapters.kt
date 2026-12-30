@@ -389,18 +389,14 @@ internal suspend fun EnrichmentRepository.fetchMangaDexAggregateMaxChapter(manga
     }
 }
 
-@Volatile
-private var comickCooldownUntilMs: Long = 0L
-
 internal suspend fun EnrichmentRepository.fetchComickMaxChapter(searchTitle: String): Int? = NetworkPacer.withGeneralPacing {
     val clean = searchTitle.trim()
     if (clean.isBlank()) return@withGeneralPacing null
-    if (System.currentTimeMillis() < comickCooldownUntilMs) return@withGeneralPacing null
+    if (com.omnitrack.app.data.network.ApiHostCooldown.isCoolingDown(com.omnitrack.app.data.network.ApiHostCooldown.HOST_COMICK)) {
+        return@withGeneralPacing null
+    }
     try {
-        val fastClient = client.newBuilder()
-            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
+        val fastClient = com.omnitrack.app.data.network.ApiHostCooldown.comickFastClient(client)
         val encoded = URLEncoder.encode(clean, "UTF-8")
         val req = Request.Builder()
             .url("https://api.comick.io/v1.0/search?q=$encoded&limit=5&tachiyomi=true")
@@ -408,10 +404,10 @@ internal suspend fun EnrichmentRepository.fetchComickMaxChapter(searchTitle: Str
             .get()
             .build()
         fastClient.newCall(req).execute().use { resp ->
-            if (resp.code == 522 || resp.code == 503 || resp.code == 504 || resp.code == 429) {
-                comickCooldownUntilMs = System.currentTimeMillis() + 60_000L
-                return@withGeneralPacing null
-            }
+            com.omnitrack.app.data.network.ApiHostCooldown.recordIfTransientFailure(
+                com.omnitrack.app.data.network.ApiHostCooldown.HOST_COMICK,
+                resp
+            )
             if (!resp.isSuccessful) return@withGeneralPacing null
             val arr = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonArray
             val targetNorm = clean.lowercase().replace(Regex("[^a-z0-9\\p{L}]"), "")
@@ -424,9 +420,10 @@ internal suspend fun EnrichmentRepository.fetchComickMaxChapter(searchTitle: Str
         }
     } catch (e: Exception) {
         if (e is kotlinx.coroutines.CancellationException) throw e
-        if (e is java.net.SocketTimeoutException) {
-            comickCooldownUntilMs = System.currentTimeMillis() + 60_000L
-        }
+        com.omnitrack.app.data.network.ApiHostCooldown.recordIfTimeout(
+            com.omnitrack.app.data.network.ApiHostCooldown.HOST_COMICK,
+            e
+        )
         null
     }
 }
