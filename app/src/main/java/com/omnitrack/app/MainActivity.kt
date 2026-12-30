@@ -97,8 +97,11 @@ class MainActivity : FragmentActivity() {
         // Publication is reopened. Must be set before super.onCreate().
         supportFragmentManager.fragmentFactory =
             com.omnitrack.app.data.reader.ReadiumEpubEngine.createDummyNavigatorFactory()
-        // OS splash (real logo on black) hands off to OmniStartupSplashOverlay on first frame.
-        installSplashScreen()
+        // OS splash (real logo on black) hands off instantaneously to OmniStartupSplashOverlay on frame 0.
+        val splashScreen = installSplashScreen()
+        splashScreen.setOnExitAnimationListener { splashProvider ->
+            splashProvider.remove()
+        }
         super.onCreate(savedInstanceState)
         // Immediately detach any process-death-restored dummy Readium fragments BEFORE
         // Activity.onStart() runs performActivityCreated() on their restored child fragments,

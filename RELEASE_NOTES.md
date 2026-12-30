@@ -4,6 +4,9 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Seamless Zero-Blink Startup Splash Handoff:**
+  - **Invisible Transition From System Launch Logo to Animated Splash:** Removed Android's default splash exit fade so the animated splash takes over instantaneously on frame one with the exact same blue orbital logo already drawn at literal screen center (even across different phone font sizes), then smoothly glides left and morphs into your chosen splash color as **OMNITRACK** sweeps in.
+
 - **Fixed Chimanew Unlinked Entries Disappearing After Second Sync + Prominent Review & Restore Skipped Controls:**
   - **Deleting Manga No Longer Permanently Hides Unlinked Chimanew Titles:** Fixed the bug where deleting manga from your OmniTrack library silently blacklisted their Chimanew IDs, causing all 47+ unlinked no-tracker titles to vanish when running Live Sync right after a backup import. Only explicitly tapping **Skip** inside the Unlinked review sheet hides a title now.
   - **Prominent Unlinked Review & One-Tap Restore Skipped:** Moved **Unlinked in OmniTrack (N) -> Review** right below the **Connection** header on the Chimanew Live Bridge page so it is visible immediately without scrolling, added a **Skipped Chimanew Titles (N) -> Restore** row right underneath it (one tap restores all previously hidden titles and re-syncs them straight back into **Unlinked in OmniTrack**), and included skipped counts in every sync breakdown so every Chimanew entry is always accounted for.
@@ -442,6 +445,10 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Seamless OS-to-Compose Startup Splash Handoff (`MainActivity`, `OmniStartupSplashOverlay`, `ic_splash_emblem.xml`):**
+  - Attached `splashScreen.setOnExitAnimationListener { it.remove() }` in `MainActivity` to eliminate Android 12+'s default ~200ms splash exit fade.
+  - Matched `ic_splash_emblem.xml` exact stroke/fill color (`#FF4DE3FF` / `#7A4DE3FF`) to `AccentArctic`, positioned the emblem in `OmniStartupSplashOverlay` at exact `0f` dead-center on frame 0 (computing resting shift dynamically from measured wordmark width via `onSizeChanged`), started cold-start `symbolDraw = 1f` so the icon never blinks/redraws from zero, and smoothly lerped `AccentArctic -> accent` over 280ms for custom splash colors.
 
 - **Fix Chimanew Unlinked Disappearance, Dismissed-ID Restore & Prominent Review Row (`MediaRepositoryMediaCrudAndCategories`, `PreferenceManager`, `PreferenceManagerBackupKeysPinsAndAudiobook`, `ChimanewBridgeManager`, `ChimanewBridgeSettingsScreen`, `ChimanewMatchingSafetyTest`):**
   - Removed automatic `addDismissedChimanewMangaId` blacklisting from `MediaRepository.cleanupOrphanedDataForDeletedMediaImpl` so deleting library entries (or clearing a library before a fresh import/sync) never silently hides no-tracker Chimanew titles during subsequent live syncs; explicit **Skip** inside `UntrackedChimanewSheet` remains the sole persistence path.

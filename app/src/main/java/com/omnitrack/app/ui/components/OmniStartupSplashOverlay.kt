@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -94,11 +96,15 @@ fun OmniStartupSplashOverlay(
     val letters = remember { "OMNITRACK".toList() }
 
     // Symbol transforms (60/120Hz 1200ms motion curve)
+    // On cold start, frame 0 starts 100% drawn at literal screen center matching ic_splash_emblem.xml
+    // so Android's OS splash hands off with zero blink or jump.
     val symbolScale = remember { Animatable(1.88f) }
     val symbolRotation = remember { Animatable(0f) }
-    val symbolShiftX = remember { Animatable(1f) } // 1f = centered over full lockup, 0f = resting on left
-    val symbolDraw = remember { Animatable(0f) }
+    val symbolShiftX = remember { Animatable(1f) } // 1f = dead-center of screen, 0f = resting left of wordmark
+    val symbolDraw = remember(previewMode) { Animatable(if (previewMode) 0f else 1f) }
+    val accentBlend = remember(previewMode) { Animatable(if (previewMode) 1f else 0f) }
     val glowAlpha = remember { Animatable(0f) }
+    var measuredWordmarkWidthPx by remember { mutableStateOf(0f) }
 
     // Staggered elastic letter reveals (O-M-N-I-T-R-A-C-K)
     val letterProgress = remember { letters.map { Animatable(0f) } }
@@ -122,9 +128,16 @@ fun OmniStartupSplashOverlay(
             glowAlpha.animateTo(0.45f, tween(320, easing = FastOutSlowInEasing))
         }
 
-        // Vector orbital ring draw-in
-        launch {
-            symbolDraw.animateTo(1f, tween(380, easing = smoothEase))
+        // Smoothly morph from OS splash blue into user's chosen splash color (zero snap)
+        if (!previewMode) {
+            launch {
+                accentBlend.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
+            }
+        } else {
+            // Vector orbital ring draw-in for Settings Preview
+            launch {
+                symbolDraw.animateTo(1f, tween(380, easing = smoothEase))
+            }
         }
 
         // Symbol energetic wind-up tilt -> spring settle
@@ -192,8 +205,14 @@ fun OmniStartupSplashOverlay(
         onPreviewFinished?.invoke()
     }
 
-    val centerOffsetPx = with(density) { 88.dp.toPx() }
+    val emblemSizePx = with(density) { 54.dp.toPx() }
+    val lockupGapPx = with(density) { 12.dp.toPx() }
+    val fallbackWordmarkWidthPx = with(density) { 164.dp.toPx() }
+    val effectiveWordmarkWidthPx = if (measuredWordmarkWidthPx > 0f) measuredWordmarkWidthPx else fallbackWordmarkWidthPx
+    val emblemRestingTx = -(lockupGapPx + effectiveWordmarkWidthPx) / 2f
+    val wordmarkRestingTx = (emblemSizePx + lockupGapPx) / 2f
     val letterSlidePx = with(density) { 28.dp.toPx() }
+    val liveAccent = lerp(AccentArctic, accent, accentBlend.value.coerceIn(0f, 1f))
 
     Box(
         modifier = modifier
@@ -210,8 +229,8 @@ fun OmniStartupSplashOverlay(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            accent.copy(alpha = 0.14f * gAlpha),
-                            accent.copy(alpha = 0.04f * gAlpha),
+                            liveAccent.copy(alpha = 0.14f * gAlpha),
+                            liveAccent.copy(alpha = 0.04f * gAlpha),
                             Color.Transparent
                         ),
                         center = center,
@@ -223,109 +242,106 @@ fun OmniStartupSplashOverlay(
             }
         }
 
+        // Horizontal Elastic Letter-by-Letter Wordmark ("OMNITRACK"), positioned to the right of the resting emblem
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+            modifier = Modifier
+                .onSizeChanged { measuredWordmarkWidthPx = it.width.toFloat() }
+                .graphicsLayer { translationX = wordmarkRestingTx }
+                .clipToBounds(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // OmniTrack Orbital Emblem (glides from screen center to left of wordmark)
-            Canvas(
-                modifier = Modifier
-                    .size(54.dp)
-                    .graphicsLayer {
-                        translationX = centerOffsetPx * symbolShiftX.value
-                        scaleX = symbolScale.value
-                        scaleY = symbolScale.value
-                        rotationZ = symbolRotation.value
+            letters.forEachIndexed { idx, ch ->
+                val p = letterProgress[idx].value
+                val bounceDp = letterBounceY[idx].value
+                val bouncePx = with(density) { bounceDp.dp.toPx() }
+                val stretchX = 0.62f + 0.38f * p
+                val tx = (1f - p) * letterSlidePx
+                val letterAlpha = (p * 1.45f).coerceIn(0f, 1f)
+                Text(
+                    text = ch.toString(),
+                    color = if (idx < 4) TextPrimary else TextPrimary.copy(alpha = 0.94f),
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.4.sp,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = letterAlpha
+                        translationX = tx
+                        translationY = bouncePx
+                        scaleX = stretchX
+                        transformOrigin = TransformOrigin(0f, 0.5f)
                     }
-            ) {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val radius = size.minDimension * 0.39f
-                val topLeft = Offset(cx - radius, cy - radius)
-                val arcSize = Size(radius * 2f, radius * 2f)
-                val sweep = symbolDraw.value
+                )
+            }
+        }
 
-                // Outer Omni Ring (primary arc matching ic_launcher_foreground.xml)
+        // OmniTrack Orbital Emblem: starts at literal 0px screen center (matching ic_splash_emblem),
+        // then smoothly glides left to emblemRestingTx as the wordmark sweeps in.
+        Canvas(
+            modifier = Modifier
+                .size(54.dp)
+                .graphicsLayer {
+                    translationX = (1f - symbolShiftX.value) * emblemRestingTx
+                    scaleX = symbolScale.value
+                    scaleY = symbolScale.value
+                    rotationZ = symbolRotation.value
+                }
+        ) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val radius = size.minDimension * 0.39f
+            val topLeft = Offset(cx - radius, cy - radius)
+            val arcSize = Size(radius * 2f, radius * 2f)
+            val sweep = symbolDraw.value
+
+            // Outer Omni Ring (primary arc matching ic_launcher_foreground.xml)
+            drawArc(
+                color = liveAccent,
+                startAngle = -90f,
+                sweepAngle = 242f * sweep,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+            )
+
+            // Secondary Intersecting Track Ring
+            rotate(degrees = 180f, pivot = Offset(cx, cy)) {
                 drawArc(
-                    color = accent,
+                    color = liveAccent.copy(alpha = 0.48f),
                     startAngle = -90f,
-                    sweepAngle = 242f * sweep,
+                    sweepAngle = 215f * sweep,
                     useCenter = false,
                     topLeft = topLeft,
                     size = arcSize,
-                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
                 )
-
-                // Secondary Intersecting Track Ring
-                rotate(degrees = 180f, pivot = Offset(cx, cy)) {
-                    drawArc(
-                        color = accent.copy(alpha = 0.48f),
-                        startAngle = -90f,
-                        sweepAngle = 215f * sweep,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                }
-
-                // Soft inner glow around tracking aperture
-                drawCircle(
-                    color = accent.copy(alpha = 0.20f * sweep),
-                    radius = radius * 0.50f,
-                    center = Offset(cx, cy)
-                )
-
-                // Central Tracking Aperture
-                drawCircle(
-                    color = accent,
-                    radius = 6.2.dp.toPx() * (0.4f + 0.6f * sweep),
-                    center = Offset(cx, cy)
-                )
-
-                // Three crisp white Orbital Tracker Nodes (12 o'clock, 3 o'clock, 8 o'clock)
-                if (sweep > 0.25f) {
-                    val nodeAlpha = ((sweep - 0.25f) / 0.75f).coerceIn(0f, 1f)
-                    val nodeColor = Color.White.copy(alpha = nodeAlpha)
-                    drawCircle(color = nodeColor, radius = 2.4.dp.toPx(), center = Offset(cx, cy - radius))
-                    drawCircle(color = nodeColor, radius = 2.0.dp.toPx(), center = Offset(cx + radius, cy))
-                    drawCircle(
-                        color = nodeColor,
-                        radius = 2.0.dp.toPx(),
-                        center = Offset(cx - radius * 0.82f, cy + radius * 0.56f)
-                    )
-                }
             }
 
-            Spacer(Modifier.width(12.dp))
+            // Soft inner glow around tracking aperture
+            drawCircle(
+                color = liveAccent.copy(alpha = 0.20f * sweep * glowAlpha.value),
+                radius = radius * 0.50f,
+                center = Offset(cx, cy)
+            )
 
-            // Horizontal Elastic Letter-by-Letter Wordmark ("OMNITRACK")
-            Row(
-                modifier = Modifier.clipToBounds(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                letters.forEachIndexed { idx, ch ->
-                    val p = letterProgress[idx].value
-                    val bounceDp = letterBounceY[idx].value
-                    val bouncePx = with(density) { bounceDp.dp.toPx() }
-                    val stretchX = 0.62f + 0.38f * p
-                    val tx = (1f - p) * letterSlidePx
-                    val letterAlpha = (p * 1.45f).coerceIn(0f, 1f)
-                    Text(
-                        text = ch.toString(),
-                        color = if (idx < 4) TextPrimary else TextPrimary.copy(alpha = 0.94f),
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.4.sp,
-                        modifier = Modifier.graphicsLayer {
-                            alpha = letterAlpha
-                            translationX = tx
-                            translationY = bouncePx
-                            scaleX = stretchX
-                            transformOrigin = TransformOrigin(0f, 0.5f)
-                        }
-                    )
-                }
+            // Central Tracking Aperture
+            drawCircle(
+                color = liveAccent,
+                radius = 6.2.dp.toPx() * (0.4f + 0.6f * sweep),
+                center = Offset(cx, cy)
+            )
+
+            // Three crisp white Orbital Tracker Nodes (12 o'clock, 3 o'clock, 8 o'clock)
+            if (sweep > 0.25f) {
+                val nodeAlpha = ((sweep - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                val nodeColor = Color.White.copy(alpha = nodeAlpha)
+                drawCircle(color = nodeColor, radius = 2.4.dp.toPx(), center = Offset(cx, cy - radius))
+                drawCircle(color = nodeColor, radius = 2.0.dp.toPx(), center = Offset(cx + radius, cy))
+                drawCircle(
+                    color = nodeColor,
+                    radius = 2.0.dp.toPx(),
+                    center = Offset(cx - radius * 0.82f, cy + radius * 0.56f)
+                )
             }
         }
     }

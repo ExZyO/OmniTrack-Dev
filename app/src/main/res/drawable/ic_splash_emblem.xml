@@ -12,17 +12,17 @@
         android:scaleX="0.57"
         android:scaleY="0.57">
         <path
-            android:strokeColor="#FF00E5FF"
+            android:strokeColor="#FF4DE3FF"
             android:strokeWidth="3.5"
             android:strokeLineCap="round"
             android:pathData="M54,28 A26,26 0 1,1 32,40" />
         <path
-            android:strokeColor="#8000E5FF"
+            android:strokeColor="#7A4DE3FF"
             android:strokeWidth="2.5"
             android:strokeLineCap="round"
             android:pathData="M54,80 A26,26 0 1,1 76,68" />
         <path
-            android:fillColor="#FF00E5FF"
+            android:fillColor="#FF4DE3FF"
             android:pathData="M54,54m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
         <path
             android:fillColor="#FFFFFFFF"
