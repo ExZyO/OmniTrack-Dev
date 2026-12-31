@@ -207,7 +207,7 @@ class DantotsuCommentsRepository(
                             ?.putString("avatar", cachedUserAvatar)
                             ?.apply()
 
-                        AppLogger.i(TAG, "Dantotsu authenticated successfully for $cachedUsername")
+                        AppLogger.i(TAG, "Dantotsu authenticated successfully")
                         true
                     } else {
                         false
