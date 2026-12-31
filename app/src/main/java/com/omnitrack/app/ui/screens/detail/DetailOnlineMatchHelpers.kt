@@ -13,7 +13,7 @@ internal fun hasAnyOnlineMetadataId(item: MediaItemEntity): Boolean =
         !item.vndbId.isNullOrBlank() ||
         item.igdbId != null ||
         item.steamAppId != null ||
-        !item.comicVineId.isNullOrBlank() ||
+        item.comicVineId != null ||
         !item.hardcoverId.isNullOrBlank() ||
         !item.openLibraryId.isNullOrBlank() ||
         !item.mangaUpdatesId.isNullOrBlank()
@@ -28,7 +28,7 @@ internal fun defaultOnlineMatchScopeFor(mediaType: MediaType): String = when (me
     MediaType.GAME -> "GAME"
     MediaType.VISUAL_NOVEL -> "VN"
     MediaType.COMIC -> "COMIC"
-    MediaType.FANFICTION -> "ALL"
+    MediaType.FANFICTION, MediaType.ALL -> "ALL"
 }
 
 internal fun buildOnlineMatchScopeTabsFor(mediaType: MediaType): List<Pair<String, String>> = when (mediaType) {
@@ -38,7 +38,7 @@ internal fun buildOnlineMatchScopeTabsFor(mediaType: MediaType): List<Pair<Strin
     MediaType.GAME -> listOf("GAME" to "Game", "VN" to "Visual Novel", "ALL" to "All")
     MediaType.VISUAL_NOVEL -> listOf("VN" to "Visual Novel", "GAME" to "Game", "ALL" to "All")
     MediaType.COMIC -> listOf("COMIC" to "Comic", "MANGA" to "Manga", "BOOK" to "Book")
-    MediaType.NOVEL, MediaType.BOOK, MediaType.FANFICTION -> listOf(
+    MediaType.NOVEL, MediaType.BOOK, MediaType.FANFICTION, MediaType.ALL -> listOf(
         "ALL" to "All",
         "LN" to "Light Novel",
         "WN" to "Web Novel",
