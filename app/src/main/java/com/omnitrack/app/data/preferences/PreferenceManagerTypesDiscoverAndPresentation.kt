@@ -439,6 +439,7 @@ enum class HomeRowKey(val displayName: String, val description: String) {
 }
 
 
+@Serializable
 data class HomeRowItem(
     val key: HomeRowKey,
     val isEnabled: Boolean = true
