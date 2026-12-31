@@ -161,6 +161,8 @@ class Wave1AudiobookAndAppUiVisualTest {
                         onTogglePlayPause = {},
                         onSkipBack = {},
                         onSkipForward = {},
+                        onPrevChapter = {},
+                        onNextChapter = {},
                         onExpand = {},
                         onStopAndClose = {},
                         bottomFooterClearanceDp = 44.dp,

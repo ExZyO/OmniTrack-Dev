@@ -1,9 +1,13 @@
 package com.omnitrack.app.ui.screens.audiobook
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,12 +34,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -57,6 +68,7 @@ import com.omnitrack.app.ui.theme.TextSecondary
 import androidx.compose.ui.unit.Dp
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Borderless docked audiobook bars (Compact Dock, Minimal Strip, and Library Global Mini-Bar).
@@ -114,7 +126,11 @@ fun AudiobookCompactDock(
                     .clickable { onExpand() },
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .audiobookChapterSwipe(state, onPrevChapter, onNextChapter)
+                ) {
                     Text(
                         text = state.currentChapter?.title ?: state.title,
                         color = TextPrimary,
@@ -276,6 +292,8 @@ fun AudiobookMinimalStrip(
     onTogglePlayPause: () -> Unit,
     onSkipBack: () -> Unit,
     onSkipForward: () -> Unit,
+    onPrevChapter: () -> Unit,
+    onNextChapter: () -> Unit,
     onExpand: () -> Unit,
     onStopAndClose: (() -> Unit)? = null,
     onBarHeightChanged: (Dp) -> Unit = {},
@@ -323,6 +341,7 @@ fun AudiobookMinimalStrip(
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .audiobookChapterSwipe(state, onPrevChapter, onNextChapter)
                     .padding(horizontal = 4.dp)
             ) {
                 Text(
@@ -388,6 +407,8 @@ fun AudiobookGlobalMiniBar(
     settings: AudiobookSettings,
     onTogglePlayPause: () -> Unit,
     onSkipBack: () -> Unit,
+    onPrevChapter: () -> Unit,
+    onNextChapter: () -> Unit,
     onOpenFullPlayer: () -> Unit,
     onOpenEbook: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -435,7 +456,11 @@ fun AudiobookGlobalMiniBar(
                 }
             }
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .audiobookChapterSwipe(state, onPrevChapter, onNextChapter)
+            ) {
                 Text(
                     text = state.title,
                     color = TextPrimary,
@@ -499,6 +524,94 @@ fun AudiobookGlobalMiniBar(
             }
         }
     }
+}
+
+/**
+ * LocalReel miniplayer swipe, adapted to audiobook chapters: drag the chapter/title
+ * area sideways, it follows damped (0.65x) and springs back; releasing past the
+ * threshold skips a chapter (swipe left = next, swipe right = previous, matching
+ * LocalReel's onMiniSkip(+1/-1)). Horizontal-only so vertical scrolling, tap-to-expand
+ * and the transport buttons are untouched. No up/down dismiss/expand gestures: the
+ * dock already has expand/close buttons and sits over the reader.
+ */
+@Composable
+private fun Modifier.audiobookChapterSwipe(
+    state: AudiobookPlayerUiState,
+    onPrevChapter: () -> Unit,
+    onNextChapter: () -> Unit
+): Modifier {
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val latestPrev by rememberUpdatedState(onPrevChapter)
+    val latestNext by rememberUpdatedState(onNextChapter)
+    // previousChapter() restarts the chapter when >3.5s in, so swipe-right is
+    // meaningful whenever a chapter exists; next needs a following chapter.
+    // rememberUpdatedState (not pointerInput keys) so playback crossing a chapter
+    // boundary mid-drag does not restart the gesture and strand the title offset.
+    val canSkip = state.errorMessage.isNullOrBlank()
+    val canPrev by rememberUpdatedState(canSkip && state.chapters.isNotEmpty())
+    val canNext by rememberUpdatedState(canSkip && state.currentChapterIndex + 1 < state.chapters.size)
+    var dragX by remember { mutableFloatStateOf(0f) }
+    val animX by animateFloatAsState(
+        targetValue = dragX,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "audiobookChapterSwipeX"
+    )
+    val thresholdPx = with(density) { 56.dp.toPx() }
+    val maxDragPx = with(density) { 72.dp.toPx() }
+    return this
+        .pointerInput(thresholdPx, maxDragPx) {
+            dragX = 0f
+            var totalX = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { totalX = 0f },
+                onHorizontalDrag = { change, amount ->
+                    change.consume()
+                    totalX += amount
+                    dragX = audiobookSwipeDragOffset(totalX, canPrev, canNext, maxDragPx)
+                },
+                onDragEnd = {
+                    when (audiobookSwipeChapterDelta(totalX, thresholdPx, canPrev, canNext)) {
+                        1 -> {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestNext()
+                        }
+                        -1 -> {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestPrev()
+                        }
+                    }
+                    dragX = 0f
+                },
+                onDragCancel = { dragX = 0f }
+            )
+        }
+        .clipToBounds()
+        .graphicsLayer { translationX = animX }
+}
+
+/** Damped follow offset; extra resistance when swiping past the first/last chapter. */
+internal fun audiobookSwipeDragOffset(
+    totalXPx: Float,
+    canPrev: Boolean,
+    canNext: Boolean,
+    maxDragPx: Float
+): Float {
+    val blocked = (totalXPx < 0f && !canNext) || (totalXPx > 0f && !canPrev)
+    val damped = totalXPx * if (blocked) 0.25f else 0.65f
+    return damped.coerceIn(-maxDragPx, maxDragPx)
+}
+
+/** -1 = previous chapter, +1 = next chapter, 0 = spring back without skipping. */
+internal fun audiobookSwipeChapterDelta(
+    totalXPx: Float,
+    thresholdPx: Float,
+    canPrev: Boolean,
+    canNext: Boolean
+): Int = when {
+    abs(totalXPx) < thresholdPx -> 0
+    totalXPx < 0f -> if (canNext) 1 else 0
+    else -> if (canPrev) -1 else 0
 }
 
 @Composable

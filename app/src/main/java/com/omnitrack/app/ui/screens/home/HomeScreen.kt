@@ -828,6 +828,8 @@ fun HomeScreen(
                         settings = globalAudioSettings,
                         onTogglePlayPause = { homeApp.audiobookController.togglePlayPause() },
                         onSkipBack = { homeApp.audiobookController.skipBack() },
+                        onPrevChapter = { homeApp.audiobookController.previousChapter() },
+                        onNextChapter = { homeApp.audiobookController.nextChapter() },
                         onOpenFullPlayer = { homeApp.audiobookController.openGlobalFullPlayer() },
                         onOpenEbook = if (hasLinkedBookTarget) {
                             {

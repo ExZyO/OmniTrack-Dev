@@ -473,6 +473,8 @@ fun BoxScope.AudiobookInReaderHost(
                     onTogglePlayPause = { controller.togglePlayPause() },
                     onSkipBack = { controller.skipBack() },
                     onSkipForward = { controller.skipForward() },
+                    onPrevChapter = { controller.previousChapter() },
+                    onNextChapter = { controller.nextChapter() },
                     onExpand = { expandedFullSheet = true },
                     onStopAndClose = handleStopAndClose,
                     onBarHeightChanged = { measuredDockedBarHeightDp = it },

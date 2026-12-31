@@ -257,6 +257,8 @@ class MainActivity : FragmentActivity() {
                                             settings = audiobookSettings,
                                             onTogglePlayPause = { app.audiobookController.togglePlayPause() },
                                             onSkipBack = { app.audiobookController.skipBack() },
+                                            onPrevChapter = { app.audiobookController.previousChapter() },
+                                            onNextChapter = { app.audiobookController.nextChapter() },
                                             onOpenFullPlayer = { app.audiobookController.openGlobalFullPlayer() },
                                             onOpenEbook = if (hasLinkedBookTarget) {
                                                 {
