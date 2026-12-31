@@ -80,6 +80,25 @@ internal fun PreferenceManager.buildPinnedGroupIdsFlow(): Flow<Set<Long>> = cont
     }
     .onEach { PreferenceManager.cachedPinnedGroupIds = it }
 
+internal fun PreferenceManager.buildManualTotalProgressIdsFlow(): Flow<Set<Long>> = context.dataStore.data
+    .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+    .map { prefs ->
+        prefs[PreferencesKeys.MANUAL_TOTAL_PROGRESS_IDS].orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+    }
+    .onEach { PreferenceManager.cachedManualTotalProgressIds = it }
+
+internal suspend fun PreferenceManager.setManualTotalProgressLockedImpl(mediaId: Long, locked: Boolean) {
+    if (mediaId <= 0L) return
+    val currentCache = PreferenceManager.cachedManualTotalProgressIds
+    PreferenceManager.cachedManualTotalProgressIds = if (locked) currentCache + mediaId else currentCache - mediaId
+    context.dataStore.edit { prefs ->
+        val cur = prefs[PreferencesKeys.MANUAL_TOTAL_PROGRESS_IDS].orEmpty()
+        val next = if (locked) cur + mediaId.toString() else cur - mediaId.toString()
+        if (next.isEmpty()) prefs.remove(PreferencesKeys.MANUAL_TOTAL_PROGRESS_IDS)
+        else prefs[PreferencesKeys.MANUAL_TOTAL_PROGRESS_IDS] = next
+    }
+}
+
 internal fun PreferenceManager.buildDismissedChimanewMangaIdsFlow(): Flow<Set<Long>> = context.dataStore.data
     .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
     .map { prefs ->

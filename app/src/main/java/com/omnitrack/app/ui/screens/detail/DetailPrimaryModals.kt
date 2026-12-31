@@ -135,7 +135,8 @@ internal fun DetailPrimaryModalsHost(
             },
             onMatchAndEnrich = {
                 modalState.showOptionsMenu = false
-                viewModel.forceMatchAndEnrich()
+                modalState.isCustomEntryMatchMode = true
+                modalState.showLinkOnlineMetadataSheet = true
             },
             onChangeArtwork = {
                 modalState.showOptionsMenu = false

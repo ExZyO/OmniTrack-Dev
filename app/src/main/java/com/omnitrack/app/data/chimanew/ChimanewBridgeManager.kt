@@ -261,7 +261,10 @@ object ChimanewBridgeManager {
         val bestTotal = matches.maxOf { it.totalChapters }
         val bestCopy = matches.maxByOrNull { it.highestChapterRead } ?: matches.first()
         val nextProgress = maxOf(item.currentProgress, bestRead)
+        val isManualTotalLocked = item.id > 0L &&
+            item.id in com.omnitrack.app.data.preferences.PreferenceManager.cachedManualTotalProgressIds
         val nextTotal = when {
+            isManualTotalLocked && (item.totalProgress ?: 0.0) > 0.0 -> item.totalProgress
             bestTotal > 0 -> maxOf(item.totalProgress ?: 0.0, bestTotal.toDouble())
             else -> item.totalProgress
         }

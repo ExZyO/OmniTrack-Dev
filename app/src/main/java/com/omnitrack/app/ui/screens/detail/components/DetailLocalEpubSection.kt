@@ -722,27 +722,40 @@ fun LinkOnlineMetadataSheet(
     onUnlinkOnlineMetadata: (() -> Unit)? = null,
     onSearch: suspend (String, String, (List<SearchResultItem>) -> Unit) -> List<SearchResultItem>,
     onSelect: (SearchResultItem) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    sheetTitle: String = "Link Online Metadata",
+    initialScope: String = "ALL",
+    scopeTabs: List<Pair<String, String>> = listOf(
+        "ALL" to "All",
+        "LN" to "Light Novel",
+        "WN" to "Web Novel",
+        "BOOK" to "Book"
+    )
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     var query by remember(initialQuery) { mutableStateOf(initialQuery) }
-    var activeScope by remember { mutableStateOf("ALL") }
+    var activeScope by remember(initialScope) { mutableStateOf(initialScope) }
     var allResults by remember { mutableStateOf<List<SearchResultItem>>(emptyList()) }
     var lastSearchedQuery by remember { mutableStateOf("") }
+    var lastSearchedScope by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
     var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val usesMultiTypeTabs = remember(scopeTabs) {
+        scopeTabs.any { it.first in setOf("ANIME", "MANGA", "SHOW", "MOVIE", "GAME", "VN", "COMIC") }
+    }
 
-    fun runSearch(q: String) {
+    fun runSearch(q: String, scopeKey: String = if (usesMultiTypeTabs) activeScope else "ALL") {
         val trimmed = q.trim()
         if (trimmed.length < 2) return
         lastSearchedQuery = trimmed
+        lastSearchedScope = scopeKey
         searchJob?.cancel()
         searchJob = scope.launch {
             isSearching = true
             allResults = emptyList()
-            val finalResults = onSearch(trimmed, "ALL") { partial ->
+            val finalResults = onSearch(trimmed, scopeKey) { partial ->
                 if (partial.isNotEmpty()) {
                     scope.launch(kotlinx.coroutines.Dispatchers.Main) {
                         allResults = partial
@@ -754,14 +767,16 @@ fun LinkOnlineMetadataSheet(
         }
     }
 
-    LaunchedEffect(initialQuery) {
+    LaunchedEffect(initialQuery, initialScope) {
         if (initialQuery.trim().length >= 2) {
-            runSearch(initialQuery)
+            runSearch(initialQuery, if (usesMultiTypeTabs) initialScope else "ALL")
         }
     }
 
-    val results = remember(allResults, activeScope) {
-        when (activeScope) {
+    val results = remember(allResults, activeScope, usesMultiTypeTabs) {
+        if (usesMultiTypeTabs) {
+            allResults
+        } else when (activeScope) {
             "BOOK" -> allResults.filter { it.mediaType == com.omnitrack.app.data.model.MediaType.BOOK }
             "LN" -> allResults.filter {
                 it.mediaType == com.omnitrack.app.data.model.MediaType.NOVEL &&
@@ -799,7 +814,7 @@ fun LinkOnlineMetadataSheet(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Link Online Metadata",
+                    text = sheetTitle,
                     color = TextPrimary,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold
@@ -816,22 +831,22 @@ fun LinkOnlineMetadataSheet(
                 }
             }
 
-            // Borderless underline source tabs: All / Light Novel / Web Novel / Book
+            // Borderless underline source tabs
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                listOf(
-                    "ALL" to "All",
-                    "LN" to "Light Novel",
-                    "WN" to "Web Novel",
-                    "BOOK" to "Book"
-                ).forEach { (key, label) ->
+                scopeTabs.forEach { (key, label) ->
                     val selected = activeScope == key
                     Column(
                         modifier = Modifier
                             .width(IntrinsicSize.Max)
-                            .clickable { activeScope = key }
+                            .clickable {
+                                activeScope = key
+                                if (usesMultiTypeTabs && query.trim().length >= 2 && key != lastSearchedScope) {
+                                    runSearch(query, key)
+                                }
+                            }
                             .padding(top = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -989,7 +1004,16 @@ fun LinkOnlineMetadataSheet(
                                     text = listOfNotNull(
                                         match.mediaType.displayName,
                                         match.sourceProvider.takeIf { it.isNotBlank() },
-                                        match.releaseYear?.takeIf { it.isNotBlank() }
+                                        match.releaseYear?.takeIf { it.isNotBlank() },
+                                        match.totalProgress?.toInt()?.takeIf { it > 0 }?.let { total ->
+                                            when (match.mediaType) {
+                                                com.omnitrack.app.data.model.MediaType.MANGA -> "$total ch"
+                                                com.omnitrack.app.data.model.MediaType.ANIME,
+                                                com.omnitrack.app.data.model.MediaType.SHOW -> "$total ep"
+                                                com.omnitrack.app.data.model.MediaType.BOOK -> "$total pg"
+                                                else -> "$total"
+                                            }
+                                        }
                                     ).joinToString(" \u00B7 "),
                                     color = TextSecondary,
                                     fontSize = 11.5.sp

@@ -9,6 +9,12 @@
   - **Sleeker Handles (Same Easy Touch Area):** Slimmed the visual blue drag handles slightly so they fit comfortably between lines without covering the words underneath, while keeping the same generous invisible grab area.
   - **Horizontal Word-Jump Fix (Now Included):** Also ships the indented/justified/drop-cap horizontal fix that prevents long-pressing words like **In** or **The** from jumping one word right onto **a** or **guardsmen**.
 
+- **AniList Manga/Manhwa Chapter Counts, Manual Total Chapter Edits & Persistent Custom Entry Matching:**
+  - **AniList Beats Duplicate Sources:** When a manga or manhwa is linked to AniList with a known chapter count, OmniTrack now trusts AniList's count instead of letting noisy secondary sites like MangaDex (which often contain duplicate or split chapters) inflate it (for example, keeping **222** instead of jumping to **476**). Already-polluted entries linked to AniList repair automatically when refreshed (without cutting off chapters you have already read).
+  - **Manual Total Chapters Edits Stick:** Editing **Total Chapters** (including lowering it) now locks your manual value so background chapter refreshes and Chimanew syncs stop overwriting it, and immediately refreshes the chapter list to match.
+  - **Visual Match & Enrich Online Picker (With Keep vs. Replace Prompt):** Tapping **Match & Enrich Online** in the Details 3-dot menu now opens a searchable picker across all media types (starting on the entry's own type) showing covers, years, sources, and chapter/episode counts instead of guessing blindly.
+  - **Matches Persist After Closing the App:** After you pick a match for a custom entry, OmniTrack asks whether to **Keep My Details** (preserves your title, total chapters/episodes, synopsis, cover, rating, and notes) or **Use Online** (updates descriptive info while still keeping your progress, rating, and notes). Either way, online reviews, characters, trailers, and related titles now stay loaded after reopening the app.
+
 - **Publisher-Mode Reading Canvas Second Trim & Refreshed Typography Visual Baseline:**
   - Extracted the remaining tap-listener, live preference reflow, and selection-bridge wiring out of the **Publisher-Mode Reading Canvas** (which was still 81.3% in b610 debug builds despite the first trim) to bring it below 75% of Android's optimization limit in both debug and release builds (exact scanned numbers recorded after build verification).
   - Updated the saved OLED Typography visual test snapshot to match the current Publisher-default controls so visual checks return to 16/16 passing.
@@ -556,6 +562,13 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **AniList Manga Chapter Authority, Manual Total Lock & Persistent Custom Entry Matching (`PreferenceManager`, `EnrichmentRepositoryMangaSeries`, `ChimanewBridgeManager`, `DetailOnlineMatchHelpers`, `DetailViewModelMangaNovelSeries`, `DetailViewModelRatingStatusAndTrackerActions`, `DetailViewModelSplitAuxAniList`, `DetailViewModelRefreshAndLocalEpubLinking`, `DetailLocalEpubSection`, `DetailScreen`, `DetailOptionsMenuSheet`, `DetailPrimaryModals`, `DetailSecondaryModals`, `OnlineMatchAndChapterCountTest`):**
+  - Added `MANUAL_TOTAL_PROGRESS_IDS` in DataStore (`cachedManualTotalProgressIds`), locked/unlocked in `updateCustomEntryDetails` and `applyOnlineMatchToCustomEntry`, and guarded in `ChimanewBridgeManager.syncSingleItemFromInstalledChimanew`, `launchMangaSeriesFetch`, and `loadAniListAndRemainingAux`.
+  - Added pure `resolveMangaTotalChapters(...)` in `EnrichmentRepositoryMangaSeries.kt` with `preferKnownTotalOnly` and `hasAniListAuthority` flags so manually locked totals and AniList chapter counts win over duplicate-heavy MangaDex/Comick/MangaUpdates/feed counts; tightened `mangaSeriesContentCache` hit checks to exact match when authoritative; added missing `clearMangaSeriesCacheFor` invalidation inside `updateCustomEntryDetails`.
+  - Replaced blind `forceMatchAndEnrich()` in the Details 3-dot menu with the searchable `LinkOnlineMetadataSheet` generalized across all `MediaType` scopes (showing chapter/episode/page counts on result rows).
+  - Added pure `applyCustomEntryOnlineMatch(...)` and the **Keep My Details / Use Online / Cancel** confirmation dialog for custom entries, clearing `isCustomEntry = false` so online auxiliary data persists across app restarts.
+  - Added 6 JVM unit tests in `OnlineMatchAndChapterCountTest`.
 
 - **Native Selection Vertical Handle Alignment (`ReaderCanvasDrawHelpers`, `ReaderSelectionLayoutRegistry`, `ReaderSelectionHandles`, `NativeSelectionGeometryTest`):**
   - Added pure JVM helper `computeHighlightVisualBottom(lineTop, lineBottom, baseline, fontSizePx)` estimating the painted `SpanStyle(background)` glyph bottom (`baseline + fontSizePx * 0.24f`, clamped to `[lineTop + fontSizePx * 0.5f, lineBottom]`, falling back safely to `lineBottom` when metrics are missing).

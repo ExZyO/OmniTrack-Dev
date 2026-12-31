@@ -307,21 +307,37 @@ internal suspend fun DetailViewModel.loadAniListAndRemainingAux(
                                     currentItem.customCoverPath.contains("anilist.co", ignoreCase = true))
                             ) freshAlCover else currentItem.customCoverPath
                             val allowAutoBindAl = PreferenceManager.cachedTrackerAutoBindEnabled
+                            val manualLocked = currentItem.id in PreferenceManager.cachedManualTotalProgressIds
+                            val alMangaCh = if (currentItem.mediaType == MediaType.MANGA && hasBoundAniList) {
+                                animeDetails.totalChapters?.takeIf { it > 0 && it >= currentItem.currentProgress.toInt() }
+                            } else null
+                            val nextTotalProg = when {
+                                manualLocked -> currentItem.totalProgress
+                                alMangaCh != null -> alMangaCh.toDouble()
+                                currentItem.totalProgress == null || currentItem.totalProgress == 0.0 -> alTotalProg ?: currentItem.totalProgress
+                                else -> currentItem.totalProgress
+                            }
+                            val totalRepairedByAniList = nextTotalProg != currentItem.totalProgress && alMangaCh != null
                             val updated = currentItem.copy(
                                 anilistId = if (allowAutoBindAl) (currentItem.anilistId ?: animeDetails.anilistId) else currentItem.anilistId,
                                 malId = if (allowAutoBindAl) (currentItem.malId ?: animeDetails.malId) else currentItem.malId,
                                 originCountry = currentItem.originCountry ?: animeDetails.countryOfOrigin,
                                 coverUrl = if (shouldRefreshCover) freshAlCover!! else currentItem.coverUrl,
                                 customCoverPath = nextCustomCover,
-                                totalProgress = if (currentItem.totalProgress == null || currentItem.totalProgress == 0.0) {
-                                    alTotalProg ?: currentItem.totalProgress
-                                } else currentItem.totalProgress,
+                                totalProgress = nextTotalProg,
                                 synopsis = if (needsSynopsisRepair && !animeDetails.synopsis.isNullOrBlank()) animeDetails.synopsis else currentItem.synopsis
                             )
                             if (updated != currentItem) {
                                 repository.updateMedia(updated)
+                                latestRoomItemCache[updated.id] = updated
                             }
-                            if (isStillCurrentItem() && updated.mediaType == MediaType.MANGA && (currentItem.anilistId == null || _realSeasons.value.isEmpty())) {
+                            if (totalRepairedByAniList) {
+                                SeriesContentMemoryCache.clearEpisodeCaches()
+                                enrichmentRepository.clearMangaSeriesCacheFor(currentItem)
+                                enrichmentRepository.clearMangaSeriesCacheFor(updated)
+                                activeSeriesFetchKey = null
+                            }
+                            if (isStillCurrentItem() && updated.mediaType == MediaType.MANGA && (currentItem.anilistId == null || _realSeasons.value.isEmpty() || totalRepairedByAniList)) {
                                 launchMangaSeriesFetch(updated)
                             }
                         }

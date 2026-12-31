@@ -168,7 +168,7 @@ internal fun DetailOptionsMenuBottomSheet(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "One-time fetch of online trailers, reviews & metadata",
+                            text = "Search and pick the exact online match",
                             color = TextSecondary,
                             fontSize = 12.sp
                         )

@@ -123,13 +123,23 @@ internal fun DetailViewModel.launchMangaSeriesFetch(item: MediaItemEntity, allow
         return
     }
     seriesFetchJob?.cancel()
-    val cachedBridgeTotal = com.omnitrack.app.data.chimanew.ChimanewBridgeManager.peekCachedTotalChapters(item)
-    val instantTotal = maxOf(
-        item.totalProgress?.toInt() ?: 0,
-        item.currentProgress.toInt(),
-        cachedBridgeTotal
-    ).coerceIn(0, 2000)
-    if (instantTotal > 0 && _realEpisodes.value.size < instantTotal) {
+    val isManualTotalLocked = item.id > 0L && item.id in PreferenceManager.cachedManualTotalProgressIds
+    val hasAniListAuthority = item.anilistId != null && item.anilistId > 0L && (item.totalProgress ?: 0.0) > 0.0
+    val cachedBridgeTotal = if (isManualTotalLocked || hasAniListAuthority) {
+        0
+    } else {
+        com.omnitrack.app.data.chimanew.ChimanewBridgeManager.peekCachedTotalChapters(item)
+    }
+    val instantTotal = if (isManualTotalLocked && (item.totalProgress ?: 0.0) > 0.0) {
+        (item.totalProgress?.toInt() ?: 0).coerceIn(0, 2000)
+    } else {
+        maxOf(
+            item.totalProgress?.toInt() ?: 0,
+            item.currentProgress.toInt(),
+            cachedBridgeTotal
+        ).coerceIn(0, 2000)
+    }
+    if (instantTotal > 0 && (_realEpisodes.value.size < instantTotal || (isManualTotalLocked && _realEpisodes.value.size > instantTotal))) {
         val instantSeason = com.omnitrack.app.data.model.MediaSeason(
             seasonNumber = 1,
             name = "Chapters",
@@ -161,7 +171,11 @@ internal fun DetailViewModel.launchMangaSeriesFetch(item: MediaItemEntity, allow
                 .map { it.trim() }
                 .filter { it.isNotBlank() }
                 .distinct()
-            val effectiveKnownTotal = maxOf(item.totalProgress?.toInt() ?: 0, cachedBridgeTotal).takeIf { it > 0 }
+            val effectiveKnownTotal = if (isManualTotalLocked || hasAniListAuthority) {
+                (item.totalProgress?.toInt() ?: 0).takeIf { it > 0 }
+            } else {
+                maxOf(item.totalProgress?.toInt() ?: 0, cachedBridgeTotal).takeIf { it > 0 }
+            }
             val content = enrichmentRepository.fetchMangaVolumesAndChapters(
                 title = item.title,
                 anilistId = item.anilistId,
@@ -174,7 +188,9 @@ internal fun DetailViewModel.launchMangaSeriesFetch(item: MediaItemEntity, allow
                 nativeTitle = item.nativeTitle,
                 currentProgressFloor = item.currentProgress.toInt(),
                 mangaUpdatesId = item.mangaUpdatesId,
-                aliases = mangaAliases
+                aliases = mangaAliases,
+                preferKnownTotalOnly = isManualTotalLocked,
+                hasAniListAuthority = hasAniListAuthority
             )
             val isStillCurrent = if (item.id > 0) _mediaId.value == item.id else (_previewItem.value?.id == item.id || _previewItem.value?.title == item.title)
             if (!isStillCurrent) return@launch
@@ -215,7 +231,9 @@ internal fun DetailViewModel.launchMangaSeriesFetch(item: MediaItemEntity, allow
                     val nextMdId = latest.mangadexId ?: content.resolvedMangaDexId
                     val currentTotalInt = latest.totalProgress?.toInt() ?: 0
                     val resolvedTotal = content.totalChapters
-                    val nextTotal = if (resolvedTotal != null && (currentTotalInt <= 0 || resolvedTotal > currentTotalInt)) {
+                    val latestManualLocked = latest.id in PreferenceManager.cachedManualTotalProgressIds
+                    val latestHasAniListTotal = latest.anilistId != null && latest.anilistId > 0L && currentTotalInt > 0
+                    val nextTotal = if (!latestManualLocked && !latestHasAniListTotal && resolvedTotal != null && (currentTotalInt <= 0 || resolvedTotal > currentTotalInt)) {
                         resolvedTotal.toDouble()
                     } else latest.totalProgress
                     val updated = latest.copy(mangadexId = nextMdId, totalProgress = nextTotal)

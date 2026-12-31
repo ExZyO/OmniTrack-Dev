@@ -161,6 +161,7 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.readerThemeSettings.collect { } }
             launch { preferenceManager.deletedReaderAnnotationKeys.collect { } }
             launch { preferenceManager.pinnedSubfolderGroups.collect { } }
+            launch { preferenceManager.manualTotalProgressIds.collect { } }
             launch { preferenceManager.mediaCategoryPrefs.collect { } }
             launch { preferenceManager.localBooksSettings.collect { } }
             launch {

@@ -170,6 +170,8 @@ internal class DetailModalState {
     var showVnPlaytimeDialog by mutableStateOf(false)
     var activeFanficWebView by mutableStateOf<Triple<String, com.omnitrack.app.data.model.FanficSite, com.omnitrack.app.data.db.entity.FanficChapterEntity?>?>(null)
     var showLinkOnlineMetadataSheet by mutableStateOf(false)
+    var isCustomEntryMatchMode by mutableStateOf(false)
+    var pendingOnlineMatchResult by mutableStateOf<com.omnitrack.app.data.search.SearchResultItem?>(null)
     var linkEpubTargetVolume by mutableStateOf<Int?>(null)
     var chimanewDuplicateCopies by mutableStateOf<List<com.omnitrack.app.data.chimanew.ChimanewSourceCopy>>(emptyList())
     var showArtworkPicker by mutableStateOf(false)

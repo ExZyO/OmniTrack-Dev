@@ -74,6 +74,9 @@ class PreferenceManager(internal val context: Context) {
         var cachedPinnedGroupIds: Set<Long> = emptySet()
 
         @Volatile
+        var cachedManualTotalProgressIds: Set<Long> = emptySet()
+
+        @Volatile
         var cachedDeletedReaderAnnotationKeys: Set<String> = emptySet()
 
         @Volatile
@@ -726,6 +729,8 @@ class PreferenceManager(internal val context: Context) {
     suspend fun addNoCoverEpubSentinel(entry: String) = addNoCoverEpubSentinelImpl(entry)
     val pinnedMediaIds: Flow<Set<Long>> = buildPinnedMediaIdsFlow()
     val pinnedGroupIds: Flow<Set<Long>> = buildPinnedGroupIdsFlow()
+    val manualTotalProgressIds: Flow<Set<Long>> = buildManualTotalProgressIdsFlow()
+    suspend fun setManualTotalProgressLocked(mediaId: Long, locked: Boolean) = setManualTotalProgressLockedImpl(mediaId, locked)
     val dismissedChimanewMangaIds: Flow<Set<Long>> = buildDismissedChimanewMangaIdsFlow()
     suspend fun addDismissedChimanewMangaId(chimanewMangaId: Long) = addDismissedChimanewMangaIdImpl(chimanewMangaId)
     suspend fun clearDismissedChimanewMangaIds() = clearDismissedChimanewMangaIdsImpl()

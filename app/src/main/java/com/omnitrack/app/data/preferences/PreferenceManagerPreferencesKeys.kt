@@ -163,6 +163,7 @@ internal object PreferencesKeys {
     val NO_COVER_EPUB_SENTINELS = stringSetPreferencesKey("no_cover_epub_sentinels")
     val PINNED_MEDIA_IDS = stringSetPreferencesKey("pinned_media_ids")
     val PINNED_GROUP_IDS = stringSetPreferencesKey("pinned_group_ids")
+    val MANUAL_TOTAL_PROGRESS_IDS = stringSetPreferencesKey("manual_total_progress_ids")
     val DISMISSED_CHIMANEW_MANGA_IDS = stringSetPreferencesKey("dismissed_chimanew_manga_ids")
     val DELETED_READER_ANNOTATION_KEYS = stringSetPreferencesKey("deleted_reader_annotation_keys")
     val IMPORTED_MOON_GROUP_ORDER_JSON = stringPreferencesKey("imported_moon_group_order_json")

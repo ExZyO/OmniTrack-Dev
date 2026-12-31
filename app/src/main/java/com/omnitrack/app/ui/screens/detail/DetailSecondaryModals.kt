@@ -341,16 +341,25 @@ internal fun DetailSecondaryModalsHost(
     }
 
     if (modalState.showLinkOnlineMetadataSheet) {
-        val hasOnlineMeta = item.anilistId != null ||
-            item.malId != null ||
-            !item.hardcoverId.isNullOrBlank() ||
-            !item.openLibraryId.isNullOrBlank()
+        val hasOnlineMeta = hasAnyOnlineMetadataId(item)
+        val useCustomMatchMode = modalState.isCustomEntryMatchMode || item.isCustomEntry
+        val initialScope = if (useCustomMatchMode) defaultOnlineMatchScopeFor(item.mediaType) else "ALL"
+        val scopeTabs = if (useCustomMatchMode) buildOnlineMatchScopeTabsFor(item.mediaType) else listOf(
+            "ALL" to "All",
+            "LN" to "Light Novel",
+            "WN" to "Web Novel",
+            "BOOK" to "Book"
+        )
         com.omnitrack.app.ui.screens.detail.components.LinkOnlineMetadataSheet(
             initialQuery = item.title,
+            sheetTitle = if (useCustomMatchMode) "Match & Enrich Online" else "Link Online Metadata",
+            initialScope = initialScope,
+            scopeTabs = scopeTabs,
             hasOnlineMetadata = hasOnlineMeta,
             onUnlinkOnlineMetadata = if (hasOnlineMeta) {
                 {
                     modalState.showLinkOnlineMetadataSheet = false
+                    modalState.isCustomEntryMatchMode = false
                     viewModel.unlinkOnlineMetadataFromLocalEpub {
                         Toast.makeText(context, "Unlinked online metadata", Toast.LENGTH_SHORT).show()
                     }
@@ -359,11 +368,104 @@ internal fun DetailSecondaryModalsHost(
             onSearch = { q, sc, onPartial -> viewModel.searchOnlineMetadataForLocalEpub(q, sc, onPartial) },
             onSelect = { selected ->
                 modalState.showLinkOnlineMetadataSheet = false
-                viewModel.applyOnlineMetadataToLocalEntry(selected) {
-                    Toast.makeText(context, "Linked metadata: ${selected.title}", Toast.LENGTH_SHORT).show()
+                if (item.isCustomEntry) {
+                    modalState.pendingOnlineMatchResult = selected
+                } else {
+                    modalState.isCustomEntryMatchMode = false
+                    viewModel.applyOnlineMetadataToLocalEntry(selected) {
+                        Toast.makeText(context, "Linked metadata: ${selected.title}", Toast.LENGTH_SHORT).show()
+                    }
                 }
             },
-            onDismiss = { modalState.showLinkOnlineMetadataSheet = false }
+            onDismiss = {
+                modalState.showLinkOnlineMetadataSheet = false
+                modalState.isCustomEntryMatchMode = false
+            }
+        )
+    }
+
+    modalState.pendingOnlineMatchResult?.let { matched ->
+        val matchDetailLine = listOfNotNull(
+            matched.mediaType.displayName,
+            matched.sourceProvider.takeIf { it.isNotBlank() },
+            matched.releaseYear?.takeIf { it.isNotBlank() },
+            matched.totalProgress?.toInt()?.takeIf { it > 0 }?.let { total ->
+                when (matched.mediaType) {
+                    com.omnitrack.app.data.model.MediaType.MANGA -> "$total ch"
+                    com.omnitrack.app.data.model.MediaType.ANIME,
+                    com.omnitrack.app.data.model.MediaType.SHOW -> "$total ep"
+                    com.omnitrack.app.data.model.MediaType.BOOK -> "$total pg"
+                    else -> "$total"
+                }
+            }
+        ).joinToString(" \u00B7 ")
+        AlertDialog(
+            onDismissRequest = {
+                modalState.pendingOnlineMatchResult = null
+                modalState.isCustomEntryMatchMode = false
+            },
+            containerColor = Color(0xFF141414),
+            shape = RoundedCornerShape(8.dp),
+            title = {
+                Text(
+                    text = "Keep Your Custom Details?",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Matched: ${matched.title}" +
+                        (if (matchDetailLine.isNotBlank()) " ($matchDetailLine)" else "") +
+                        "\n\nChoose whether to keep the details you entered (title, total chapters/episodes, synopsis, cover) or replace them with the online source. Online extras (reviews, characters, trailers, related titles) will stay loaded even after reopening the app.",
+                    color = Color.White.copy(alpha = 0.84f),
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        modalState.pendingOnlineMatchResult = null
+                        modalState.isCustomEntryMatchMode = false
+                        viewModel.applyOnlineMatchToCustomEntry(
+                            result = matched,
+                            keepCustomDetails = true
+                        ) {
+                            Toast.makeText(context, "Matched (kept your details): ${matched.title}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("Keep My Details", color = AccentGold, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            modalState.pendingOnlineMatchResult = null
+                            modalState.isCustomEntryMatchMode = false
+                        }
+                    ) {
+                        Text("Cancel", color = Color.White.copy(alpha = 0.6f))
+                    }
+                    TextButton(
+                        onClick = {
+                            modalState.pendingOnlineMatchResult = null
+                            modalState.isCustomEntryMatchMode = false
+                            viewModel.applyOnlineMatchToCustomEntry(
+                                result = matched,
+                                keepCustomDetails = false
+                            ) {
+                                Toast.makeText(context, "Matched (using online details): ${matched.title}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    ) {
+                        Text("Use Online", color = Color.White.copy(alpha = 0.88f), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
         )
     }
 

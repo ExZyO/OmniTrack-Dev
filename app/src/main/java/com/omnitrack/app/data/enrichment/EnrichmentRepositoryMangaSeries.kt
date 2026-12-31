@@ -53,6 +53,46 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 import com.omnitrack.app.data.enrichment.EnrichmentRepository.*
+/**
+ * Resolves the total chapter count for a manga/manhwa series.
+ * - When the user manually locked their chapter total (`preferKnownTotalOnly`), returns that
+ *   exact count without letting MangaDex/Comick/MangaUpdates/feed inflate it.
+ * - When linked to AniList with a known positive chapter count (`hasAniListAuthority`),
+ *   trusts AniList over noisy/duplicate-prone secondary sources like MangaDex (only allowing
+ *   the user's own already-read progress floor to exceed it).
+ * - Otherwise falls back to the highest count found across available sources.
+ */
+internal fun resolveMangaTotalChapters(
+    knownTotalChapters: Int?,
+    preferKnownTotalOnly: Boolean,
+    hasAniListAuthority: Boolean,
+    mdLastCh: Int?,
+    mdAggMaxCh: Int,
+    muLatestChapter: Int?,
+    muTotalStatusChapters: Int?,
+    comickLastCh: Int?,
+    feedMaxCh: Int,
+    currentProgressFloor: Int
+): Int {
+    val known = knownTotalChapters ?: 0
+    if (preferKnownTotalOnly && known > 0) {
+        return known.coerceIn(0, 2000)
+    }
+    if (hasAniListAuthority && known > 0) {
+        return maxOf(known, currentProgressFloor).coerceIn(0, 2000)
+    }
+    return maxOf(
+        known,
+        mdLastCh ?: 0,
+        mdAggMaxCh,
+        muLatestChapter ?: 0,
+        muTotalStatusChapters ?: 0,
+        comickLastCh ?: 0,
+        feedMaxCh,
+        currentProgressFloor
+    ).coerceIn(0, 2000)
+}
+
 internal suspend fun EnrichmentRepository.fetchMangaVolumesAndChaptersImpl(
     title: String,
     anilistId: Long? = null,
@@ -66,7 +106,9 @@ internal suspend fun EnrichmentRepository.fetchMangaVolumesAndChaptersImpl(
     nativeTitle: String? = null,
     currentProgressFloor: Int = 0,
     mangaUpdatesId: String? = null,
-    aliases: List<String> = emptyList()
+    aliases: List<String> = emptyList(),
+    preferKnownTotalOnly: Boolean = false,
+    hasAniListAuthority: Boolean = false
 ): MangaSeriesContent = withContext(Dispatchers.IO) {
     val hasLatinChars = { s: String? -> !s.isNullOrBlank() && s.any { it in 'a'..'z' || it in 'A'..'Z' } }
     val candidateTitles = (listOf(englishTitle, romajiTitle, title) + aliases + listOf(nativeTitle))
@@ -78,9 +120,16 @@ internal suspend fun EnrichmentRepository.fetchMangaVolumesAndChaptersImpl(
         .sortedByDescending { if (hasLatinChars(it)) 1 else 0 }
         .take(2)
     val cacheKey = "${anilistId ?: malId ?: mangadexId ?: mangaUpdatesId ?: primarySearchTitle.lowercase()}"
-    val requiredFloor = maxOf(currentProgressFloor, knownTotalChapters ?: 0)
+    val requiredFloor = if (preferKnownTotalOnly && (knownTotalChapters ?: 0) > 0) {
+        knownTotalChapters ?: 0
+    } else {
+        maxOf(currentProgressFloor, knownTotalChapters ?: 0)
+    }
+    val strictTotalMatch = (preferKnownTotalOnly || hasAniListAuthority) && (knownTotalChapters ?: 0) > 0
     mangaSeriesContentCache[cacheKey]?.let { cached ->
-        if (cached.seasons.isNotEmpty() && (cached.totalChapters ?: 0) > 0 && (cached.totalChapters ?: 0) >= requiredFloor) {
+        val cachedTotal = cached.totalChapters ?: 0
+        val countMatches = if (strictTotalMatch) cachedTotal == requiredFloor else cachedTotal >= requiredFloor
+        if (cached.seasons.isNotEmpty() && cachedTotal > 0 && countMatches) {
             return@withContext cached
         }
     }
@@ -252,16 +301,18 @@ internal suspend fun EnrichmentRepository.fetchMangaVolumesAndChaptersImpl(
             fetchMangaDexAggregateMaxChapter(resolvedMdId) ?: 0
         } else 0
 
-        val totalChapters = maxOf(
-            knownTotalChapters ?: 0,
-            mdLastCh ?: 0,
-            mdAggMaxCh,
-            muInfo?.latestChapter ?: 0,
-            muInfo?.totalStatusChapters ?: 0,
-            comickLastCh ?: 0,
-            feedMaxCh,
-            currentProgressFloor
-        ).coerceIn(0, 2000)
+        val totalChapters = resolveMangaTotalChapters(
+            knownTotalChapters = knownTotalChapters,
+            preferKnownTotalOnly = preferKnownTotalOnly,
+            hasAniListAuthority = hasAniListAuthority,
+            mdLastCh = mdLastCh,
+            mdAggMaxCh = mdAggMaxCh,
+            muLatestChapter = muInfo?.latestChapter,
+            muTotalStatusChapters = muInfo?.totalStatusChapters,
+            comickLastCh = comickLastCh,
+            feedMaxCh = feedMaxCh,
+            currentProgressFloor = currentProgressFloor
+        )
 
         val totalVolCount = maxOf(
             volumeCovers.keys.maxOrNull() ?: 0,

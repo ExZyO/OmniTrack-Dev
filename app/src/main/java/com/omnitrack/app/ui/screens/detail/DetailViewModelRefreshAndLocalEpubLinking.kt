@@ -454,28 +454,34 @@ suspend fun DetailViewModel.searchOnlineMetadataForLocalEpub(
             .distinctBy { "${it.mediaType.name}_${it.title.trim().lowercase()}_${it.sourceProvider}" }
     }
     val completed = withTimeoutOrNull(6_000L) {
-        when (scope.uppercase()) {
-            "BOOK" -> runCatching {
+        val targetFilter: MediaType? = when (scope.uppercase()) {
+            "BOOK" -> MediaType.BOOK
+            "LN", "WN", "NOVEL" -> MediaType.NOVEL
+            "ANIME" -> MediaType.ANIME
+            "MANGA" -> MediaType.MANGA
+            "MOVIE" -> MediaType.MOVIE
+            "SHOW" -> MediaType.SHOW
+            "GAME" -> MediaType.GAME
+            "VN", "VISUAL_NOVEL" -> MediaType.VISUAL_NOVEL
+            "COMIC" -> MediaType.COMIC
+            else -> null
+        }
+        if (targetFilter != null) {
+            runCatching {
                 searchRepo.searchAll(
                     query = trimmed,
-                    filter = MediaType.BOOK,
+                    filter = targetFilter,
                     onPartialResults = { partial ->
-                        synchronized(mergeLock) { latestBooks = partial }
+                        synchronized(mergeLock) {
+                            if (targetFilter == MediaType.BOOK) latestBooks = partial
+                            else latestNovels = partial
+                        }
                         onPartialResults?.invoke(merged())
                     }
                 )
             }.getOrDefault(emptyList())
-            "LN", "WN" -> runCatching {
-                searchRepo.searchAll(
-                    query = trimmed,
-                    filter = MediaType.NOVEL,
-                    onPartialResults = { partial ->
-                        synchronized(mergeLock) { latestNovels = partial }
-                        onPartialResults?.invoke(merged())
-                    }
-                )
-            }.getOrDefault(emptyList())
-            else -> coroutineScope {
+        } else {
+            coroutineScope {
                 val novelsDef = async {
                     runCatching {
                         searchRepo.searchAll(
@@ -511,6 +517,51 @@ suspend fun DetailViewModel.searchOnlineMetadataForLocalEpub(
         }
     }
     completed ?: merged()
+}
+
+fun DetailViewModel.applyOnlineMatchToCustomEntry(
+    result: com.omnitrack.app.data.search.SearchResultItem,
+    keepCustomDetails: Boolean,
+    onDone: () -> Unit = {}
+) {
+    viewModelScope.launch(Dispatchers.IO) {
+        val current = uiState.value.item?.takeIf { it.id > 0L } ?: return@launch
+        val live = repository.getMediaByIdOnce(current.id) ?: current
+        val prefs = preferenceManager
+            ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
+        val useArtPriority = prefs?.localBooksSettings?.firstOrNull()?.useArtworkPriorityForLocalBooks ?: true
+        val updated = applyCustomEntryOnlineMatch(
+            live = live,
+            result = result,
+            keepCustomDetails = keepCustomDetails,
+            useArtPriority = useArtPriority
+        )
+        val shouldLockCustomTotal = keepCustomDetails && (live.totalProgress ?: 0.0) > 0.0
+        PreferenceManager.cachedManualTotalProgressIds = if (shouldLockCustomTotal) {
+            PreferenceManager.cachedManualTotalProgressIds + updated.id
+        } else {
+            PreferenceManager.cachedManualTotalProgressIds - updated.id
+        }
+        prefs?.setManualTotalProgressLocked(updated.id, shouldLockCustomTotal)
+
+        DetailAuxMemoryCache.cache.remove("id_${updated.id}")
+        DetailAuxMemoryCache.getCacheKey(live)?.let { DetailAuxMemoryCache.cache.remove(it) }
+        SeriesContentMemoryCache.clearEpisodeCaches()
+        enrichmentRepository.clearMangaSeriesCacheFor(live)
+        enrichmentRepository.clearMangaSeriesCacheFor(updated)
+        enrichmentRepository.clearNovelSeriesCacheFor(live)
+        enrichmentRepository.clearNovelSeriesCacheFor(updated)
+        loadedAuxKeys.removeAll { it.startsWith("${updated.id}_") }
+        enrichedKeys.remove("id_${updated.id}")
+        activeSeriesFetchKey = null
+
+        repository.updateMedia(updated)
+        latestRoomItemCache[updated.id] = updated
+        updatePreviewEntity { updated }
+        loadRecommendationsAndReviews(updated, force = true)
+        maybeEnrich(updated, force = true)
+        withContext(Dispatchers.Main) { onDone() }
+    }
 }
 
 fun DetailViewModel.applyOnlineMetadataToLocalEntry(

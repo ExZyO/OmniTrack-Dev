@@ -497,6 +497,18 @@ fun DetailViewModel.updateCustomEntryDetails(updated: MediaItemEntity) {
             latestRoomItemCache[withTs.id] = withTs
         }
         updatePreviewEntity { withTs }
+        val totalChanged = prev != null && prev.totalProgress != withTs.totalProgress
+        if (totalChanged && withTs.id > 0L) {
+            val prefs = preferenceManager
+                ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
+            val shouldLock = (withTs.totalProgress ?: 0.0) > 0.0
+            PreferenceManager.cachedManualTotalProgressIds = if (shouldLock) {
+                PreferenceManager.cachedManualTotalProgressIds + withTs.id
+            } else {
+                PreferenceManager.cachedManualTotalProgressIds - withTs.id
+            }
+            prefs?.setManualTotalProgressLocked(withTs.id, shouldLock)
+        }
         val progressOrTitleChanged = prev == null ||
             prev.totalProgress != withTs.totalProgress ||
             prev.currentProgress != withTs.currentProgress ||
@@ -506,6 +518,9 @@ fun DetailViewModel.updateCustomEntryDetails(updated: MediaItemEntity) {
             refreshSiblingSeasonBridge()
             if (progressOrTitleChanged) {
                 SeriesContentMemoryCache.clearEpisodeCaches()
+                prev?.let { enrichmentRepository.clearMangaSeriesCacheFor(it) }
+                enrichmentRepository.clearMangaSeriesCacheFor(withTs)
+                prev?.let { enrichmentRepository.clearNovelSeriesCacheFor(it) }
                 enrichmentRepository.clearNovelSeriesCacheFor(withTs)
                 activeSeriesFetchKey = null
                 loadedAuxKeys.removeAll { it.startsWith("${withTs.id}_") }
