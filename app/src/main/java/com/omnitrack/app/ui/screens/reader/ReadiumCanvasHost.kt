@@ -1986,75 +1986,32 @@ fun ReadiumCanvasHost(
         )
     }
 
-    // Track position; first emission also flushes any queued controller
-    // target (bug #843 guard lives in the controller).
     LaunchedEffect(navigatorState) {
         val nav = navigatorState ?: return@LaunchedEffect
-        var lastScrollProg = Double.NaN
-        var lastChapterHref = ""
-        var lastProgrammaticNavMs = System.currentTimeMillis()
-        nav.currentLocator.collect { locator ->
-            locatorEmissions++
-            val wasFirst = !hasFirstLocator
-            hasFirstLocator = true
-            gestureFrameRef?.syncChildViews()
-            scrollEdgeRefreshTick++
-            controller.onLocator(locator)
-            val total = (locator.locations.totalProgression ?: 0.0).coerceIn(0.0, 1.0)
-            val withinChapter = (locator.locations.progression ?: 0.0).coerceIn(0.0, 1.0)
-            val hrefStr = locator.href.toString()
-            val nowMs = System.currentTimeMillis()
-            val chapterChanged = hrefStr != lastChapterHref
-            if (chapterChanged) {
-                // Drop outgoing chapter's cached edge flags immediately so a
-                // quick pull on the new chapter never reuses stale boundaries.
-                refs.jsAtTop = false
-                refs.jsAtBottom = false
+        collectReadiumLocatorUpdates(
+            nav = nav,
+            controller = controller,
+            refs = refs,
+            gestureFrameProvider = { gestureFrameRef },
+            normalizedChapterHrefsProvider = { normalizedChapterHrefsState.value },
+            edgeScrollDirProvider = { edgeScrollDir },
+            onLocatorEmitted = {
+                locatorEmissions++
+                hasFirstLocator = true
+            },
+            onScrollEdgeRefresh = { scrollEdgeRefreshTick++ },
+            onClearTappedHandles = { tappedHighlightHandles = null },
+            onContentScrolled = { onContentScrolledState.value() },
+            onUpdateProgress = { total, within ->
+                progression = total
+                chapterProgression = within
+            },
+            onUpdateChapterIndex = { chapterIndexState = it },
+            currentChapterIndexProvider = { chapterIndexState },
+            onLocatorChanged = { prog, chIdx, json ->
+                onLocatorChangedState.value(prog, chIdx, json)
             }
-            if (controller.landingRequest != null || wasFirst || chapterChanged) {
-                lastProgrammaticNavMs = nowMs
-            } else {
-                val frame = gestureFrameRef
-                val userRecentlyTouchedCanvas = frame != null &&
-                    (frame.isTouchingCanvas || (nowMs - frame.lastCanvasTouchMs) < 1500L)
-                val notProgrammatic =
-                    (nowMs - lastProgrammaticNavMs) > 350L &&
-                    (nowMs - controller.lastProgrammaticScrollMs) > 500L
-                if (!lastScrollProg.isNaN() &&
-                    kotlin.math.abs(withinChapter - lastScrollProg) > 0.002 &&
-                    notProgrammatic &&
-                    userRecentlyTouchedCanvas &&
-                    !controller.isDraggingSelectionHandle &&
-                    edgeScrollDir == 0
-                ) {
-                    // Catches DOM-only user scrolls / flings while ignoring
-                    // Chromium PopupWindow handle-drag auto-scroll and
-                    // same-chapter programmatic jumps / TTS / auto-scroll.
-                    tappedHighlightHandles = null
-                    onContentScrolledState.value()
-                }
-            }
-            lastScrollProg = withinChapter
-            lastChapterHref = hrefStr
-            refs.chapterProgression = withinChapter
-            progression = total.toFloat()
-            chapterProgression = withinChapter.toFloat()
-            refs.publication?.let { pub ->
-                // chapterIndexState (footer title + onLocatorChanged) is a
-                // session index; map the locator's readingOrder index back
-                // by href. Unmappable resources keep the previous index.
-                val sessionIndex = mapReadingOrderIndexToSessionIndex(
-                    normalizedChapterHrefsState.value,
-                    pub,
-                    matchReadingOrderIndex(pub, locator.href.toString()),
-                    controller.cachedReadingOrderHrefs
-                )
-                if (sessionIndex >= 0) chapterIndexState = sessionIndex
-            }
-            val locatorJson = runCatching { locator.toJSON().toString() }
-                .getOrNull().orEmpty()
-            onLocatorChangedState.value(total.toFloat(), chapterIndexState, locatorJson)
-        }
+        )
     }
 
     LaunchedEffect(
@@ -2071,33 +2028,17 @@ fun ReadiumCanvasHost(
         settings.overrideFontName
     ) {
         if (navigatorState == null || !hasFirstLocator) return@LaunchedEffect
-        delay(40L)
-        refreshJsScrollEdges(controller, refs)?.let { (st, sh, ih) ->
-            liveScrollTopPx = st
-            liveScrollHeightPx = sh
-            liveViewportHeightPx = ih
-        }
-        // Follow-up checks after fast flings / CSS font resizes settle: newer ticks cancel
-        // and restart this effect automatically.
-        delay(140L)
-        refreshJsScrollEdges(controller, refs)?.let { (st, sh, ih) ->
-            liveScrollTopPx = st
-            liveScrollHeightPx = sh
-            liveViewportHeightPx = ih
-        }
-        delay(220L)
-        refreshJsScrollEdges(controller, refs)?.let { (st, sh, ih) ->
-            liveScrollTopPx = st
-            liveScrollHeightPx = sh
-            liveViewportHeightPx = ih
-        }
+        runReadiumScrollEdgeRefreshes(
+            controller = controller,
+            refs = refs,
+            onMetrics = { st, sh, ih ->
+                liveScrollTopPx = st
+                liveScrollHeightPx = sh
+                liveViewportHeightPx = ih
+            }
+        )
     }
 
-    // Landing enforcement (scroll mode): a progression locator alone
-    // lands wherever the resource height was when Readium applied it;
-    // images/fonts loading afterwards shift the end. Re-scroll to the
-    // very top/bottom until scrollHeight is stable across checks and
-    // no images are pending (deadline 3s). User touch cancels.
     LaunchedEffect(navigatorState) {
         if (navigatorState == null) return@LaunchedEffect
         runReadiumLandingEnforcement(
@@ -2107,34 +2048,15 @@ fun ReadiumCanvasHost(
         )
     }
 
-    // Cover reveal: fade once a new locator has emitted since capture,
-    // the incoming document has content, and landing has settled.
-    // Hard 550ms cap: a fast/weird chapter can never leave the old
-    // page frozen on screen. The overlay Image has no pointer input,
-    // so touches pass through to the canvas (and touch-down dismisses).
     LaunchedEffect(coverBitmap) {
         if (coverBitmap == null) return@LaunchedEffect
-        val emissionsAtCapture = coverEmissionsAtCapture
-        val deadline = System.currentTimeMillis() + 260L
-        while (isActive && System.currentTimeMillis() < deadline) {
-            val painted = locatorEmissions > emissionsAtCapture &&
-                controller.landingRequest == null
-            if (painted) {
-                val ready = controller.evaluateJs(
-                    "(function(){var el=document.scrollingElement||" +
-                    "document.documentElement;" +
-                    "return (document.readyState!=='loading'&&" +
-                    "el.scrollHeight>0)?'ready':'wait';})()"
-                )?.contains("ready") == true
-                if (ready) break
-            }
-            delay(35L)
-        }
-        // One frame for the revealed WebView to composite under us.
-        delay(30L)
-        coverFading = true
-        delay(100L)
-        dismissCover()
+        runReadiumCoverReveal(
+            controller = controller,
+            emissionsAtCapture = coverEmissionsAtCapture,
+            locatorEmissionsProvider = { locatorEmissions },
+            onStartFade = { coverFading = true },
+            onDismiss = ::dismissCover
+        )
     }
 
     // Live preferences for font/margin/theme. Scroll mode is deliberately

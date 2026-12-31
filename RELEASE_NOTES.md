@@ -4,6 +4,9 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Publisher-Mode Reading Canvas Dropped Safely Below 75% (Zero App Hotspots Left):**
+  - Moved the final position-tracking, scroll-edge refresh, and chapter-cover reveal helpers out of the **Publisher-Mode Reading Canvas** (was 81.2% in b608) so **every single screen and routine** in both debug and release builds sits safely under 75% of Android's optimization limit.
+
 - **Final Reader Optimization Cleanup (All Screens Below Android's Limit):**
   - Grouped settings passed inside the main **Reader** and **Reader Controls** views into compact bundles and split canvas, bottom bars, and overlays into focused helpers so the last two debug-build hotspots drop safely below 75% of Android's optimization limit (keeping every reading feature identical).
 
@@ -539,6 +542,9 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Final `ReadiumCanvasHost` Trim (`ReadiumCanvasHost`, `ReadiumCanvasEffects`):**
+  - Extracted `collectReadiumLocatorUpdates`, `runReadiumScrollEdgeRefreshes`, and `runReadiumCoverReveal` into `ReadiumCanvasEffects.kt`, dropping `ReadiumCanvasHost` from 13,311 code units (81.2% in `b608`) well below the 12,288 (75%) ceiling so both debug and release APKs reach 0 app methods >= 75%.
 
 - **Parameter-Bundle Refactor for `OmniReaderScreen` & `OmniReaderLoadedContent` (`OmniReaderContentParams`, `OmniReaderLoadedContent`, `OmniReaderScreen`):**
   - Replaced 136 flat parameters on `OmniReaderLoadedContent` with 4 cohesive holder classes (`OmniReaderSessionData`, `OmniReaderCanvasControls`, `OmniReaderTtsAndDeps`, `OmniReaderReadiumBridgeParams`) plus direct `OmniReaderOverlayUiState`, removing Compose debug dirty-bitmask bloat from both `OmniReaderScreen` (was 86.7% in `b606`) and `OmniReaderLoadedContent` (was 92.0% in `b606`).

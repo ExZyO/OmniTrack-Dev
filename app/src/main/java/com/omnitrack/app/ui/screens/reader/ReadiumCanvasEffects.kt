@@ -25,6 +25,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.json.JSONTokener
+import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.shared.ExperimentalReadiumApi
+import kotlin.math.abs
 
 internal fun captureReadiumCoverBitmap(
     frame: ReadiumGestureFrameLayout?
@@ -551,4 +554,117 @@ internal fun bindReadiumGestureFrameCallbacks(
             }
         }
     }
+}
+
+@OptIn(ExperimentalReadiumApi::class)
+internal suspend fun collectReadiumLocatorUpdates(
+    nav: EpubNavigatorFragment,
+    controller: ReadiumReaderController,
+    refs: ReadiumHostRefs,
+    gestureFrameProvider: () -> ReadiumGestureFrameLayout?,
+    normalizedChapterHrefsProvider: () -> List<String>,
+    edgeScrollDirProvider: () -> Int,
+    onLocatorEmitted: () -> Unit,
+    onScrollEdgeRefresh: () -> Unit,
+    onClearTappedHandles: () -> Unit,
+    onContentScrolled: () -> Unit,
+    onUpdateProgress: (total: Float, withinChapter: Float) -> Unit,
+    onUpdateChapterIndex: (Int) -> Unit,
+    currentChapterIndexProvider: () -> Int,
+    onLocatorChanged: (progression: Float, chapterIndex: Int, locatorJson: String) -> Unit
+) {
+    var hasFirst = false
+    var lastScrollProg = Double.NaN
+    var lastChapterHref = ""
+    var lastProgrammaticNavMs = System.currentTimeMillis()
+    nav.currentLocator.collect { locator ->
+        val wasFirst = !hasFirst
+        hasFirst = true
+        onLocatorEmitted()
+        gestureFrameProvider()?.syncChildViews()
+        onScrollEdgeRefresh()
+        controller.onLocator(locator)
+        val total = (locator.locations.totalProgression ?: 0.0).coerceIn(0.0, 1.0)
+        val withinChapter = (locator.locations.progression ?: 0.0).coerceIn(0.0, 1.0)
+        val hrefStr = locator.href.toString()
+        val nowMs = System.currentTimeMillis()
+        val chapterChanged = hrefStr != lastChapterHref
+        if (chapterChanged) {
+            refs.jsAtTop = false
+            refs.jsAtBottom = false
+        }
+        if (controller.landingRequest != null || wasFirst || chapterChanged) {
+            lastProgrammaticNavMs = nowMs
+        } else {
+            val frame = gestureFrameProvider()
+            val userRecentlyTouchedCanvas = frame != null &&
+                (frame.isTouchingCanvas || (nowMs - frame.lastCanvasTouchMs) < 1500L)
+            val notProgrammatic =
+                (nowMs - lastProgrammaticNavMs) > 350L &&
+                (nowMs - controller.lastProgrammaticScrollMs) > 500L
+            if (!lastScrollProg.isNaN() &&
+                abs(withinChapter - lastScrollProg) > 0.002 &&
+                notProgrammatic &&
+                userRecentlyTouchedCanvas &&
+                !controller.isDraggingSelectionHandle &&
+                edgeScrollDirProvider() == 0
+            ) {
+                onClearTappedHandles()
+                onContentScrolled()
+            }
+        }
+        lastScrollProg = withinChapter
+        lastChapterHref = hrefStr
+        refs.chapterProgression = withinChapter
+        onUpdateProgress(total.toFloat(), withinChapter.toFloat())
+        refs.publication?.let { pub ->
+            val sessionIndex = mapReadingOrderIndexToSessionIndex(
+                normalizedChapterHrefsProvider(),
+                pub,
+                matchReadingOrderIndex(pub, locator.href.toString()),
+                controller.cachedReadingOrderHrefs
+            )
+            if (sessionIndex >= 0) onUpdateChapterIndex(sessionIndex)
+        }
+        val locatorJson = runCatching { locator.toJSON().toString() }.getOrNull().orEmpty()
+        onLocatorChanged(total.toFloat(), currentChapterIndexProvider(), locatorJson)
+    }
+}
+
+internal suspend fun runReadiumScrollEdgeRefreshes(
+    controller: ReadiumReaderController,
+    refs: ReadiumHostRefs,
+    onMetrics: (scrollTopPx: Double, scrollHeightPx: Double, viewportHeightPx: Double) -> Unit
+) {
+    for (waitMs in longArrayOf(40L, 140L, 220L)) {
+        delay(waitMs)
+        refreshJsScrollEdges(controller, refs)?.let { (st, sh, ih) ->
+            onMetrics(st, sh, ih)
+        }
+    }
+}
+
+internal suspend fun runReadiumCoverReveal(
+    controller: ReadiumReaderController,
+    emissionsAtCapture: Int,
+    locatorEmissionsProvider: () -> Int,
+    onStartFade: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val deadline = System.currentTimeMillis() + 260L
+    while (coroutineContext.isActive && System.currentTimeMillis() < deadline) {
+        val painted = locatorEmissionsProvider() > emissionsAtCapture && controller.landingRequest == null
+        if (painted) {
+            val ready = controller.evaluateJs(
+                "(function(){var el=document.scrollingElement||document.documentElement;" +
+                    "return (document.readyState!=='loading'&&el.scrollHeight>0)?'ready':'wait';})()"
+            )?.contains("ready") == true
+            if (ready) break
+        }
+        delay(35L)
+    }
+    delay(30L)
+    onStartFade()
+    delay(100L)
+    onDismiss()
 }
