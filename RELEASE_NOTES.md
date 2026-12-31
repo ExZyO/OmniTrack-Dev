@@ -4,6 +4,9 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Final Reader Optimization Cleanup (All Screens Below Android's Limit):**
+  - Grouped settings passed inside the main **Reader** and **Reader Controls** views into compact bundles and split canvas, bottom bars, and overlays into focused helpers so the last two debug-build hotspots drop safely below 75% of Android's optimization limit (keeping every reading feature identical).
+
 - **Shared TMDb & OMDb Requests + Faster Cancel When Leaving Unfinished Book Indexing:**
   - **Stops Duplicate TMDb & OMDb Requests:** When multiple cards or screens look up the same title's images, ratings, details, IDs, or collection simultaneously, they now share a single live request instead of hitting the server multiple times.
   - **Immediate Stop on Background Book Search Indexing:** Closing a book before its background search index finishes now stops indexing immediately and cleans up temporary files cleanly instead of continuing work in the background.
@@ -536,6 +539,10 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Parameter-Bundle Refactor for `OmniReaderScreen` & `OmniReaderLoadedContent` (`OmniReaderContentParams`, `OmniReaderLoadedContent`, `OmniReaderScreen`):**
+  - Replaced 136 flat parameters on `OmniReaderLoadedContent` with 4 cohesive holder classes (`OmniReaderSessionData`, `OmniReaderCanvasControls`, `OmniReaderTtsAndDeps`, `OmniReaderReadiumBridgeParams`) plus direct `OmniReaderOverlayUiState`, removing Compose debug dirty-bitmask bloat from both `OmniReaderScreen` (was 86.7% in `b606`) and `OmniReaderLoadedContent` (was 92.0% in `b606`).
+  - Split `OmniReaderLoadedContent` into `OmniReaderLoadedCanvasArea`, `OmniReaderLoadedChromeArea`, and `OmniReaderLoadedOverlaysArea` with zero behavior change.
 
 - **TMDb/OMDb In-Flight Coalescing & Cancellable Book Search Indexing (`InFlightCoalescer`, `EnrichmentRepository`, `EnrichmentRepositoryClearartAndRatings`, `EnrichmentRepositoryRatingsAndTmdbDetails`, `BookTextMmapStore`, `BookSearchIndexStore`, `EpubBookSession`, `ReaderSideEffectsHost`, `InFlightCoalescerTest`, `BookIndexCancellationTest`):**
   - Added `InFlightCoalescer<T>` (thread-safe `ConcurrentHashMap<String, CompletableDeferred<T>>` with immediate cleanup in `finally`) and wired it into `fetchTmdbImages`, `fetchTmdbImdbIdImpl`, `searchTmdbForAnimeImpl`, `fetchTmdbVote`, `fetchTmdbDetails`, `fetchTmdbCollectionImpl`, and `fetchOmdbRatings`.

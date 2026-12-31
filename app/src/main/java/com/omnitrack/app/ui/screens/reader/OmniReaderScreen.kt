@@ -721,299 +721,238 @@ fun OmniReaderScreen(
 
             session != null && currentChapter != null -> {
                 OmniReaderLoadedContent(
-                    context = context,
-                    scope = scope,
-                    epubUri = activeEpubUri,
-                    mediaId = mediaId,
-                    mediaItem = mediaItem,
-                    bookRuleKey = bookRuleKey,
-                    activeSession = session!!,
-                    activeChapter = currentChapter!!,
-                    currentChapterIndex = currentChapterIndex,
-                    currentChapterProvider = { currentChapter },
-                    currentChapterIndexProvider = { currentChapterIndex },
-                    bookIndex = bookIndex,
-                    indexProgress = indexProgress,
-                    overallProgressFraction = overallProgressFraction,
-                    liveReaderSettings = liveReaderSettings,
-                    onUpdateLiveSettings = { liveReaderSettings = it },
-                    canvasTextColor = canvasTextColor,
-                    effectiveCanvasBg = effectiveCanvasBg,
-                    bodyFontFamily = bodyFontFamily,
-                    fontRegistry = fontRegistry,
-                    compiledReplaceRules = compiledReplaceRules,
-                    compiledTtsFilters = compiledTtsFilters,
-                    ttsFilterRules = ttsFilterRules,
-                    currentChapterHighlights = currentChapterHighlights,
-                    bookWideHighlights = bookWideHighlights,
-                    bookmarks = bookmarks,
-                    highlights = highlights,
-                    sessions = sessions,
-                    totalWordsReadAllBooks = totalWordsReadAllBooks,
-                    illustrations = illustrations,
-                    positionHistory = positionHistory,
-                    searchHistory = searchHistory,
-                    isCurrentPositionBookmarked = isCurrentPositionBookmarked,
-                    listState = listState,
-                    selectionRegistry = selectionRegistry,
-                    activeSelection = ui.activeSelection,
-                    onActiveSelectionChange = { ui.activeSelection = it },
-                    hideSelectionToolbar = ui.isDraggingSelectionHandle || ui.isLongPressDraggingSelection,
-                    onLongPressDragStateChange = { dragging, rootPos ->
-                        ui.isLongPressDraggingSelection = dragging
-                        ui.longPressDragRootPos = rootPos
-                    },
-                    onDraggingSelectionHandleChange = { ui.isDraggingSelectionHandle = it },
-                    activeNotePopup = ui.activeNotePopup,
-                    onActiveNotePopupChange = { ui.activeNotePopup = it },
-                    editingNoteHighlight = ui.editingNoteHighlight,
-                    onEditingNoteHighlightChange = { ui.editingNoteHighlight = it },
-                    activeFootnotePopup = ui.activeFootnotePopup,
-                    onActiveFootnotePopupChange = { ui.activeFootnotePopup = it },
-                    showPositionHistoryPopup = ui.showPositionHistoryPopup,
-                    onShowPositionHistoryPopupChange = { ui.showPositionHistoryPopup = it },
-                    showOverlay = ui.showOverlay,
-                    onShowOverlayChange = { ui.showOverlay = it },
-                    showTopOverflowMenu = ui.showTopOverflowMenu,
-                    onShowTopOverflowMenuChange = { ui.showTopOverflowMenu = it },
-                    showBookInfo = ui.showBookInfo,
-                    onShowBookInfoChange = { ui.showBookInfo = it },
-                    navOverlayInitialTab = ui.navOverlayInitialTab,
-                    onNavOverlayInitialTabChange = { ui.navOverlayInitialTab = it },
-                    showSearch = ui.showSearch,
-                    onShowSearchChange = { ui.showSearch = it },
-                    searchInitialQuery = ui.searchInitialQuery,
-                    onSearchInitialQueryChange = { ui.searchInitialQuery = it },
-                    showNameReplacement = ui.showNameReplacement,
-                    onShowNameReplacementChange = { ui.showNameReplacement = it },
-                    showTypographySheet = ui.showTypographySheet,
-                    onShowTypographySheetChange = { ui.showTypographySheet = it },
-                    showAutoScrollSheet = ui.showAutoScrollSheet,
-                    onShowAutoScrollSheetChange = { ui.showAutoScrollSheet = it },
-                    isAutoScrolling = ui.isAutoScrolling,
-                    onIsAutoScrollingChange = { ui.isAutoScrolling = it },
-                    showRsvpOverlay = ui.showRsvpOverlay,
-                    onShowRsvpOverlayChange = { ui.showRsvpOverlay = it },
-                    rollingBlindFraction = ui.rollingBlindFraction,
-                    viewerIllustrationPath = ui.viewerIllustrationPath,
-                    onViewerIllustrationPathChange = { ui.viewerIllustrationPath = it },
-                    viewerNoteImagePath = ui.viewerNoteImagePath,
-                    onViewerNoteImagePathChange = { ui.viewerNoteImagePath = it },
-                    activeJumpSession = ui.activeJumpSession,
-                    activeJumpSessionProvider = { ui.activeJumpSession },
-                    onActiveJumpSessionChange = { ui.activeJumpSession = it },
-                    activeJumpJobProvider = { ui.activeJumpJob },
-                    onActiveJumpJobChange = { ui.activeJumpJob = it },
-                    chapterSearchHitsCache = chapterSearchHitsCache,
-                    flashJumpBlock = ui.flashJumpBlock,
-                    onFlashJumpBlock = { ui.flashJumpBlock = it },
-                    pinchHudFontSize = ui.pinchHudFontSize,
-                    onPinchHudFontSizeChange = { ui.pinchHudFontSize = it },
-                    swipeOffsetX = swipeOffsetX,
-                    swipeAlpha = swipeAlpha,
-                    chapterSwitchNestedScroll = chapterSwitchNestedScroll,
-                    onCanvasBoundsChanged = { topY, hPx ->
-                        canvasRootTopY = topY
-                        canvasHeightPx = hPx
-                    },
-                    onGestureStartedAtEdges = { atTop, atBottom ->
-                        gestureStartedAtTop = atTop
-                        gestureStartedAtBottom = atBottom
-                        boundaryPullRef.value = 0f
-                        boundaryPullRef.didHaptic = false
-                    },
-                    lastChapterSwitchMsProvider = { lastChapterSwitchMs },
-                    onLastChapterSwitchMsChange = { lastChapterSwitchMs = it },
-                    onLoadedChapter = { chIdx, loaded, destBlk ->
-                        val safeDest = destBlk.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
-                        continuousResetNonce++
-                        continuousLeadingOffset = 0
-                        currentChapterIndex = chIdx
-                        currentChapter = loaded
-                        pendingScrollToBottom = false
-                        if (liveReaderSettings.continuousChapterScroll && !readiumEnabled) {
-                            pendingBlockScrollIndex = safeDest
-                            pendingBlockScrollOffset = if (safeDest > 0) centeredScrollOffsetForList(listState) else 0
-                            scrollTriggerNonce++
-                        } else {
-                            listState.requestScrollToItem(safeDest, 0)
-                            pendingBlockScrollIndex = -1
-                            pendingBlockScrollOffset = 0
-                        }
-                    },
-                    onPromoteContinuousChapter = { loaded, rawItemIdx, scrollOffsetPx ->
-                        // Never allow a silent continuous-scroll promotion to cancel or overwrite
-                        // an in-flight programmatic chapter/TOC/annotation jump!
-                        if (pendingBlockScrollIndex >= 0) return@OmniReaderLoadedContent
-                        // rawItemIdx < 0 means silent in-window chapter update during continuous scroll
-                        // — NEVER call requestScrollToItem so 120Hz fling velocity continues uninterrupted!
-                        if (rawItemIdx >= 0) {
-                            listState.requestScrollToItem(rawItemIdx.coerceAtLeast(0), scrollOffsetPx.coerceAtLeast(0))
-                        }
-                        currentChapterIndex = loaded.chapterIndex
-                        currentChapter = loaded
-                        sessionWordsVisited += loaded.wordCount
-                    },
-                    continuousLeadingOffset = continuousLeadingOffset,
-                    onContinuousLeadingOffsetChange = { continuousLeadingOffset = it },
-                    continuousResetNonce = continuousResetNonce,
-                    hasPendingJumpScroll = pendingBlockScrollIndex >= 0,
-                    onScrubTargetChapterLoaded = { targetCh, targetBlk, loaded ->
-                        continuousResetNonce++
-                        continuousLeadingOffset = 0
-                        currentChapterIndex = targetCh
-                        currentChapter = loaded
-                        pendingScrollToBottom = false
-                        pendingBlockScrollIndex = targetBlk
-                        pendingBlockScrollOffset = if (targetBlk > 0) centeredScrollOffsetForList(listState) else 0
-                        scrollTriggerNonce++
-                    },
-                    onNavigateToChapter = { targetIdx, blkIdx, offPx, toBottom ->
-                        navigateToChapter(targetIdx, blkIdx, offPx, toBottom)
-                    },
-                    onNavigateToTocNode = { node -> navigateToTocNode(node) },
-                    onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, offPx, locJson, isBm, onRepair ->
-                        jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, offPx, locJson, isBm, onRepair)
-                    },
-                    onRecordCurrentPositionInHistory = { recordCurrentPositionInHistory() },
-                    onLinkClick = { href, label, anchor ->
-                        handleNativeLinkClick(
-                            context, scope, session, currentChapterIndex,
-                            href, label, anchor,
-                            { recordCurrentPositionInHistory() },
-                            { ch, blk -> navigateToChapter(ch, blk) },
-                            { ui.activeFootnotePopup = it }
-                        )
-                    },
-                    onLinkClickInChapter = { fromChIdx, href, label, anchor ->
-                        handleNativeLinkClick(
-                            context, scope, session, fromChIdx,
-                            href, label, anchor,
-                            { recordCurrentPositionInHistory() },
-                            { ch, blk -> navigateToChapter(ch, blk) },
-                            { ui.activeFootnotePopup = it }
-                        )
-                    },
-                    onToggleBookmark = {
-                        if (readiumEnabled) {
-                            readiumState.toggleBookmark(
-                                context, scope, repository, mediaId,
-                                bookmarks, session, currentChapter
-                            )
-                        } else {
-                            toggleNativeBookmarkAtCurrentPosition(
-                                context, scope, repository, activeEpubUri, mediaId,
-                                currentChapter, currentChapterIndex, listState,
-                                overallProgressFraction, bookmarks,
-                                continuousLeadingOffset = continuousLeadingOffset
-                            )
-                        }
-                    },
-                    onOpenDetails = onOpenDetails,
-                    onOpenReaderSettings = onOpenReaderSettings,
-                    onOpenBackupImport = onOpenBackupImport,
-                    externalHudNotice = externalHudNotice,
-                    isReaderPositionSettled = !isLoading && (!readiumEnabled || (readiumState.locatorEmitted && readiumState.pendingAudiobookReadiumSync == null)),
-                    onPickCustomFontFolder = { customFontFolderLauncher.launch(null) },
-                    onBack = onBack,
-                    ttsController = ttsController,
-                    ttsState = ttsState,
-                    showTtsControls = ui.showTtsControls,
-                    onShowTtsControlsChange = { ui.showTtsControls = it },
-                    isTtsScreenLocked = ui.isTtsScreenLocked,
-                    onIsTtsScreenLockedChange = { ui.isTtsScreenLocked = it },
-                    isTtsFingerScrubbing = ui.isTtsFingerScrubbing,
-                    onIsTtsFingerScrubbingChange = { ui.isTtsFingerScrubbing = it },
-                    onTtsScrubEdgePosChange = { ui.ttsScrubEdgeRootPos = it },
-                    showTtsVoicePicker = ui.showTtsVoicePicker,
-                    onShowTtsVoicePickerChange = { ui.showTtsVoicePicker = it },
-                    showTtsOptions = ui.showTtsOptions,
-                    onShowTtsOptionsChange = { ui.showTtsOptions = it },
-                    showTtsCharFilters = ui.showTtsCharFilters,
-                    onShowTtsCharFiltersChange = { ui.showTtsCharFilters = it },
-                    showTtsConfirmDialog = ui.showTtsConfirmDialog,
-                    onShowTtsConfirmDialogChange = { ui.showTtsConfirmDialog = it },
-                    prefManager = prefManager,
-                    repository = repository,
-                    haptic = haptic,
-                    densityLocal = densityLocal,
-                    readiumEnabled = readiumEnabled,
-                    showReadiumSwitch = readiumState.looksLikeEpub,
-                    readiumController = readiumState.controller,
-                    readiumInitialLocatorJson = readiumState.initialLocatorJson,
-                    onReadiumLocatorChanged = { prog, chIdx, json ->
-                        readiumState.onLocatorChanged(
-                            prog, chIdx, json, currentChapterIndex
-                        ) { currentChapterIndex = it }
-                    },
-                    onReadiumLiveChapterProgressionChanged = { liveProg ->
-                        readiumState.onLiveChapterProgression(liveProg)
-                    },
-                    onToggleReadiumEngine = { enabled ->
-                        val updatedSettings = liveReaderSettings.copy(useReadiumBetaEngine = enabled)
-                        readiumState.setEngineEnabled(
-                            enabled = enabled,
-                            wasReadium = readiumEnabled,
-                            scope = scope,
-                            repository = repository,
-                            session = session,
-                            currentChapter = currentChapter,
-                            compiledReplaceRules = compiledReplaceRules,
-                            nativeChapter = currentChapterIndex,
-                            nativeBlock = (listState.firstVisibleItemIndex - continuousLeadingOffset).coerceAtLeast(0),
-                            nativeOffset = listState.firstVisibleItemScrollOffset,
-                            nativeProgress = overallProgressFraction,
-                            onClearSelection = { ui.activeSelection = null },
-                            onStopAutoScroll = { ui.isAutoScrolling = false },
-                            onLoadNativeChapter = { chIdx, blkIdx -> loadNativeChapterAt(chIdx, blkIdx) },
-                            onCommitEngineSettings = {
-                                liveReaderSettings = updatedSettings
-                                scope.launch { prefManager.setReaderThemeSettings(updatedSettings) }
+                    data = OmniReaderSessionData(
+                        context = context,
+                        scope = scope,
+                        epubUri = activeEpubUri,
+                        mediaId = mediaId,
+                        mediaItem = mediaItem,
+                        bookRuleKey = bookRuleKey,
+                        activeSession = session!!,
+                        activeChapter = currentChapter!!,
+                        currentChapterIndex = currentChapterIndex,
+                        currentChapterProvider = { currentChapter },
+                        currentChapterIndexProvider = { currentChapterIndex },
+                        bookIndex = bookIndex,
+                        indexProgress = indexProgress,
+                        overallProgressFraction = overallProgressFraction,
+                        liveReaderSettings = liveReaderSettings,
+                        onUpdateLiveSettings = { liveReaderSettings = it },
+                        canvasTextColor = canvasTextColor,
+                        effectiveCanvasBg = effectiveCanvasBg,
+                        bodyFontFamily = bodyFontFamily,
+                        fontRegistry = fontRegistry,
+                        compiledReplaceRules = compiledReplaceRules,
+                        compiledTtsFilters = compiledTtsFilters,
+                        ttsFilterRules = ttsFilterRules,
+                        currentChapterHighlights = currentChapterHighlights,
+                        bookWideHighlights = bookWideHighlights,
+                        bookmarks = bookmarks,
+                        highlights = highlights,
+                        sessions = sessions,
+                        totalWordsReadAllBooks = totalWordsReadAllBooks,
+                        illustrations = illustrations,
+                        positionHistory = positionHistory,
+                        searchHistory = searchHistory,
+                        isCurrentPositionBookmarked = isCurrentPositionBookmarked,
+                        externalHudNotice = externalHudNotice,
+                        isReaderPositionSettled = !isLoading && (!readiumEnabled || (readiumState.locatorEmitted && readiumState.pendingAudiobookReadiumSync == null))
+                    ),
+                    canvas = OmniReaderCanvasControls(
+                        listState = listState,
+                        selectionRegistry = selectionRegistry,
+                        chapterSearchHitsCache = chapterSearchHitsCache,
+                        swipeOffsetX = swipeOffsetX,
+                        swipeAlpha = swipeAlpha,
+                        chapterSwitchNestedScroll = chapterSwitchNestedScroll,
+                        onCanvasBoundsChanged = { topY, hPx ->
+                            canvasRootTopY = topY
+                            canvasHeightPx = hPx
+                        },
+                        onGestureStartedAtEdges = { atTop, atBottom ->
+                            gestureStartedAtTop = atTop
+                            gestureStartedAtBottom = atBottom
+                            boundaryPullRef.value = 0f
+                            boundaryPullRef.didHaptic = false
+                        },
+                        lastChapterSwitchMsProvider = { lastChapterSwitchMs },
+                        onLastChapterSwitchMsChange = { lastChapterSwitchMs = it },
+                        onLoadedChapter = { chIdx, loaded, destBlk ->
+                            val safeDest = destBlk.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+                            continuousResetNonce++
+                            continuousLeadingOffset = 0
+                            currentChapterIndex = chIdx
+                            currentChapter = loaded
+                            pendingScrollToBottom = false
+                            if (liveReaderSettings.continuousChapterScroll && !readiumEnabled) {
+                                pendingBlockScrollIndex = safeDest
+                                pendingBlockScrollOffset = if (safeDest > 0) centeredScrollOffsetForList(listState) else 0
+                                scrollTriggerNonce++
+                            } else {
+                                listState.requestScrollToItem(safeDest, 0)
+                                pendingBlockScrollIndex = -1
+                                pendingBlockScrollOffset = 0
                             }
-                        )
-                    },
-                    onReadiumFallbackToNative = {
-                        readiumState.fallbackToNative(
-                            scope, repository,
-                            { ui.activeSelection = null },
-                            { ui.isAutoScrolling = false },
-                            { loadNativeChapterAt(it) }
-                        )
-                    },
-                    onOpenReadiumIllustrationHref = { href ->
-                        readiumState.openIllustrationHref(
-                            context, scope, href, illustrations, session
-                        ) { ui.viewerIllustrationPath = it }
-                    },
-                    readiumChapterIndex = readiumState.chapterIndex,
-                    readiumChapterProgression = {
-                        readiumState.liveChapterProgression.takeIf { it.isFinite() && it > 0.0 }
-                            ?: readiumState.controller.chapterProgression
-                    },
-                    onReadiumFootnoteHref = { href, label ->
-                        readiumState.handleFootnoteHref(
-                            context, scope, session, href, label,
-                            { currentChapterIndex },
-                            { recordCurrentPositionInHistory() },
-                            { ui.activeSelection = null },
-                            { currentChapterIndex = it },
-                            { currentChapter = it },
-                            { ui.activeFootnotePopup = it }
-                        )
-                    },
-                    onRestoreHistoryEntry = { entry ->
-                        val restored = entry.locatorJson
-                            ?.takeIf { it.isNotBlank() && readiumEnabled }
-                            ?.let { readiumState.controller.goLocatorJson(it) } == true
-                        if (!restored) {
-                            navigateToChapter(
-                                entry.chapterIndex, entry.blockIndex,
-                                entry.scrollOffsetPx, false)
-                        } else {
-                            currentChapterIndex = entry.chapterIndex
-                            readiumState.chapterIndex = entry.chapterIndex
+                        },
+                        onPromoteContinuousChapter = { loaded, rawItemIdx, scrollOffsetPx ->
+                            if (pendingBlockScrollIndex >= 0) return@OmniReaderCanvasControls
+                            if (rawItemIdx >= 0) {
+                                listState.requestScrollToItem(rawItemIdx.coerceAtLeast(0), scrollOffsetPx.coerceAtLeast(0))
+                            }
+                            currentChapterIndex = loaded.chapterIndex
+                            currentChapter = loaded
+                            sessionWordsVisited += loaded.wordCount
+                        },
+                        continuousLeadingOffset = continuousLeadingOffset,
+                        onContinuousLeadingOffsetChange = { continuousLeadingOffset = it },
+                        continuousResetNonce = continuousResetNonce,
+                        hasPendingJumpScroll = pendingBlockScrollIndex >= 0,
+                        onScrubTargetChapterLoaded = { targetCh, targetBlk, loaded ->
+                            continuousResetNonce++
+                            continuousLeadingOffset = 0
+                            currentChapterIndex = targetCh
+                            currentChapter = loaded
+                            pendingScrollToBottom = false
+                            pendingBlockScrollIndex = targetBlk
+                            pendingBlockScrollOffset = if (targetBlk > 0) centeredScrollOffsetForList(listState) else 0
+                            scrollTriggerNonce++
+                        },
+                        onNavigateToChapter = { targetIdx, blkIdx, offPx, toBottom ->
+                            navigateToChapter(targetIdx, blkIdx, offPx, toBottom)
+                        },
+                        onNavigateToTocNode = { node -> navigateToTocNode(node) },
+                        onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, offPx, locJson, isBm, onRepair ->
+                            jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, offPx, locJson, isBm, onRepair)
+                        },
+                        onRecordCurrentPositionInHistory = { recordCurrentPositionInHistory() },
+                        onLinkClick = { href, label, anchor ->
+                            handleNativeLinkClick(
+                                context, scope, session, currentChapterIndex,
+                                href, label, anchor,
+                                { recordCurrentPositionInHistory() },
+                                { ch, blk -> navigateToChapter(ch, blk) },
+                                { ui.activeFootnotePopup = it }
+                            )
+                        },
+                        onLinkClickInChapter = { fromChIdx, href, label, anchor ->
+                            handleNativeLinkClick(
+                                context, scope, session, fromChIdx,
+                                href, label, anchor,
+                                { recordCurrentPositionInHistory() },
+                                { ch, blk -> navigateToChapter(ch, blk) },
+                                { ui.activeFootnotePopup = it }
+                            )
+                        },
+                        onToggleBookmark = {
+                            if (readiumEnabled) {
+                                readiumState.toggleBookmark(
+                                    context, scope, repository, mediaId,
+                                    bookmarks, session, currentChapter
+                                )
+                            } else {
+                                toggleNativeBookmarkAtCurrentPosition(
+                                    context, scope, repository, activeEpubUri, mediaId,
+                                    currentChapter, currentChapterIndex, listState,
+                                    overallProgressFraction, bookmarks,
+                                    continuousLeadingOffset = continuousLeadingOffset
+                                )
+                            }
+                        },
+                        onOpenDetails = onOpenDetails,
+                        onOpenReaderSettings = onOpenReaderSettings,
+                        onOpenBackupImport = onOpenBackupImport,
+                        onPickCustomFontFolder = { customFontFolderLauncher.launch(null) },
+                        onBack = onBack
+                    ),
+                    ui = ui,
+                    deps = OmniReaderTtsAndDeps(
+                        ttsController = ttsController,
+                        ttsState = ttsState,
+                        prefManager = prefManager,
+                        repository = repository,
+                        haptic = haptic,
+                        densityLocal = densityLocal
+                    ),
+                    readium = OmniReaderReadiumBridgeParams(
+                        readiumEnabled = readiumEnabled,
+                        showReadiumSwitch = readiumState.looksLikeEpub,
+                        readiumController = readiumState.controller,
+                        readiumInitialLocatorJson = readiumState.initialLocatorJson,
+                        onReadiumLocatorChanged = { prog, chIdx, json ->
+                            readiumState.onLocatorChanged(
+                                prog, chIdx, json, currentChapterIndex
+                            ) { currentChapterIndex = it }
+                        },
+                        onReadiumLiveChapterProgressionChanged = { liveProg ->
+                            readiumState.onLiveChapterProgression(liveProg)
+                        },
+                        onToggleReadiumEngine = { enabled ->
+                            val updatedSettings = liveReaderSettings.copy(useReadiumBetaEngine = enabled)
+                            readiumState.setEngineEnabled(
+                                enabled = enabled,
+                                wasReadium = readiumEnabled,
+                                scope = scope,
+                                repository = repository,
+                                session = session,
+                                currentChapter = currentChapter,
+                                compiledReplaceRules = compiledReplaceRules,
+                                nativeChapter = currentChapterIndex,
+                                nativeBlock = (listState.firstVisibleItemIndex - continuousLeadingOffset).coerceAtLeast(0),
+                                nativeOffset = listState.firstVisibleItemScrollOffset,
+                                nativeProgress = overallProgressFraction,
+                                onClearSelection = { ui.activeSelection = null },
+                                onStopAutoScroll = { ui.isAutoScrolling = false },
+                                onLoadNativeChapter = { chIdx, blkIdx -> loadNativeChapterAt(chIdx, blkIdx) },
+                                onCommitEngineSettings = {
+                                    liveReaderSettings = updatedSettings
+                                    scope.launch { prefManager.setReaderThemeSettings(updatedSettings) }
+                                }
+                            )
+                        },
+                        onReadiumFallbackToNative = {
+                            readiumState.fallbackToNative(
+                                scope, repository,
+                                { ui.activeSelection = null },
+                                { ui.isAutoScrolling = false },
+                                { loadNativeChapterAt(it) }
+                            )
+                        },
+                        onOpenReadiumIllustrationHref = { href ->
+                            readiumState.openIllustrationHref(
+                                context, scope, href, illustrations, session
+                            ) { ui.viewerIllustrationPath = it }
+                        },
+                        readiumChapterIndex = readiumState.chapterIndex,
+                        readiumChapterProgression = {
+                            readiumState.liveChapterProgression.takeIf { it.isFinite() && it > 0.0 }
+                                ?: readiumState.controller.chapterProgression
+                        },
+                        onReadiumFootnoteHref = { href, label ->
+                            readiumState.handleFootnoteHref(
+                                context, scope, session, href, label,
+                                { currentChapterIndex },
+                                { recordCurrentPositionInHistory() },
+                                { ui.activeSelection = null },
+                                { currentChapterIndex = it },
+                                { currentChapter = it },
+                                { ui.activeFootnotePopup = it }
+                            )
+                        },
+                        onRestoreHistoryEntry = { entry ->
+                            val restored = entry.locatorJson
+                                ?.takeIf { it.isNotBlank() && readiumEnabled }
+                                ?.let { readiumState.controller.goLocatorJson(it) } == true
+                            if (!restored) {
+                                navigateToChapter(
+                                    entry.chapterIndex, entry.blockIndex,
+                                    entry.scrollOffsetPx, false
+                                )
+                            } else {
+                                currentChapterIndex = entry.chapterIndex
+                                readiumState.chapterIndex = entry.chapterIndex
+                            }
                         }
-                    }
+                    )
                 )
             }
         }
