@@ -4,6 +4,9 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Split Publisher-Mode Reading Canvas Into Smaller Parts (Same Look & Reading Experience):**
+  - Broke down the final remaining oversized screen — the **Publisher-Mode Reading Canvas** (was 104.5% of Android's optimization limit in debug builds) — into focused parts covering book opening, gesture/scroll/auto-scroll behavior, selection handling, error/loading cards, highlight handles, bookmark corner, and bottom status footer. All reading features, crash protection, selection handles, highlights, footnotes, Read-Aloud scrubbing, and page progress stay identical.
+
 - **Split Six Reader Screens Into Smaller Parts (Same Look & Reading Experience):**
   - Broke down the **Typography & Reading** menu (92.4%), **Reader view controls** (92.0%), **Main Reader screen** (89.8%), **Reader popups & menus** (80.6%), **Reader Settings** (78.1%), and **Reader chapter blocks** (76.1%) into smaller, focused pieces while keeping every single highlight, selection handle, note popup, Read-Aloud control, search jump, illustration viewer, and book-formatting rule identical.
   - Added automated tests verifying typography slider resets and font-size stepping/clamping.
@@ -529,6 +532,12 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Isolated Split #2 — `ReadiumCanvasHost` (`ReadiumCanvasHost`, `ReadiumCanvasNavigatorOpen`, `ReadiumCanvasEffects`, `ReadiumCanvasOverlays`):**
+  - Extracted `openAndAttachReadiumNavigator` into `ReadiumCanvasNavigatorOpen.kt` (preserving `ReadiumSafeCloser.closeDeferred`, stale-locator guard, `OmniTrackSelectionBridge`, `EmptySelectionActionModeCallback`, and decoration hit-testing).
+  - Extracted `captureReadiumCoverBitmap`, `runReadiumLandingEnforcement`, `runReadiumSelectionEdgeScrollLoop`, `runReadiumSelectionFallbackPoll`, `runReadiumAutoScrollLoop`, `handleDecodedReadiumSelection`, and `bindReadiumGestureFrameCallbacks` into `ReadiumCanvasEffects.kt`.
+  - Extracted `ReadiumErrorCard`, `ReadiumSlowLoadingOverlay`, `ReadiumHighlightHandlesOverlay`, `ReadiumBookmarkCorner`, and `ReadiumCanvasFooter` into `ReadiumCanvasOverlays.kt`.
+  - Reduced `ReadiumCanvasHost` by ~793 lines so it drops far below ART's 16,384 code-unit threshold (verified via visibility, duplicate-declaration, brace/paren, and exact argument-parity checks).
 
 - **Screen Split Wave #5 — Reader Cluster (`ReaderTypographySheet`, `ReaderTypographySections`, `OmniReaderOverlaysHost`, `OmniReaderOverlaysSections`, `ReaderSettingsScreen`, `ReaderSettingsSections`, `ReaderCanvasBlocks`, `ReaderCanvasBlockItems`, `OmniReaderLoadedContent`, `OmniReaderLoadedJumpHelpers`, `OmniReaderScreen`, `Wave5SplitParityTest`):**
   - Extracted `resetTypographySliders`, `stepFontSizeSp`, `composeFontSizeSp`, `TypographySheetHeader`, `TypographySlidersSection`, `TypographyLayoutAndFontSection`, and `TypographyBehaviorSection` from `ReaderTypographySheet` (was 92.4% debug code units).

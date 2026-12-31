@@ -1784,50 +1784,11 @@ fun ReadiumCanvasHost(
             skipNextCoverCapture = false
             return
         }
-        // Cinematic: skip the snapshot. The backdrop is already
-        // continuous across chapters (transparent WebView), and a
-        // captured frame would double-darken it during the fade.
         if (effectiveBgState.value.alpha == 0f) return
-        val frame = gestureFrameRef ?: return
-        if (!frame.isShown || frame.width <= 0 || frame.height <= 0 ||
-            frame.width > 4096 || frame.height > 4096
-        ) {
-            return
-        }
-        runCatching {
-            val bitmap = Bitmap.createBitmap(
-                frame.width, frame.height, Bitmap.Config.ARGB_8888)
-            // Synchronous draw: cannot be timed out, so keep it to one
-            // frame-sized bitmap and verify the result below. WebView
-            // draw() can come back blank on some devices (hardware
-            // layers); if device testing shows blank covers, switch to
-            // PixelCopy pre-capture instead.
-            frame.draw(Canvas(bitmap))
-            // Blank guard: a uniform-color capture (all sampled pixels
-            // identical) is a failed draw, not a chapter; discard it
-            // rather than freezing a blank page over the switch.
-            val sample = intArrayOf(
-                bitmap.getPixel(bitmap.width / 4, bitmap.height / 4),
-                bitmap.getPixel(bitmap.width / 2, bitmap.height / 4),
-                bitmap.getPixel(3 * bitmap.width / 4, bitmap.height / 4),
-                bitmap.getPixel(bitmap.width / 4, bitmap.height / 2),
-                bitmap.getPixel(bitmap.width / 2, bitmap.height / 2),
-                bitmap.getPixel(3 * bitmap.width / 4, bitmap.height / 2),
-                bitmap.getPixel(bitmap.width / 4, 3 * bitmap.height / 4),
-                bitmap.getPixel(bitmap.width / 2, 3 * bitmap.height / 4),
-                bitmap.getPixel(3 * bitmap.width / 4, 3 * bitmap.height / 4)
-            )
-            if (sample.all { it == sample[0] }) {
-                bitmap.recycle()
-                return@runCatching
-            }
-            coverFading = false
-            coverEmissionsAtCapture = locatorEmissions
-            // No explicit recycle(): RenderThread may still draw the
-            // previous ImageBitmap this frame; minSdk 26 native memory
-            // is reclaimed once unreferenced.
-            coverBitmap = bitmap.asImageBitmap()
-        }
+        val captured = captureReadiumCoverBitmap(gestureFrameRef) ?: return
+        coverFading = false
+        coverEmissionsAtCapture = locatorEmissions
+        coverBitmap = captured
     }
     fun dismissCover() {
         // Never recycle a bitmap handed to Compose (see captureCover).
@@ -1985,294 +1946,44 @@ fun ReadiumCanvasHost(
         effectiveBg.alpha == 0f,
         rulesFingerprint
     ) {
-        val act = activity
-        if (act == null) {
-            error = "Readium beta needs a FragmentActivity host."
-            loading = false
-            return@LaunchedEffect
-        }
-        val sameBook = refs.currentEpubUri == epubUri
-        val liveLocatorJson = if (sameBook) controller.currentLocatorJson() else null
-        val preserveLocatorJson = liveLocatorJson ?: initialLocatorJsonState.value
-        if (!sameBook) {
-            controller.reset()
-            progression = 0f
-            chapterProgression = 0f
-            chapterIndexState = initialChapterIndexState.value
-        }
-        refs.currentEpubUri = epubUri
-
-        if (refs.publication != null) {
-            // Reopen path only: let rapid setting changes settle first.
-            delay(300L)
-        }
-
-        if (sameBook && refs.navigator != null &&
-            settingsState.value.readiumScrollMode
-        ) {
-            captureCoverState.value()
-        }
-        teardownReadiumHost(refs, controller)
-        navigatorState = null
-        error = null
-        loading = true
-
-        val currentSettings = settingsState.value
-        val customFontCss = com.omnitrack.app.data.reader.CustomFontFolderLoader.buildReadiumFontFaceCss(
-            context = appContext,
-            folderUriStr = currentSettings.customFontFolderUri,
-            selectedFontName = currentSettings.overrideFontName,
-            hiddenFamilies = currentSettings.hiddenCustomFontFamilies
+        openAndAttachReadiumNavigator(
+            act = activity,
+            appContext = appContext,
+            epubUri = epubUri,
+            containerId = containerId,
+            refs = refs,
+            controller = controller,
+            hostScope = hostScope,
+            hostSelectionBridge = hostSelectionBridge,
+            navigatorListener = navigatorListener,
+            tapListener = tapListener,
+            gestureFrameProvider = { gestureFrameRef },
+            normalizedChapterHrefsProvider = { normalizedChapterHrefsState.value },
+            settingsProvider = { settingsState.value },
+            effectiveBgProvider = { effectiveBgState.value },
+            rulesProvider = { rulesState.value },
+            initialLocatorJsonProvider = { initialLocatorJsonState.value },
+            initialChapterIndexProvider = { initialChapterIndexState.value },
+            highlightsProvider = { highlightsState.value },
+            hasActiveHighlightToolbarProvider = { hasActiveHighlightToolbarState.value },
+            hasTappedHighlightHandlesProvider = { tappedHighlightHandles != null },
+            onSetTappedHighlightHandles = { tappedHighlightHandles = it },
+            onHighlightTap = { hl, top, bot -> onHighlightTapState.value(hl, top, bot) },
+            onToggleOverlay = { onToggleOverlayState.value() },
+            onDismissActiveSelectionAndToolbar = ::dismissActiveSelectionAndToolbar,
+            onClearLastSelectionKey = { lastSelectionKey = "" },
+            frameToRootAnchor = ::frameToRootAnchor,
+            frameToRootY = ::frameToRootY,
+            onResetProgressForNewBook = { initCh ->
+                progression = 0f
+                chapterProgression = 0f
+                chapterIndexState = initCh
+            },
+            onCaptureCover = { captureCoverState.value() },
+            onSetNavigatorState = { navigatorState = it },
+            onSetError = { error = it },
+            onSetLoading = { loading = it }
         )
-        val transformConfig = ReadiumTransformConfig(
-            replaceRules = rulesState.value,
-            lineHeight = currentSettings.lineHeightMultiplier.toDouble(),
-            usePublisherLineHeight = currentSettings.usePublisherLineHeight,
-            textAlignMode = com.omnitrack.app.data.reader.ReaderTypographyPolicy.alignmentMode(currentSettings),
-            hyphenationMode = com.omnitrack.app.data.reader.ReaderTypographyPolicy.hyphenationMode(currentSettings),
-            paragraphIndentMode = com.omnitrack.app.data.reader.ReaderTypographyPolicy.indentMode(currentSettings),
-            darkTheme = isDarkBackground(effectiveBgState.value, currentSettings),
-            scrollMode = currentSettings.readiumScrollMode,
-            bgColorHex = currentSettings.bgColorHex,
-            textColorHex = currentSettings.textColorHex,
-            paragraphSpacingDp = currentSettings.paragraphSpacingDp,
-            usePublisherParagraphSpacing = currentSettings.usePublisherParagraphSpacing,
-            fontSizeSp = currentSettings.fontSizeSp,
-            italicBody = currentSettings.italicBody,
-            fontFamilyOverride = currentSettings.overrideFontName
-                ?.takeIf { it in setOf("SERIF", "SANS", "MONOSPACE") },
-            customFontFaceCss = customFontCss,
-            transparentBackground = effectiveBgState.value.alpha == 0f,
-            selectionColorArgb = currentSettings.customHighlightColorArgb
-        )
-        val publication = withContext(Dispatchers.IO) {
-            val file = ReadiumEpubEngine.localCachedEpubFile(appContext, epubUri)
-                ?: return@withContext null
-            ReadiumEpubEngine.openPublication(appContext, file, transformConfig)
-        }
-        if (!isActive) {
-            // Superseded by a newer reopen/dispose while opening.
-            publication?.let { com.omnitrack.app.data.reader.ReadiumSafeCloser.closeDeferred(it, delayMs = 500L) }
-            return@LaunchedEffect
-        }
-        if (publication == null) {
-            val detail = ReadiumEpubEngine.lastOpenError?.takeIf { it.isNotBlank() }
-                ?.let { " ($it)" }.orEmpty()
-            error = "Could not open this EPUB with Readium$detail. " +
-                "Tap below to switch to the Native reader."
-            loading = false
-            return@LaunchedEffect
-        }
-        refs.publication = publication
-
-        runCatching {
-            val fm = act.supportFragmentManager
-            // Remove any restored/dummy fragment from process death first.
-            listOf(READIUM_CANVAS_TAG, READIUM_SPIKE_TAG).forEach { tag ->
-                fm.findFragmentByTag(tag)?.let { existing ->
-                    fm.beginTransaction().remove(existing).commitNowAllowingStateLoss()
-                }
-            }
-            val parsedLocator = preserveLocatorJson
-                ?.let { json ->
-                    runCatching { Locator.fromJSON(JSONObject(json)) }.getOrNull()
-                }
-            // Stale-locator guard (first open / toggle-on only; a live
-            // locator from this canvas session is always trusted): native
-            // saves keep the stored Readium locator, so if native reading
-            // advanced to another chapter since, the locator's href chapter
-            // disagrees with initialChapterIndex and must not drag the
-            // reader backwards. Fall back to that chapter's start.
-            // Compare in session-index space: the locator's readingOrder
-            // index is mapped back by href before comparing with
-            // initialChapterIndex (a session index).
-            val matchedParsedRoIdx = parsedLocator?.let { locator ->
-                val roIdx = matchReadingOrderIndex(publication, locator.href.toString())
-                val matchesChapter = liveLocatorJson != null ||
-                    mapReadingOrderIndexToSessionIndex(
-                        normalizedChapterHrefsState.value,
-                        publication,
-                        roIdx
-                    ) == initialChapterIndexState.value
-                roIdx.takeIf { matchesChapter && it >= 0 }
-            }
-            val initialLocator = if (parsedLocator != null && matchedParsedRoIdx != null) {
-                val roLink = publication.readingOrder.getOrNull(matchedParsedRoIdx)
-                val anchored = roLink?.let { publication.locatorFromLink(it) }
-                if (anchored != null && anchored.href != parsedLocator.href) {
-                    // Re-anchor synthesized/session href onto Readium's exact readingOrder link
-                    // while preserving progression and text context for mid-chapter handoff.
-                    anchored.copy(
-                        locations = parsedLocator.locations,
-                        text = parsedLocator.text
-                    )
-                } else {
-                    parsedLocator
-                }
-            } else {
-                publication.readingOrder
-                    .getOrNull(
-                        mapSessionIndexToReadingOrderIndexNearest(
-                            normalizedChapterHrefsState.value,
-                            publication,
-                            initialChapterIndexState.value,
-                            direction = 1
-                        )
-                    )
-                    ?.let { link -> publication.locatorFromLink(link) }
-            }
-            // Pin the scroll mode this navigator is created with; live
-            // preference submissions below reuse it so a pending scroll
-            // change is never submitted to the outgoing navigator.
-            refs.appliedScrollMode = settingsState.value.readiumScrollMode
-            fm.fragmentFactory = EpubNavigatorFactory(publication).createFragmentFactory(
-                initialLocator = initialLocator,
-                initialPreferences = buildEpubPreferences(
-                    settingsState.value,
-                    isDarkBackground(effectiveBgState.value, settingsState.value),
-                    cinematic = effectiveBgState.value.alpha == 0f
-                ),
-                listener = navigatorListener,
-                // .apply{} compiles whether these flags are primary
-                // constructor params or body vars in 3.1.2 (Configuration
-                // has historically mixed both).
-                configuration = EpubNavigatorFragment.Configuration().apply {
-                    selectionActionModeCallback =
-                        EmptySelectionActionModeCallback
-                    // Custom tight rounded pills, strike, wavy SVG, inline z-index, white-text blend mode.
-                    decorationTemplates = buildOmniTrackDecorationTemplates(
-                        isDarkCanvas = isDarkBackground(effectiveBgState.value, settingsState.value)
-                    )
-                    // Registered unconditionally before loadUrl() on every chapter WebView.
-                    AppLogger.d("ReadiumEdgeScroll", "registerJavascriptInterface OmniTrackSelectionBridge")
-                    registerJavascriptInterface("OmniTrackSelectionBridge") { _ -> hostSelectionBridge }
-                    // Host already applies status/nav bar padding.
-                    shouldApplyInsetsPadding = false
-                    // First-party scroll-mode swipe lock (since
-                    // Readium 3.1.0): horizontal swipes must not turn
-                    // resources while scrolling; our gesture layer
-                    // owns chapter swipes. Reflective ViewPager2
-                    // disable kept as belt-and-braces.
-                    disablePageTurnsWhileScrolling = true
-                }
-            )
-            val fragment = fm.fragmentFactory.instantiate(
-                act.classLoader,
-                EpubNavigatorFragment::class.java.name
-            ) as EpubNavigatorFragment
-            fm.beginTransaction()
-                .add(containerId, fragment, READIUM_CANVAS_TAG)
-                .commitNowAllowingStateLoss()
-            val childCallbacks = object : FragmentManager.FragmentLifecycleCallbacks() {
-                override fun onFragmentViewCreated(
-                    fm: FragmentManager,
-                    f: Fragment,
-                    v: View,
-                    savedInstanceState: Bundle?
-                ) {
-                    gestureFrameRef?.syncViewTree(v, styleRoot = true)
-                    v.post { gestureFrameRef?.syncViewTree(v, styleRoot = true) }
-                }
-
-                override fun onFragmentResumed(fm: FragmentManager, f: Fragment) {
-                    f.view?.let { gestureFrameRef?.syncViewTree(it, styleRoot = true) }
-                }
-            }
-            runCatching {
-                fragment.childFragmentManager.registerFragmentLifecycleCallbacks(
-                    childCallbacks,
-                    true
-                )
-                refs.childFragmentLifecycleCallbacks = childCallbacks
-            }
-            if (!settingsState.value.readiumScrollMode) {
-                // Paginated edge taps only. In scroll mode taps fall through
-                // to the overlay toggle instead of jumping chapters.
-                fragment.addInputListener(
-                    DirectionalNavigationAdapter(
-                        fragment,
-                        animatedTransition = true
-                    )
-                )
-            }
-            fragment.addInputListener(tapListener)
-            runCatching {
-                fragment.addDecorationListener(
-                    "omnitrack-highlights",
-                    object : org.readium.r2.navigator.DecorableNavigator.Listener {
-                        override fun onDecorationActivated(
-                            event: org.readium.r2.navigator.DecorableNavigator
-                                .OnActivatedEvent
-                        ): Boolean {
-                            val fallbackId = event.decoration.id
-                                .removePrefix("hl-note-")
-                                .removePrefix("hl-")
-                                .substringBefore("-")
-                                .toLongOrNull()
-                            val frame = gestureFrameRef
-                            val pt = event.point
-                            if (frame != null && pt != null && frame.width > 0 && frame.height > 0) {
-                                val fw = frame.width.toFloat()
-                                val fh = frame.height.toFloat()
-                                hostScope.launch {
-                                    // Deterministic exact-pill -> smallest-wins -> tiny-cushion
-                                    // hit-test + getBoundingClientRect() anchor (bypasses both
-                                    // Readium's mutating items.reverse() and bug #837).
-                                    val hit = hitTestHighlightInJs(
-                                        controller, pt.x, pt.y, fw, fh, tinyOnly = false
-                                    )
-                                    if (hit == null) {
-                                        // Line gap / empty space: dismiss open selection/toolbar, else toggle overlay.
-                                        if (controller.selectionActive || hasActiveHighlightToolbarState.value || tappedHighlightHandles != null) {
-                                            dismissActiveSelectionAndToolbar()
-                                        } else {
-                                            onToggleOverlayState.value()
-                                        }
-                                        return@launch
-                                    }
-                                    val winnerId = hit.id
-                                    val hl = highlightsState.value.firstOrNull { it.id == winnerId }
-                                        ?: return@launch
-                                    val fallbackBounds = if (hit.topAnchor == null) {
-                                        resolveHighlightAnchorInJs(controller, winnerId, fw, fh)
-                                    } else null
-                                    val anchorTop = frameToRootAnchor(hit.topAnchor ?: fallbackBounds?.first)
-                                    val anchorBot = frameToRootY(hit.bottomY ?: fallbackBounds?.second)
-                                    lastSelectionKey = ""
-                                    controller.selectionActive = false
-                                    if (hl.noteText.isNullOrBlank() && hl.imagePath.isNullOrBlank()) {
-                                        tappedHighlightHandles = if (hit.startTip != null && hit.endTip != null) {
-                                            hit.startTip to hit.endTip
-                                        } else null
-                                    } else {
-                                        tappedHighlightHandles = null
-                                    }
-                                    onHighlightTapState.value(hl, anchorTop, anchorBot)
-                                }
-                                return true
-                            }
-                            val hl = fallbackId?.let { id ->
-                                highlightsState.value.firstOrNull { it.id == id }
-                            } ?: return false
-                            onHighlightTapState.value(hl, null, null)
-                            return true
-                        }
-                    }
-                )
-            }
-            refs.navigator = fragment
-            // Paint/disable-pager on the just-attached tree too; the
-            // RecyclerView child-attach catches later-inflated pages.
-            gestureFrameRef?.syncChildViews()
-            controller.attach(fragment, publication)
-            navigatorState = fragment
-        }.onFailure {
-            teardownReadiumHost(refs, controller)
-            navigatorState = null
-            error = "Readium navigator failed to start: " +
-                (it.message ?: it.javaClass.simpleName)
-        }
-        loading = false
     }
 
     // Track position; first emission also flushes any queued controller
@@ -2389,80 +2100,11 @@ fun ReadiumCanvasHost(
     // no images are pending (deadline 3s). User touch cancels.
     LaunchedEffect(navigatorState) {
         if (navigatorState == null) return@LaunchedEffect
-        var handledId = -1L
-        while (isActive) {
-            val request = controller.landingRequest
-            if (request == null || request.id == handledId) {
-                delay(50L)
-                continue
-            }
-            if (!settingsState.value.readiumScrollMode) {
-                // Paginated: progression locator already lands on the
-                // first/last page; no JS enforcement.
-                controller.cancelLanding()
-                handledId = request.id
-                continue
-            }
-            // Wait for the target resource to become current.
-            val waitDeadline = System.currentTimeMillis() + 3000L
-            while (isActive && controller.currentHref() != request.href &&
-                System.currentTimeMillis() < waitDeadline &&
-                controller.landingRequest?.id == request.id
-            ) {
-                delay(40L)
-            }
-            if (controller.landingRequest?.id != request.id) continue
-            val script = if (request.bottom) {
-                "(function(){if(document.readyState==='loading'||!document.body)return '';" +
-                "var el=document.scrollingElement||" +
-                "document.documentElement;window.scrollTo(0,el.scrollHeight);" +
-                "var p=0;for(var i=0;i<document.images.length;i++)" +
-                "{if(!document.images[i].complete)p++;}" +
-                "return el.scrollHeight+'|'+el.scrollTop+'|'+window.innerHeight+'|'+p;})()"
-            } else {
-                "(function(){if(document.readyState==='loading'||!document.body)return '';" +
-                "var el=document.scrollingElement||" +
-                "document.documentElement;window.scrollTo(0,0);" +
-                "var p=0;for(var i=0;i<document.images.length;i++)" +
-                "{if(!document.images[i].complete)p++;}" +
-                "return el.scrollHeight+'|'+el.scrollTop+'|'+window.innerHeight+'|'+p;})()"
-            }
-            var lastHeight = -1.0
-            var stableChecks = 0
-            val deadline = System.currentTimeMillis() + 3000L
-            while (isActive && System.currentTimeMillis() < deadline &&
-                controller.landingRequest?.id == request.id
-            ) {
-                val raw = controller.evaluateJs(script)
-                    ?.trim()?.removeSurrounding("\"").orEmpty()
-                val parts = raw.split("|").mapNotNull { it.toDoubleOrNull() }
-                if (parts.size == 4) {
-                    val (height, top, inner, pending) = parts
-                    val atTarget = if (request.bottom) {
-                        top + inner >= height - 2.0
-                    } else {
-                        top <= 1.0
-                    }
-                    stableChecks = if (height == lastHeight && atTarget) {
-                        stableChecks + 1
-                    } else {
-                        0
-                    }
-                    lastHeight = height
-                    // Settled: height stable, at target, images done
-                    // (or stable long enough that pending images are
-                    // not changing layout).
-                    if (stableChecks >= 2 && pending == 0.0) break
-                    if (stableChecks >= 6) break
-                }
-                delay(40L)
-            }
-            if (controller.landingRequest?.id == request.id) {
-                controller.cancelLanding()
-            }
-            refreshJsScrollEdges(controller, refs)
-            handledId = request.id
-        }
+        runReadiumLandingEnforcement(
+            controller = controller,
+            refs = refs,
+            isScrollMode = { settingsState.value.readiumScrollMode }
+        )
     }
 
     // Cover reveal: fade once a new locator has emitted since capture,
@@ -2602,55 +2244,17 @@ fun ReadiumCanvasHost(
     // (jsSelectionBridgeSeen and lastSelectionKey are hoisted above tapListener)
 
     suspend fun handleDecodedSelection(decoded: String) {
-        if (controller.landingRequest != null) return
-        if (decoded == "wait") return
-        var selected = ""
-        var locatorJson: String? = null
-        var anchor: Offset? = null
-        var anchorBottomY: Float? = null
-        if (decoded.startsWith("{")) {
-            val obj = runCatching { JSONObject(decoded) }.getOrNull()
-            val bounds = decodeBoundsFromProbe(obj)
-            anchor = bounds?.first
-            anchorBottomY = bounds?.second
-            val native = if (obj?.optInt("r", 0) == 1) {
-                controller.currentSelectionInfo()
-            } else {
-                null
-            }
-            if (native != null) {
-                selected = native.first
-                locatorJson = native.second
-            } else {
-                selected = obj?.optString("t").orEmpty()
-            }
-            if (native == null && selected.isNotBlank()) {
-                locatorJson = controller.currentLocatorJson()?.let { base ->
-                    runCatching {
-                        JSONObject(base).put(
-                            "text",
-                            JSONObject()
-                                .put("before", obj?.optString("b").orEmpty())
-                                .put("highlight", selected.take(500))
-                                .put("after", obj?.optString("a").orEmpty())
-                        ).toString()
-                    }.getOrDefault(base)
-                }
-            }
-        }
-        val key = if (selected.isBlank()) "" else selected + "|" + locatorJson.orEmpty()
-        if (key.isNotBlank()) {
-            // Always re-emit so a toolbar hidden by onSelectionChanging un-hides.
-            lastSelectionKey = key
-            controller.selectionActive = true
-            onSelectionTextState.value(selected, locatorJson, anchor, anchorBottomY)
-        } else if (key.isBlank() && (lastSelectionKey.isNotBlank() || controller.selectionActive)) {
-            lastSelectionKey = ""
-            if (controller.selectionActive) {
-                controller.selectionActive = false
-                onSelectionClearedState.value()
-            }
-        }
+        handleDecodedReadiumSelection(
+            decoded = decoded,
+            controller = controller,
+            decodeBoundsFromProbe = ::decodeBoundsFromProbe,
+            lastSelectionKeyProvider = { lastSelectionKey },
+            onLastSelectionKeyChange = { lastSelectionKey = it },
+            onSelectionText = { text, loc, anchor, bottomY ->
+                onSelectionTextState.value(text, loc, anchor, bottomY)
+            },
+            onSelectionCleared = { onSelectionClearedState.value() }
+        )
     }
 
     SideEffect {
@@ -2729,159 +2333,47 @@ fun ReadiumCanvasHost(
     // Smooth edge auto-scroll while dragging a Readium selection handle near viewport top/bottom.
     LaunchedEffect(navigatorState, edgeScrollDir) {
         if (navigatorState == null || edgeScrollDir == 0) return@LaunchedEffect
-        AppLogger.d("ReadiumEdgeScroll", "loop start dir=$edgeScrollDir prox=${"%.2f".format(edgeScrollProx)} end=$edgeScrollMovedEnd")
-        var tick = 0
-        while (isActive && edgeScrollDir != 0) {
-            if (!settingsState.value.readiumScrollMode) {
-                AppLogger.d("ReadiumEdgeScroll", "stop reason=not_scroll_mode")
-                stopSelectionEdgeAutoScroll(emitSettled = false)
-                break
-            }
-            // Stop cleanly if finger is lifted straight off the edge without moving out of the zone.
-            val idleMs = System.currentTimeMillis() - lastEdgeDragEventMs
-            val idleLimitMs = if (edgeScrollFromTouch) 1600L else 2400L
-            if (idleMs > idleLimitMs) {
-                AppLogger.d("ReadiumEdgeScroll", "stop reason=idle_watchdog(${idleMs}ms) ticks=$tick")
-                stopSelectionEdgeAutoScroll(emitSettled = true)
-                break
-            }
-            val stepPx = computeReadiumEdgeScrollStep(
-                edgeDir = edgeScrollDir,
-                edgeProximity = edgeScrollProx,
-                minStepPx = 5f,
-                maxStepPx = 20f
-            )
-            if (stepPx != 0.0) {
-                val res = controller.autoScrollAndExtendSelectionJs(
-                    stepPx = stepPx,
-                    xFrac = edgeScrollXFrac,
-                    yFrac = edgeScrollYFrac,
-                    movedEnd = edgeScrollMovedEnd,
-                    allowExtend = edgeScrollFromTouch
-                )
-                tick++
-                if (tick == 1 || tick % 25 == 0) {
-                    AppLogger.d("ReadiumEdgeScroll", "tick=$tick step=${"%.1f".format(stepPx)} touch=$edgeScrollFromTouch res=$res")
-                }
-                if (res.startsWith("stuck:")) {
-                    val density = gestureFrameRef?.resources?.displayMetrics?.density ?: 3f
-                    val nativeMoved = gestureFrameRef?.scrollActiveWebViewByPx((stepPx * density).roundToInt()) == true
-                    if (nativeMoved) {
-                        if (edgeScrollFromTouch) {
-                            controller.extendSelectionAtJs(
-                                xFrac = edgeScrollXFrac,
-                                yFrac = edgeScrollYFrac,
-                                movedEnd = edgeScrollMovedEnd,
-                                dir = edgeScrollDir
-                            )
-                        }
-                        if (tick == 1) AppLogger.d("ReadiumEdgeScroll", "native WebView.scrollBy fallback moved")
-                    } else {
-                        AppLogger.d("ReadiumEdgeScroll", "stop reason=$res(native_stuck)")
-                        stopSelectionEdgeAutoScroll(emitSettled = true)
-                        break
-                    }
-                } else if (!res.startsWith("ok:")) {
-                    AppLogger.d("ReadiumEdgeScroll", "stop reason=$res ticks=$tick")
-                    stopSelectionEdgeAutoScroll(emitSettled = true)
-                    break
-                }
-            }
-            delay(24L)
-        }
+        runReadiumSelectionEdgeScrollLoop(
+            controller = controller,
+            gestureFrameProvider = { gestureFrameRef },
+            isScrollMode = { settingsState.value.readiumScrollMode },
+            edgeScrollDirProvider = { edgeScrollDir },
+            edgeScrollFromTouchProvider = { edgeScrollFromTouch },
+            edgeScrollProxProvider = { edgeScrollProx },
+            edgeScrollXFracProvider = { edgeScrollXFrac },
+            edgeScrollYFracProvider = { edgeScrollYFrac },
+            edgeScrollMovedEndProvider = { edgeScrollMovedEnd },
+            lastEdgeDragEventMsProvider = { lastEdgeDragEventMs },
+            onStopEdgeAutoScroll = { emit -> stopSelectionEdgeAutoScroll(emitSettled = emit) }
+        )
     }
 
     LaunchedEffect(navigatorState, hasFirstLocator) {
         if (navigatorState == null || !hasFirstLocator) return@LaunchedEffect
-        while (isActive) {
-            delay(if (jsSelectionBridgeSeen) 2500L else 600L)
-            if (jsSelectionBridgeSeen || controller.landingRequest != null) continue
-            val probeRaw = controller.evaluateJs(
-                "(function(){if(document.readyState==='loading'||!document.body)return 'wait';" +
-                "var s=window.getSelection();" +
-                "if(!s||s.rangeCount===0||s.isCollapsed)return '';" +
-                "var t=s.toString();if(!t||!t.trim())return '';" +
-                "var r=s.getRangeAt(0);var rect=r.getBoundingClientRect();" +
-                "var c=r.commonAncestorContainer;var root=(c.nodeType===3?c.parentNode:c);" +
-                "var pre=document.createRange();pre.selectNodeContents(root);" +
-                "pre.setEnd(r.startContainer,r.startOffset);" +
-                "var post=document.createRange();post.selectNodeContents(root);" +
-                "post.setStart(r.endContainer,r.endOffset);" +
-                "return JSON.stringify({t:t,b:pre.toString().slice(-80)," +
-                "a:post.toString().slice(0,80)," +
-                "l:rect.left,tp:rect.top,rt:rect.right,bt:rect.bottom," +
-                "vw:window.innerWidth||0,vh:window.innerHeight||0," +
-                "r:(typeof window.readium!=='undefined'?1:0)});})()"
-            )
-            val decoded = runCatching {
-                if (probeRaw.isNullOrBlank() || probeRaw == "null") ""
-                else JSONTokener(probeRaw).nextValue() as? String ?: ""
-            }.getOrDefault("")
-            handleDecodedSelection(decoded)
-        }
+        runReadiumSelectionFallbackPoll(
+            controller = controller,
+            jsSelectionBridgeSeenProvider = { jsSelectionBridgeSeen },
+            onDecodedSelection = ::handleDecodedSelection
+        )
     }
 
-    // Auto-scroll via JS, speeds mirroring ReaderSideEffectsHost native
-    // engine. Rolling-blind modes advance the page when the blind fills
-    // (overlay hosted below); RSVP is handled by the overlay host.
     var rollingBlind by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(isAutoScrolling, settings.autoScrollMode, settings.autoScrollSpeed, navigatorState) {
         if (!isAutoScrolling || navigatorState == null) {
             rollingBlind = 0f
             return@LaunchedEffect
         }
-        val mode = AutoScrollMode.fromKey(settings.autoScrollMode)
-        if (mode == AutoScrollMode.RSVP) return@LaunchedEffect
-        val speed = settings.autoScrollSpeed.coerceIn(1, 100)
-        while (isActive) {
-            val atEnd = when (mode) {
-                AutoScrollMode.SCROLL_PIXEL -> {
-                    delay(16L)
-                    controller.scrollByJs((0.4 + (speed / 100.0) * 5.2) * 2.0)
-                }
-                AutoScrollMode.SCROLL_LINE -> {
-                    delay((1600L - speed * 14L).coerceIn(180L, 1600L))
-                    controller.scrollByJs(56.0)
-                }
-                AutoScrollMode.SCROLL_PAGE -> {
-                    delay((12000L - speed * 100L).coerceIn(1800L, 12000L))
-                    val h = controller.evaluateJs("window.innerHeight")
-                        ?.filter { it.isDigit() || it == '.' }?.toDoubleOrNull() ?: 800.0
-                    controller.scrollByJs(h * 0.88)
-                }
-                AutoScrollMode.ROLLING_BLIND_PIXEL -> {
-                    delay(16L)
-                    rollingBlind += 0.0008f + (speed / 100f) * 0.005f
-                    if (rollingBlind >= 1f) {
-                        rollingBlind = 0f
-                        val h = controller.evaluateJs("window.innerHeight")
-                            ?.filter { it.isDigit() || it == '.' }?.toDoubleOrNull() ?: 800.0
-                        controller.scrollByJs(h * 0.9)
-                    } else false
-                }
-                AutoScrollMode.ROLLING_BLIND_LINE -> {
-                    delay((1200L - speed * 10L).coerceIn(160L, 1200L))
-                    rollingBlind += 0.055f
-                    if (rollingBlind >= 1f) {
-                        rollingBlind = 0f
-                        val h = controller.evaluateJs("window.innerHeight")
-                            ?.filter { it.isDigit() || it == '.' }?.toDoubleOrNull() ?: 800.0
-                        controller.scrollByJs(h * 0.9)
-                    } else false
-                }
-                AutoScrollMode.RSVP -> false
-            }
-            if (atEnd) {
-                val idx = chapterIndexStateUpdated.value
-                if (idx < chapterCountStateUpdated.value - 1) {
-                    onAutoScrollChapterEndState.value()
-                    delay(600L)
-                } else {
-                    onStopAutoScroll()
-                    break
-                }
-            }
-        }
+        runReadiumAutoScrollLoop(
+            controller = controller,
+            mode = AutoScrollMode.fromKey(settings.autoScrollMode),
+            autoScrollSpeed = settings.autoScrollSpeed,
+            rollingBlindProvider = { rollingBlind },
+            onRollingBlindChange = { rollingBlind = it },
+            chapterIndexProvider = { chapterIndexStateUpdated.value },
+            chapterCountProvider = { chapterCountStateUpdated.value },
+            onAutoScrollChapterEnd = { onAutoScrollChapterEndState.value() },
+            onStopAutoScroll = onStopAutoScroll
+        )
     }
 
     // Final teardown only; book switches/reopens tear down in the open
@@ -2937,279 +2429,72 @@ fun ReadiumCanvasHost(
                     },
                     update = { wrapper ->
                         gestureFrameRef = wrapper
-                        wrapper.setBackgroundColor(containerBgArgb)
-                        wrapper.desiredWebViewBgArgb = containerBgArgb
-                        wrapper.disablePagerSwipe =
-                            settingsState.value.readiumScrollMode
-                        wrapper.syncChildViews()
-                        (wrapper.getChildAt(0) as? FragmentContainerView)
-                            ?.setBackgroundColor(containerBgArgb)
-                        wrapper.currentFontSizeSp = { settingsState.value.fontSizeSp }
-                        wrapper.onPinchBegin = {
-                            if (refs.appliedScrollMode) {
-                                isPinchingFontSize = true
-                                controller.lastProgrammaticScrollMs = System.currentTimeMillis()
-                                hostScope.launch {
-                                    controller.captureVisibleReadingAnchorJs()
-                                }
-                            }
-                        }
-                        wrapper.onPinchFontSize = { fontSp ->
-                            if (refs.appliedScrollMode) {
-                                controller.lastProgrammaticScrollMs = System.currentTimeMillis()
-                            }
-                            onUpdateLiveSettingsState.value(
-                                settingsState.value.copy(fontSizeSp = fontSp)
-                            )
-                        }
-                        wrapper.onPinchEnd = { fontSp ->
-                            val next = settingsState.value.copy(
-                                fontSizeSp = fontSp.roundToInt().toFloat()
-                            )
-                            onUpdateLiveSettingsState.value(next)
-                            onPersistSettingsState.value(next)
-                            if (refs.appliedScrollMode) {
-                                hostScope.launch {
-                                    delay(140L)
-                                    controller.restoreVisibleReadingAnchorJs()
-                                    delay(90L)
-                                    controller.clearVisibleReadingAnchorJs()
-                                    isPinchingFontSize = false
-                                }
-                            } else {
-                                isPinchingFontSize = false
-                            }
-                        }
-                        wrapper.pullEnabled = {
-                            settingsState.value.readiumScrollMode &&
-                                settingsState.value.chapterPullToSwitch &&
-                                controller.isReady
-                        }
-                        wrapper.chapterProgressionSnapshot = { refs.chapterProgression }
-                        wrapper.jsAtTopSnapshot = { refs.jsAtTop }
-                        wrapper.jsAtBottomSnapshot = { refs.jsAtBottom }
-                        wrapper.gesturesBlocked = {
-                            gesturesBlockedState.value() || controller.selectionActive || controller.isDraggingSelectionHandle
-                        }
-                        wrapper.isSelectionActive = { controller.selectionActive }
-                        wrapper.isSelectionHandleDragging = {
-                            controller.isDraggingSelectionHandle || edgeScrollDir != 0
-                        }
-                        wrapper.onTouchSelectionDragEdge = { dir, prox, xf, yf ->
-                            lastEdgeDragEventMs = System.currentTimeMillis()
-                            if (dir != 0 && prox > 0f && settingsState.value.readiumScrollMode) {
-                                controller.isDraggingSelectionHandle = true
-                                onSelectionChangingState.value()
+                        bindReadiumGestureFrameCallbacks(
+                            wrapper = wrapper,
+                            containerBgArgb = containerBgArgb,
+                            refs = refs,
+                            controller = controller,
+                            hostScope = hostScope,
+                            settingsProvider = { settingsState.value },
+                            onUpdateLiveSettings = { onUpdateLiveSettingsState.value(it) },
+                            onPersistSettings = { onPersistSettingsState.value(it) },
+                            onIsPinchingFontSizeChange = { isPinchingFontSize = it },
+                            gesturesBlockedProvider = { gesturesBlockedState.value() },
+                            edgeScrollDirProvider = { edgeScrollDir },
+                            edgeScrollFromTouchProvider = { edgeScrollFromTouch },
+                            onTouchDragEdgeStart = { dir, prox, xf, yf ->
+                                lastEdgeDragEventMs = System.currentTimeMillis()
                                 edgeScrollFromTouch = true
                                 edgeScrollDir = dir
                                 edgeScrollProx = prox
                                 edgeScrollXFrac = xf
                                 edgeScrollYFrac = yf
                                 edgeScrollMovedEnd = if (dir < 0) "start" else "end"
-                            } else if (edgeScrollFromTouch && edgeScrollDir != 0) {
-                                stopSelectionEdgeAutoScroll(emitSettled = true)
-                            }
-                        }
-                        wrapper.isTtsActive = { isTtsActiveState.value }
-                        wrapper.isTtsScreenLocked = { isTtsScreenLockedState.value }
-                        var ttsScrubMoveJob: kotlinx.coroutines.Job? = null
-                        wrapper.onTtsTap = { onToggleOverlayState.value() }
-                        wrapper.onTtsScrubBegin = {
-                            controller.isTtsFingerScrubbing = true
-                            onBeginTtsScrubState.value()
-                        }
-                        wrapper.onTtsScrubMove = { xPx, yPx ->
-                            val fw = wrapper.width.toFloat()
-                            val fh = wrapper.height.toFloat()
-                            val edgePx = 72f * wrapper.resources.displayMetrics.density
-                            ttsScrubMoveJob?.cancel()
-                            ttsScrubMoveJob = hostScope.launch {
-                                if (!controller.isTtsFingerScrubbing) return@launch
-                                if (fh > 0f && yPx < edgePx) {
-                                    controller.scrollByJs(-30.0)
-                                } else if (fh > 0f && yPx > fh - edgePx) {
-                                    controller.scrollByJs(30.0)
+                            },
+                            onTouchDragEdgeStop = { stopSelectionEdgeAutoScroll(emitSettled = true) },
+                            onSelectionChanging = { onSelectionChangingState.value() },
+                            isTtsActiveProvider = { isTtsActiveState.value },
+                            isTtsScreenLockedProvider = { isTtsScreenLockedState.value },
+                            onToggleOverlay = { onToggleOverlayState.value() },
+                            onBeginTtsScrub = { onBeginTtsScrubState.value() },
+                            onTtsScrubAtText = { text, off -> onTtsScrubAtTextState.value(text, off) },
+                            onCommitTtsScrub = { onCommitTtsScrubState.value() },
+                            onUserTouchDownStopEdgeScroll = {
+                                if (edgeScrollDir != 0) {
+                                    AppLogger.d("ReadiumEdgeScroll", "stop reason=touch_down")
+                                    stopSelectionEdgeAutoScroll(emitSettled = false)
                                 }
-                                val hit = controller.hitTestParagraphAtHostPoint(xPx, yPx, fw, fh)
-                                if (hit != null && controller.isTtsFingerScrubbing) {
-                                    onTtsScrubAtTextState.value(hit.first, hit.second)
-                                }
-                            }
-                        }
-                        wrapper.onTtsScrubEnd = {
-                            ttsScrubMoveJob?.cancel()
-                            ttsScrubMoveJob = null
-                            controller.isTtsFingerScrubbing = false
-                            controller.lastTtsScrubCommitMs = System.currentTimeMillis()
-                            onCommitTtsScrubState.value()
-                        }
-                        wrapper.onUserTouchDown = {
-                            if (edgeScrollDir != 0) {
-                                AppLogger.d("ReadiumEdgeScroll", "stop reason=touch_down")
-                                stopSelectionEdgeAutoScroll(emitSettled = false)
-                            }
-                            controller.cancelLanding()
-                            dismissCover()
-                        }
-                        wrapper.onUserScrolled = {
-                            if (!controller.isDraggingSelectionHandle && edgeScrollDir == 0) {
-                                tappedHighlightHandles = null
-                                onContentScrolledState.value()
-                            }
-                        }
-                        wrapper.onUserTouchUp = {
-                            if (edgeScrollDir != 0) {
-                                stopSelectionEdgeAutoScroll(emitSettled = true)
-                            }
-                            scrollEdgeRefreshTick++
-                        }
-                        wrapper.onPinchHud = onPinchHud
-                        wrapper.onPullPrevious = {
-                            val index = chapterIndexStateUpdated.value
-                            if (index > 0) onChapterGestureState.value(index - 1, true)
-                        }
-                        wrapper.onPullNext = {
-                            val index = chapterIndexStateUpdated.value
-                            if (index < chapterCountStateUpdated.value - 1) {
-                                onChapterGestureState.value(index + 1, false)
-                            }
-                        }
-                        wrapper.swipeEnabled = {
-                            settingsState.value.readiumScrollMode &&
-                                settingsState.value.chapterSwipeToSwitch
-                        }
-                        wrapper.canSwipePrevious = { chapterIndexStateUpdated.value > 0 }
-                        wrapper.canSwipeNext = {
-                            chapterIndexStateUpdated.value < chapterCountStateUpdated.value - 1
-                        }
-                        wrapper.onHorizontalSwipeDrag = { visualDx ->
-                            hostScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                swipeOffsetX.snapTo(visualDx)
-                            }
-                        }
-                        wrapper.onHorizontalSwipeCancel = {
-                            hostScope.launch {
-                                swipeOffsetX.animateTo(
-                                    0f,
-                                    spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
-                                )
-                            }
-                        }
-                        wrapper.onSwipePrevious = {
-                            val index = chapterIndexStateUpdated.value
-                            if (index > 0) {
-                                val w = (gestureFrameRef?.width ?: 1080).toFloat()
-                                hostScope.launch {
-                                    skipNextCoverCapture = true
-                                    swipeOffsetX.animateTo(w * 0.34f, tween(95, easing = FastOutLinearInEasing))
-                                    swipeAlpha.snapTo(0.25f)
-                                    onChapterGestureState.value(index - 1, false)
-                                    swipeOffsetX.snapTo(-w * 0.14f)
-                                    launch { swipeAlpha.animateTo(1f, tween(135)) }
-                                    swipeOffsetX.animateTo(0f, tween(145, easing = FastOutSlowInEasing))
-                                }
-                            }
-                        }
-                        wrapper.onSwipeNext = {
-                            val index = chapterIndexStateUpdated.value
-                            if (index < chapterCountStateUpdated.value - 1) {
-                                val w = (gestureFrameRef?.width ?: 1080).toFloat()
-                                hostScope.launch {
-                                    skipNextCoverCapture = true
-                                    swipeOffsetX.animateTo(-w * 0.34f, tween(95, easing = FastOutLinearInEasing))
-                                    swipeAlpha.snapTo(0.25f)
-                                    onChapterGestureState.value(index + 1, false)
-                                    swipeOffsetX.snapTo(w * 0.14f)
-                                    launch { swipeAlpha.animateTo(1f, tween(135)) }
-                                    swipeOffsetX.animateTo(0f, tween(145, easing = FastOutSlowInEasing))
-                                }
-                            }
-                        }
+                            },
+                            onDismissCover = ::dismissCover,
+                            onClearTappedHandles = { tappedHighlightHandles = null },
+                            onContentScrolled = { onContentScrolledState.value() },
+                            onScrollEdgeRefresh = { scrollEdgeRefreshTick++ },
+                            onPinchHud = onPinchHud,
+                            chapterIndexProvider = { chapterIndexStateUpdated.value },
+                            chapterCountProvider = { chapterCountStateUpdated.value },
+                            onChapterGesture = { idx, toBot -> onChapterGestureState.value(idx, toBot) },
+                            swipeOffsetX = swipeOffsetX,
+                            swipeAlpha = swipeAlpha,
+                            onSkipNextCoverCapture = { skipNextCoverCapture = true }
+                        )
                     },
                     modifier = Modifier.fillMaxSize()
                 )
 
                 when {
-                    error != null -> {
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color.Black.copy(alpha = 0.82f))
-                                .padding(20.dp)
-                        ) {
-                            Text(
-                                text = "Readium (Beta) couldn't open this book",
-                                color = Color.White,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.padding(top = 8.dp))
-                            Text(
-                                text = error.orEmpty(),
-                                color = Color(0xFFB8BCC6),
-                                fontSize = 14.sp
-                            )
-                            Spacer(Modifier.padding(top = 16.dp))
-                            TextButton(onClick = onFallbackToNative) {
-                                Text("Open in Native Reader")
-                            }
-                        }
-                    }
-                    (loading || !hasFirstLocator) && coverBitmap == null -> {
-                        var showSpinner by remember(epubUri) { mutableStateOf(false) }
-                        var showSlowFallback by remember(epubUri) { mutableStateOf(false) }
-                        LaunchedEffect(epubUri, loading, hasFirstLocator) {
-                            showSpinner = false
-                            showSlowFallback = false
-                            delay(450L)
-                            showSpinner = true
-                            delay(5000L)
-                            if (loading || !hasFirstLocator) {
-                                showSlowFallback = true
-                            }
-                        }
-                        if (showSlowFallback) {
-                            Column(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(24.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.Black.copy(alpha = 0.86f))
-                                    .padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = "Readium is taking too long on this book",
-                                    color = Color.White,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(Modifier.padding(top = 6.dp))
-                                Text(
-                                    text = "Large or complex EPUBs can stall Readium. You can switch to the Native reader or go back.",
-                                    color = Color(0xFFB8BCC6),
-                                    fontSize = 13.sp
-                                )
-                                Spacer(Modifier.padding(top = 12.dp))
-                                TextButton(onClick = onFallbackToNative) {
-                                    Text("Open in Native Reader", color = Color(0xFFFACC15))
-                                }
-                                TextButton(onClick = onBack) {
-                                    Text("Go Back", color = Color.White)
-                                }
-                            }
-                        } else if (showSpinner) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.align(Alignment.Center),
-                                color = Color.White
-                            )
-                        }
-                    }
+                    error != null -> ReadiumErrorCard(
+                        errorMessage = error.orEmpty(),
+                        onFallbackToNative = onFallbackToNative,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                    (loading || !hasFirstLocator) && coverBitmap == null -> ReadiumSlowLoadingOverlay(
+                        epubUri = epubUri,
+                        loading = loading,
+                        hasFirstLocator = hasFirstLocator,
+                        onFallbackToNative = onFallbackToNative,
+                        onBack = onBack,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
                 }
 
                 coverBitmap?.let { bitmap ->
@@ -3231,114 +2516,36 @@ fun ReadiumCanvasHost(
                     )
                 }
 
-                // Visual blue pentagon selection handles when tapping an existing highlight/underline/strike/wavy
                 tappedHighlightHandles?.let { (startTip, endTip) ->
-                    val halfW = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() }
-                    val handleColor = Color(0xFF2196F3)
-                    listOf(startTip, endTip).forEach { tip ->
-                        androidx.compose.foundation.Canvas(
-                            modifier = Modifier
-                                .offset {
-                                    IntOffset(
-                                        (tip.x - halfW).roundToInt(),
-                                        (tip.y - 2f).roundToInt()
-                                    )
-                                }
-                                .size(width = 24.dp, height = 28.dp)
-                        ) {
-                            val w = size.width
-                            val h = size.height
-                            val p = androidx.compose.ui.graphics.Path().apply {
-                                moveTo(w / 2f, 0f)
-                                lineTo(w, h * 0.38f)
-                                lineTo(w, h)
-                                lineTo(0f, h)
-                                lineTo(0f, h * 0.38f)
-                                close()
-                            }
-                            drawPath(p, color = handleColor)
-                        }
-                    }
+                    ReadiumHighlightHandlesOverlay(startTip = startTip, endTip = endTip)
                 }
 
                 if (error == null) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .size(56.dp)
-                            .clickable { onToggleBookmark() },
-                        contentAlignment = Alignment.TopEnd
-                    ) {
-                        if (isCurrentPositionBookmarked) Icon(
-                            imageVector = Icons.Filled.Bookmark,
-                            contentDescription = "Bookmarked",
-                            tint = Color.White,
-                            modifier = Modifier
-                                .padding(top = 6.dp, end = 10.dp)
-                                .size(22.dp)
-                        )
-                    }
+                    ReadiumBookmarkCorner(
+                        isCurrentPositionBookmarked = isCurrentPositionBookmarked,
+                        onToggleBookmark = onToggleBookmark,
+                        modifier = Modifier.align(Alignment.TopEnd)
+                    )
                 }
             }
 
             if (error == null) {
-                val chapterCount = chapterTitles.size.coerceAtLeast(1)
-                val chapterWordCountsArray = remember(chapterWordCounts) {
-                    if (chapterWordCounts.isEmpty()) null else chapterWordCounts.toIntArray()
-                }
-                val fallbackChWords = chapterWordCounts
-                    .getOrNull(chapterIndexState)?.takeIf { it > 0 }
-                    ?: (if (totalWords > 0) totalWords / chapterCount else 250).coerceAtLeast(1)
-                val footerDensity = androidx.compose.ui.platform.LocalDensity.current
-                val hostWdp = gestureFrameRef?.width?.takeIf { it > 0 }?.let { with(footerDensity) { it.toDp().value } } ?: 360f
-                val hostHdp = gestureFrameRef?.height?.takeIf { it > 0 }?.let { with(footerDensity) { it.toDp().value } } ?: 700f
-                val effectiveReadiumLineMul = com.omnitrack.app.data.reader.ReaderTypographyPolicy.effectiveLineHeightForMetrics(settings)
-                val fallbackWordsPerScreen = com.omnitrack.app.data.reader.ReaderProgressCalculator.estimateWordsPerScreen(
-                    viewportWidthDp = hostWdp,
-                    viewportHeightDp = hostHdp,
-                    fontSizeSp = settings.fontSizeSp,
-                    lineHeightMultiplier = effectiveReadiumLineMul,
-                    horizontalMarginDp = settings.horizontalMarginDp.toFloat()
-                )
-                val readiumVertPadCssPx = 48.0
-                val readiumLineHeightCssPx = (settings.fontSizeSp * effectiveReadiumLineMul).toDouble()
-                val progressStats = com.omnitrack.app.data.reader.ReaderProgressCalculator.computeFooterStats(
-                    chapterIndex = chapterIndexState,
-                    chapterFraction = chapterProgression,
-                    chapterWordCount = fallbackChWords,
-                    chapterWordCounts = chapterWordCountsArray,
-                    totalWordsOverride = totalWords,
-                    totalChapters = chapterCount,
-                    fallbackBookFraction = progression,
-                    chapterHeightPx = liveScrollHeightPx,
-                    viewportHeightPx = liveViewportHeightPx,
-                    scrollTopPx = liveScrollTopPx,
-                    verticalPaddingPx = readiumVertPadCssPx,
-                    lineHeightPx = readiumLineHeightCssPx,
+                ReadiumCanvasFooter(
+                    chapterTitles = chapterTitles,
+                    chapterWordCounts = chapterWordCounts,
+                    chapterIndexState = chapterIndexState,
+                    chapterProgression = chapterProgression,
+                    progression = progression,
+                    totalWords = totalWords,
+                    settings = settings,
+                    gestureFrameRef = gestureFrameRef,
+                    liveScrollHeightPx = liveScrollHeightPx,
+                    liveViewportHeightPx = liveViewportHeightPx,
+                    liveScrollTopPx = liveScrollTopPx,
                     calibratedWordsPerScreen = calibratedWordsPerScreen,
-                    fallbackWordsPerScreen = fallbackWordsPerScreen
-                )
-                LaunchedEffect(progressStats.measuredWordsPerScreen) {
-                    if (progressStats.measuredWordsPerScreen > 0.0 &&
-                        kotlin.math.abs(progressStats.measuredWordsPerScreen - calibratedWordsPerScreen) > 0.5
-                    ) {
-                        calibratedWordsPerScreen = progressStats.measuredWordsPerScreen
-                    }
-                }
-                ReaderBottomStatusFooter(
-                    chapterTitle = chapterTitles.getOrNull(chapterIndexState)
-                        ?: "Chapter ${chapterIndexState + 1}",
-                    chMinsLeft = progressStats.chMinsLeft,
-                    bookMinsLeft = progressStats.bookMinsLeft,
-                    curChPage = progressStats.curChPage,
-                    chPages = progressStats.chPages,
-                    currentPage = progressStats.currentPage,
-                    totalPages = progressStats.totalPages,
+                    onCalibratedWordsPerScreenChange = { calibratedWordsPerScreen = it },
                     backgroundColor = if (cinematic) Color.Transparent else Color(containerBgArgb),
-                    modifier = Modifier.onGloballyPositioned { coords ->
-                        val hDp = with(footerDensity) { coords.size.height.toDp() }
-                        if (hDp > 0.dp) onFooterHeightChanged(hDp)
-                    }
+                    onFooterHeightChanged = onFooterHeightChanged
                 )
             }
         }

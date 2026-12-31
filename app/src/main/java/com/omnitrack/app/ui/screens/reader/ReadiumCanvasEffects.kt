@@ -1,0 +1,554 @@
+package com.omnitrack.app.ui.screens.reader
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.fragment.app.FragmentContainerView
+import com.omnitrack.app.data.preferences.ReaderThemeSettings
+import com.omnitrack.app.util.AppLogger
+import kotlin.coroutines.coroutineContext
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import org.json.JSONTokener
+
+internal fun captureReadiumCoverBitmap(
+    frame: ReadiumGestureFrameLayout?
+): ImageBitmap? {
+    frame ?: return null
+    if (!frame.isShown || frame.width <= 0 || frame.height <= 0 ||
+        frame.width > 4096 || frame.height > 4096
+    ) {
+        return null
+    }
+    return runCatching {
+        val bitmap = Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888)
+        frame.draw(Canvas(bitmap))
+        val sample = intArrayOf(
+            bitmap.getPixel(bitmap.width / 4, bitmap.height / 4),
+            bitmap.getPixel(bitmap.width / 2, bitmap.height / 4),
+            bitmap.getPixel(3 * bitmap.width / 4, bitmap.height / 4),
+            bitmap.getPixel(bitmap.width / 4, bitmap.height / 2),
+            bitmap.getPixel(bitmap.width / 2, bitmap.height / 2),
+            bitmap.getPixel(3 * bitmap.width / 4, bitmap.height / 2),
+            bitmap.getPixel(bitmap.width / 4, 3 * bitmap.height / 4),
+            bitmap.getPixel(bitmap.width / 2, 3 * bitmap.height / 4),
+            bitmap.getPixel(3 * bitmap.width / 4, 3 * bitmap.height / 4)
+        )
+        if (sample.all { it == sample[0] }) {
+            bitmap.recycle()
+            return@runCatching null
+        }
+        bitmap.asImageBitmap()
+    }.getOrNull()
+}
+
+internal suspend fun runReadiumLandingEnforcement(
+    controller: ReadiumReaderController,
+    refs: ReadiumHostRefs,
+    isScrollMode: () -> Boolean
+) {
+    var handledId = -1L
+    while (coroutineContext.isActive) {
+        val request = controller.landingRequest
+        if (request == null || request.id == handledId) {
+            delay(50L)
+            continue
+        }
+        if (!isScrollMode()) {
+            controller.cancelLanding()
+            handledId = request.id
+            continue
+        }
+        val waitDeadline = System.currentTimeMillis() + 3000L
+        while (coroutineContext.isActive && controller.currentHref() != request.href &&
+            System.currentTimeMillis() < waitDeadline &&
+            controller.landingRequest?.id == request.id
+        ) {
+            delay(40L)
+        }
+        if (controller.landingRequest?.id != request.id) continue
+        val scrollTarget = if (request.bottom) "el.scrollHeight" else "0"
+        val script = "(function(){if(document.readyState==='loading'||!document.body)return '';" +
+            "var el=document.scrollingElement||document.documentElement;window.scrollTo(0,$scrollTarget);" +
+            "var p=0;for(var i=0;i<document.images.length;i++){if(!document.images[i].complete)p++;}" +
+            "return el.scrollHeight+'|'+el.scrollTop+'|'+window.innerHeight+'|'+p;})()"
+        var lastHeight = -1.0
+        var stableChecks = 0
+        val deadline = System.currentTimeMillis() + 3000L
+        while (coroutineContext.isActive && System.currentTimeMillis() < deadline &&
+            controller.landingRequest?.id == request.id
+        ) {
+            val raw = controller.evaluateJs(script)?.trim()?.removeSurrounding("\"").orEmpty()
+            val parts = raw.split("|").mapNotNull { it.toDoubleOrNull() }
+            if (parts.size == 4) {
+                val (height, top, inner, pending) = parts
+                val atTarget = if (request.bottom) top + inner >= height - 2.0 else top <= 1.0
+                stableChecks = if (height == lastHeight && atTarget) stableChecks + 1 else 0
+                lastHeight = height
+                if (stableChecks >= 2 && pending == 0.0) break
+                if (stableChecks >= 6) break
+            }
+            delay(40L)
+        }
+        if (controller.landingRequest?.id == request.id) {
+            controller.cancelLanding()
+        }
+        refreshJsScrollEdges(controller, refs)
+        handledId = request.id
+    }
+}
+
+internal suspend fun runReadiumSelectionEdgeScrollLoop(
+    controller: ReadiumReaderController,
+    gestureFrameProvider: () -> ReadiumGestureFrameLayout?,
+    isScrollMode: () -> Boolean,
+    edgeScrollDirProvider: () -> Int,
+    edgeScrollFromTouchProvider: () -> Boolean,
+    edgeScrollProxProvider: () -> Float,
+    edgeScrollXFracProvider: () -> Float,
+    edgeScrollYFracProvider: () -> Float,
+    edgeScrollMovedEndProvider: () -> String,
+    lastEdgeDragEventMsProvider: () -> Long,
+    onStopEdgeAutoScroll: (emitSettled: Boolean) -> Unit
+) {
+    AppLogger.d(
+        "ReadiumEdgeScroll",
+        "loop start dir=${edgeScrollDirProvider()} prox=${"%.2f".format(edgeScrollProxProvider())} end=${edgeScrollMovedEndProvider()}"
+    )
+    var tick = 0
+    while (coroutineContext.isActive && edgeScrollDirProvider() != 0) {
+        if (!isScrollMode()) {
+            AppLogger.d("ReadiumEdgeScroll", "stop reason=not_scroll_mode")
+            onStopEdgeAutoScroll(false)
+            break
+        }
+        val fromTouch = edgeScrollFromTouchProvider()
+        val idleMs = System.currentTimeMillis() - lastEdgeDragEventMsProvider()
+        val idleLimitMs = if (fromTouch) 1600L else 2400L
+        if (idleMs > idleLimitMs) {
+            AppLogger.d("ReadiumEdgeScroll", "stop reason=idle_watchdog(${idleMs}ms) ticks=$tick")
+            onStopEdgeAutoScroll(true)
+            break
+        }
+        val dir = edgeScrollDirProvider()
+        val stepPx = computeReadiumEdgeScrollStep(
+            edgeDir = dir,
+            edgeProximity = edgeScrollProxProvider(),
+            minStepPx = 5f,
+            maxStepPx = 20f
+        )
+        if (stepPx != 0.0) {
+            val xFrac = edgeScrollXFracProvider()
+            val yFrac = edgeScrollYFracProvider()
+            val movedEnd = edgeScrollMovedEndProvider()
+            val res = controller.autoScrollAndExtendSelectionJs(
+                stepPx = stepPx,
+                xFrac = xFrac,
+                yFrac = yFrac,
+                movedEnd = movedEnd,
+                allowExtend = fromTouch
+            )
+            tick++
+            if (tick == 1 || tick % 25 == 0) {
+                AppLogger.d("ReadiumEdgeScroll", "tick=$tick step=${"%.1f".format(stepPx)} touch=$fromTouch res=$res")
+            }
+            if (res.startsWith("stuck:")) {
+                val frame = gestureFrameProvider()
+                val density = frame?.resources?.displayMetrics?.density ?: 3f
+                val nativeMoved = frame?.scrollActiveWebViewByPx((stepPx * density).roundToInt()) == true
+                if (nativeMoved) {
+                    if (fromTouch) {
+                        controller.extendSelectionAtJs(
+                            xFrac = xFrac,
+                            yFrac = yFrac,
+                            movedEnd = movedEnd,
+                            dir = dir
+                        )
+                    }
+                    if (tick == 1) AppLogger.d("ReadiumEdgeScroll", "native WebView.scrollBy fallback moved")
+                } else {
+                    AppLogger.d("ReadiumEdgeScroll", "stop reason=$res(native_stuck)")
+                    onStopEdgeAutoScroll(true)
+                    break
+                }
+            } else if (!res.startsWith("ok:")) {
+                AppLogger.d("ReadiumEdgeScroll", "stop reason=$res ticks=$tick")
+                onStopEdgeAutoScroll(true)
+                break
+            }
+        }
+        delay(24L)
+    }
+}
+
+internal suspend fun runReadiumSelectionFallbackPoll(
+    controller: ReadiumReaderController,
+    jsSelectionBridgeSeenProvider: () -> Boolean,
+    onDecodedSelection: suspend (String) -> Unit
+) {
+    while (coroutineContext.isActive) {
+        delay(if (jsSelectionBridgeSeenProvider()) 2500L else 600L)
+        if (jsSelectionBridgeSeenProvider() || controller.landingRequest != null) continue
+        val probeRaw = controller.evaluateJs(
+            "(function(){if(document.readyState==='loading'||!document.body)return 'wait';" +
+                "var s=window.getSelection();" +
+                "if(!s||s.rangeCount===0||s.isCollapsed)return '';" +
+                "var t=s.toString();if(!t||!t.trim())return '';" +
+                "var r=s.getRangeAt(0);var rect=r.getBoundingClientRect();" +
+                "var c=r.commonAncestorContainer;var root=(c.nodeType===3?c.parentNode:c);" +
+                "var pre=document.createRange();pre.selectNodeContents(root);" +
+                "pre.setEnd(r.startContainer,r.startOffset);" +
+                "var post=document.createRange();post.selectNodeContents(root);" +
+                "post.setStart(r.endContainer,r.endOffset);" +
+                "return JSON.stringify({t:t,b:pre.toString().slice(-80)," +
+                "a:post.toString().slice(0,80)," +
+                "l:rect.left,tp:rect.top,rt:rect.right,bt:rect.bottom," +
+                "vw:window.innerWidth||0,vh:window.innerHeight||0," +
+                "r:(typeof window.readium!=='undefined'?1:0)});})()"
+        )
+        val decoded = runCatching {
+            if (probeRaw.isNullOrBlank() || probeRaw == "null") ""
+            else JSONTokener(probeRaw).nextValue() as? String ?: ""
+        }.getOrDefault("")
+        onDecodedSelection(decoded)
+    }
+}
+
+internal suspend fun runReadiumAutoScrollLoop(
+    controller: ReadiumReaderController,
+    mode: AutoScrollMode,
+    autoScrollSpeed: Int,
+    rollingBlindProvider: () -> Float,
+    onRollingBlindChange: (Float) -> Unit,
+    chapterIndexProvider: () -> Int,
+    chapterCountProvider: () -> Int,
+    onAutoScrollChapterEnd: () -> Unit,
+    onStopAutoScroll: () -> Unit
+) {
+    if (mode == AutoScrollMode.RSVP) return
+    val speed = autoScrollSpeed.coerceIn(1, 100)
+    while (coroutineContext.isActive) {
+        val atEnd = when (mode) {
+            AutoScrollMode.SCROLL_PIXEL -> {
+                delay(16L)
+                controller.scrollByJs((0.4 + (speed / 100.0) * 5.2) * 2.0)
+            }
+            AutoScrollMode.SCROLL_LINE -> {
+                delay((1600L - speed * 14L).coerceIn(180L, 1600L))
+                controller.scrollByJs(56.0)
+            }
+            AutoScrollMode.SCROLL_PAGE -> {
+                delay((12000L - speed * 100L).coerceIn(1800L, 12000L))
+                val h = controller.evaluateJs("window.innerHeight")
+                    ?.filter { it.isDigit() || it == '.' }?.toDoubleOrNull() ?: 800.0
+                controller.scrollByJs(h * 0.88)
+            }
+            AutoScrollMode.ROLLING_BLIND_PIXEL -> {
+                delay(16L)
+                val next = rollingBlindProvider() + 0.0008f + (speed / 100f) * 0.005f
+                if (next >= 1f) {
+                    onRollingBlindChange(0f)
+                    val h = controller.evaluateJs("window.innerHeight")
+                        ?.filter { it.isDigit() || it == '.' }?.toDoubleOrNull() ?: 800.0
+                    controller.scrollByJs(h * 0.9)
+                } else {
+                    onRollingBlindChange(next)
+                    false
+                }
+            }
+            AutoScrollMode.ROLLING_BLIND_LINE -> {
+                delay((1200L - speed * 10L).coerceIn(160L, 1200L))
+                val next = rollingBlindProvider() + 0.055f
+                if (next >= 1f) {
+                    onRollingBlindChange(0f)
+                    val h = controller.evaluateJs("window.innerHeight")
+                        ?.filter { it.isDigit() || it == '.' }?.toDoubleOrNull() ?: 800.0
+                    controller.scrollByJs(h * 0.9)
+                } else {
+                    onRollingBlindChange(next)
+                    false
+                }
+            }
+            AutoScrollMode.RSVP -> false
+        }
+        if (atEnd) {
+            val idx = chapterIndexProvider()
+            if (idx < chapterCountProvider() - 1) {
+                onAutoScrollChapterEnd()
+                delay(600L)
+            } else {
+                onStopAutoScroll()
+                break
+            }
+        }
+    }
+}
+
+internal suspend fun handleDecodedReadiumSelection(
+    decoded: String,
+    controller: ReadiumReaderController,
+    decodeBoundsFromProbe: (JSONObject?) -> Pair<Offset, Float>?,
+    lastSelectionKeyProvider: () -> String,
+    onLastSelectionKeyChange: (String) -> Unit,
+    onSelectionText: (String, String?, Offset?, Float?) -> Unit,
+    onSelectionCleared: () -> Unit
+) {
+    if (controller.landingRequest != null) return
+    if (decoded == "wait") return
+    var selected = ""
+    var locatorJson: String? = null
+    var anchor: Offset? = null
+    var anchorBottomY: Float? = null
+    if (decoded.startsWith("{")) {
+        val obj = runCatching { JSONObject(decoded) }.getOrNull()
+        val bounds = decodeBoundsFromProbe(obj)
+        anchor = bounds?.first
+        anchorBottomY = bounds?.second
+        val native = if (obj?.optInt("r", 0) == 1) controller.currentSelectionInfo() else null
+        if (native != null) {
+            selected = native.first
+            locatorJson = native.second
+        } else {
+            selected = obj?.optString("t").orEmpty()
+        }
+        if (native == null && selected.isNotBlank()) {
+            locatorJson = controller.currentLocatorJson()?.let { base ->
+                runCatching {
+                    JSONObject(base).put(
+                        "text",
+                        JSONObject()
+                            .put("before", obj?.optString("b").orEmpty())
+                            .put("highlight", selected.take(500))
+                            .put("after", obj?.optString("a").orEmpty())
+                    ).toString()
+                }.getOrDefault(base)
+            }
+        }
+    }
+    val key = if (selected.isBlank()) "" else selected + "|" + locatorJson.orEmpty()
+    if (key.isNotBlank()) {
+        onLastSelectionKeyChange(key)
+        controller.selectionActive = true
+        onSelectionText(selected, locatorJson, anchor, anchorBottomY)
+    } else if (lastSelectionKeyProvider().isNotBlank() || controller.selectionActive) {
+        onLastSelectionKeyChange("")
+        if (controller.selectionActive) {
+            controller.selectionActive = false
+            onSelectionCleared()
+        }
+    }
+}
+
+internal fun bindReadiumGestureFrameCallbacks(
+    wrapper: ReadiumGestureFrameLayout,
+    containerBgArgb: Int,
+    refs: ReadiumHostRefs,
+    controller: ReadiumReaderController,
+    hostScope: CoroutineScope,
+    settingsProvider: () -> ReaderThemeSettings,
+    onUpdateLiveSettings: (ReaderThemeSettings) -> Unit,
+    onPersistSettings: (ReaderThemeSettings) -> Unit,
+    onIsPinchingFontSizeChange: (Boolean) -> Unit,
+    gesturesBlockedProvider: () -> Boolean,
+    edgeScrollDirProvider: () -> Int,
+    edgeScrollFromTouchProvider: () -> Boolean,
+    onTouchDragEdgeStart: (dir: Int, prox: Float, xf: Float, yf: Float) -> Unit,
+    onTouchDragEdgeStop: () -> Unit,
+    onSelectionChanging: () -> Unit,
+    isTtsActiveProvider: () -> Boolean,
+    isTtsScreenLockedProvider: () -> Boolean,
+    onToggleOverlay: () -> Unit,
+    onBeginTtsScrub: () -> Unit,
+    onTtsScrubAtText: (String, Int) -> Unit,
+    onCommitTtsScrub: () -> Unit,
+    onUserTouchDownStopEdgeScroll: () -> Unit,
+    onDismissCover: () -> Unit,
+    onClearTappedHandles: () -> Unit,
+    onContentScrolled: () -> Unit,
+    onScrollEdgeRefresh: () -> Unit,
+    onPinchHud: (Int?) -> Unit,
+    chapterIndexProvider: () -> Int,
+    chapterCountProvider: () -> Int,
+    onChapterGesture: (Int, Boolean) -> Unit,
+    swipeOffsetX: Animatable<Float, AnimationVector1D>,
+    swipeAlpha: Animatable<Float, AnimationVector1D>,
+    onSkipNextCoverCapture: () -> Unit
+) {
+    wrapper.setBackgroundColor(containerBgArgb)
+    wrapper.desiredWebViewBgArgb = containerBgArgb
+    wrapper.disablePagerSwipe = settingsProvider().readiumScrollMode
+    wrapper.syncChildViews()
+    (wrapper.getChildAt(0) as? FragmentContainerView)?.setBackgroundColor(containerBgArgb)
+    wrapper.currentFontSizeSp = { settingsProvider().fontSizeSp }
+    wrapper.onPinchBegin = {
+        if (refs.appliedScrollMode) {
+            onIsPinchingFontSizeChange(true)
+            controller.lastProgrammaticScrollMs = System.currentTimeMillis()
+            hostScope.launch { controller.captureVisibleReadingAnchorJs() }
+        }
+    }
+    wrapper.onPinchFontSize = { fontSp ->
+        if (refs.appliedScrollMode) {
+            controller.lastProgrammaticScrollMs = System.currentTimeMillis()
+        }
+        onUpdateLiveSettings(settingsProvider().copy(fontSizeSp = fontSp))
+    }
+    wrapper.onPinchEnd = { fontSp ->
+        val next = settingsProvider().copy(fontSizeSp = fontSp.roundToInt().toFloat())
+        onUpdateLiveSettings(next)
+        onPersistSettings(next)
+        if (refs.appliedScrollMode) {
+            hostScope.launch {
+                delay(140L)
+                controller.restoreVisibleReadingAnchorJs()
+                delay(90L)
+                controller.clearVisibleReadingAnchorJs()
+                onIsPinchingFontSizeChange(false)
+            }
+        } else {
+            onIsPinchingFontSizeChange(false)
+        }
+    }
+    wrapper.pullEnabled = {
+        settingsProvider().readiumScrollMode &&
+            settingsProvider().chapterPullToSwitch &&
+            controller.isReady
+    }
+    wrapper.chapterProgressionSnapshot = { refs.chapterProgression }
+    wrapper.jsAtTopSnapshot = { refs.jsAtTop }
+    wrapper.jsAtBottomSnapshot = { refs.jsAtBottom }
+    wrapper.gesturesBlocked = {
+        gesturesBlockedProvider() || controller.selectionActive || controller.isDraggingSelectionHandle
+    }
+    wrapper.isSelectionActive = { controller.selectionActive }
+    wrapper.isSelectionHandleDragging = {
+        controller.isDraggingSelectionHandle || edgeScrollDirProvider() != 0
+    }
+    wrapper.onTouchSelectionDragEdge = { dir, prox, xf, yf ->
+        if (dir != 0 && prox > 0f && settingsProvider().readiumScrollMode) {
+            controller.isDraggingSelectionHandle = true
+            onSelectionChanging()
+            onTouchDragEdgeStart(dir, prox, xf, yf)
+        } else if (edgeScrollFromTouchProvider() && edgeScrollDirProvider() != 0) {
+            onTouchDragEdgeStop()
+        }
+    }
+    wrapper.isTtsActive = isTtsActiveProvider
+    wrapper.isTtsScreenLocked = isTtsScreenLockedProvider
+    var ttsScrubMoveJob: Job? = null
+    wrapper.onTtsTap = onToggleOverlay
+    wrapper.onTtsScrubBegin = {
+        controller.isTtsFingerScrubbing = true
+        onBeginTtsScrub()
+    }
+    wrapper.onTtsScrubMove = { xPx, yPx ->
+        val fw = wrapper.width.toFloat()
+        val fh = wrapper.height.toFloat()
+        val edgePx = 72f * wrapper.resources.displayMetrics.density
+        ttsScrubMoveJob?.cancel()
+        ttsScrubMoveJob = hostScope.launch {
+            if (!controller.isTtsFingerScrubbing) return@launch
+            if (fh > 0f && yPx < edgePx) {
+                controller.scrollByJs(-30.0)
+            } else if (fh > 0f && yPx > fh - edgePx) {
+                controller.scrollByJs(30.0)
+            }
+            val hit = controller.hitTestParagraphAtHostPoint(xPx, yPx, fw, fh)
+            if (hit != null && controller.isTtsFingerScrubbing) {
+                onTtsScrubAtText(hit.first, hit.second)
+            }
+        }
+    }
+    wrapper.onTtsScrubEnd = {
+        ttsScrubMoveJob?.cancel()
+        ttsScrubMoveJob = null
+        controller.isTtsFingerScrubbing = false
+        controller.lastTtsScrubCommitMs = System.currentTimeMillis()
+        onCommitTtsScrub()
+    }
+    wrapper.onUserTouchDown = {
+        onUserTouchDownStopEdgeScroll()
+        controller.cancelLanding()
+        onDismissCover()
+    }
+    wrapper.onUserScrolled = {
+        if (!controller.isDraggingSelectionHandle && edgeScrollDirProvider() == 0) {
+            onClearTappedHandles()
+            onContentScrolled()
+        }
+    }
+    wrapper.onUserTouchUp = {
+        if (edgeScrollDirProvider() != 0) onTouchDragEdgeStop()
+        onScrollEdgeRefresh()
+    }
+    wrapper.onPinchHud = onPinchHud
+    wrapper.onPullPrevious = {
+        val index = chapterIndexProvider()
+        if (index > 0) onChapterGesture(index - 1, true)
+    }
+    wrapper.onPullNext = {
+        val index = chapterIndexProvider()
+        if (index < chapterCountProvider() - 1) onChapterGesture(index + 1, false)
+    }
+    wrapper.swipeEnabled = {
+        settingsProvider().readiumScrollMode && settingsProvider().chapterSwipeToSwitch
+    }
+    wrapper.canSwipePrevious = { chapterIndexProvider() > 0 }
+    wrapper.canSwipeNext = { chapterIndexProvider() < chapterCountProvider() - 1 }
+    wrapper.onHorizontalSwipeDrag = { visualDx ->
+        hostScope.launch(start = CoroutineStart.UNDISPATCHED) { swipeOffsetX.snapTo(visualDx) }
+    }
+    wrapper.onHorizontalSwipeCancel = {
+        hostScope.launch {
+            swipeOffsetX.animateTo(
+                0f,
+                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+            )
+        }
+    }
+    wrapper.onSwipePrevious = {
+        val index = chapterIndexProvider()
+        if (index > 0) {
+            val w = (wrapper.width.takeIf { it > 0 } ?: 1080).toFloat()
+            hostScope.launch {
+                onSkipNextCoverCapture()
+                swipeOffsetX.animateTo(w * 0.34f, tween(95, easing = FastOutLinearInEasing))
+                swipeAlpha.snapTo(0.25f)
+                onChapterGesture(index - 1, false)
+                swipeOffsetX.snapTo(-w * 0.14f)
+                launch { swipeAlpha.animateTo(1f, tween(135)) }
+                swipeOffsetX.animateTo(0f, tween(145, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+    wrapper.onSwipeNext = {
+        val index = chapterIndexProvider()
+        if (index < chapterCountProvider() - 1) {
+            val w = (wrapper.width.takeIf { it > 0 } ?: 1080).toFloat()
+            hostScope.launch {
+                onSkipNextCoverCapture()
+                swipeOffsetX.animateTo(-w * 0.34f, tween(95, easing = FastOutLinearInEasing))
+                swipeAlpha.snapTo(0.25f)
+                onChapterGesture(index + 1, false)
+                swipeOffsetX.snapTo(w * 0.14f)
+                launch { swipeAlpha.animateTo(1f, tween(135)) }
+                swipeOffsetX.animateTo(0f, tween(145, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+}
