@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -264,6 +265,17 @@ fun BackupRestoreSheet(
     var isDeduplicating by remember { mutableStateOf(false) }
     val initialRestoreCompletedAtMs = remember { taskState.lastRestoreCompletedAtMs }
 
+    // Clear completed success/error feedback when leaving the sheet rather than on open,
+    // so a background backup/restore result that finished while closed is still shown once.
+    // clearFeedback() is already a no-op while a task is running.
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!BackupTaskManager.state.value.isRunning) {
+                BackupTaskManager.clearFeedback()
+            }
+        }
+    }
+
     LaunchedEffect(taskState.lastRestoreCompletedAtMs) {
         if (taskState.lastRestoreCompletedAtMs > initialRestoreCompletedAtMs && taskState.lastRestoreCompletedAtMs > 0L) {
             onRestoreCompleted()
@@ -462,7 +474,11 @@ fun BackupRestoreSheet(
                     onToggleShowPassword = { showCreatePassword = !showCreatePassword },
                     isProcessing = isProcessing,
                     anyCreateSelected = anyCreateSelected,
-                    onLaunchExport = { filename -> exportFileLauncher.launch(filename) }
+                    onLaunchExport = { filename ->
+                        localStatusMessage = null
+                        BackupTaskManager.clearFeedback()
+                        exportFileLauncher.launch(filename)
+                    }
                 )
                 1 -> BackupRestoreTabContent(
                     context = context,
