@@ -527,32 +527,32 @@ internal suspend fun EnrichmentRepository.fetchKitsuSeasonDataImpl(title: String
             val items = client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList()
                 val body = resp.body?.string() ?: return@use emptyList()
-                val root = json.parseToJsonElement(body).jsonObject
-                root["data"]?.jsonArray?.mapNotNull { it.jsonObject } ?: emptyList()
+                val root = json.parseToJsonElement(body) as? JsonObject ?: return@use emptyList()
+                (root["data"] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
             }
 
             if (items.isEmpty()) continue
 
             if (seasonNumber <= 1) {
                 matchedAnime = items.firstOrNull { item ->
-                    val attrs = item["attributes"]?.jsonObject
-                    val canonical = attrs?.get("canonicalTitle")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val titlesObj = attrs?.get("titles")?.jsonObject
-                    val allTitles = titlesObj?.values?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty() + canonical
+                    val attrs = item["attributes"] as? JsonObject
+                    val canonical = (attrs?.get("canonicalTitle") as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    val titlesObj = attrs?.get("titles") as? JsonObject
+                    val allTitles = titlesObj?.values?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty() + canonical
                     isTitleMatchingBase(baseTitle, *allTitles.toTypedArray())
                 }
                 if (matchedAnime != null) break
             } else {
                 for (item in items) {
-                    val attrs = item["attributes"]?.jsonObject
-                    val canonical = attrs?.get("canonicalTitle")?.jsonPrimitive?.contentOrNull?.lowercase() ?: ""
-                    val titlesObj = attrs?.get("titles")?.jsonObject
-                    val allTitlesRaw = titlesObj?.values?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty() + canonical
+                    val attrs = item["attributes"] as? JsonObject
+                    val canonical = (attrs?.get("canonicalTitle") as? JsonPrimitive)?.contentOrNull?.lowercase() ?: ""
+                    val titlesObj = attrs?.get("titles") as? JsonObject
+                    val allTitlesRaw = titlesObj?.values?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty() + canonical
                     if (!isTitleMatchingBase(baseTitle, *allTitlesRaw.toTypedArray())) continue
                     val allTitles = allTitlesRaw.map { it.lowercase() }
-                    val posterObj = attrs?.get("posterImage")?.jsonObject
-                    val hasPoster = posterObj?.get("large")?.jsonPrimitive?.contentOrNull != null ||
-                        posterObj?.get("original")?.jsonPrimitive?.contentOrNull != null
+                    val posterObj = attrs?.get("posterImage") as? JsonObject
+                    val hasPoster = (posterObj?.get("large") as? JsonPrimitive)?.contentOrNull != null ||
+                        (posterObj?.get("original") as? JsonPrimitive)?.contentOrNull != null
                     val isSeasonMatch = allTitles.any { t ->
                         t.contains("${seasonNumber}nd") ||
                         t.contains("${seasonNumber}rd") ||
@@ -575,10 +575,10 @@ internal suspend fun EnrichmentRepository.fetchKitsuSeasonDataImpl(title: String
 
         if (matchedAnime == null) return@withContext null
 
-        val posterObj = matchedAnime["attributes"]?.jsonObject?.get("posterImage")?.jsonObject
-        val posterUrl = posterObj?.get("large")?.jsonPrimitive?.contentOrNull
-            ?: posterObj?.get("original")?.jsonPrimitive?.contentOrNull
-            ?: posterObj?.get("medium")?.jsonPrimitive?.contentOrNull
+        val posterObj = (matchedAnime["attributes"] as? JsonObject)?.get("posterImage") as? JsonObject
+        val posterUrl = (posterObj?.get("large") as? JsonPrimitive)?.contentOrNull
+            ?: (posterObj?.get("original") as? JsonPrimitive)?.contentOrNull
+            ?: (posterObj?.get("medium") as? JsonPrimitive)?.contentOrNull
 
         val result = EnrichmentRepository.KitsuSeasonData(posterUrl = posterUrl, stills = emptyMap())
         kitsuSeasonDataCache[cacheKey] = result

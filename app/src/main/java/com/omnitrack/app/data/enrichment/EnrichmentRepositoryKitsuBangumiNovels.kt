@@ -73,11 +73,11 @@ internal suspend fun EnrichmentRepository.fetchKitsuNovelDetailsImpl(title: Stri
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@withGeneralPacing null
                     val body = resp.body?.string() ?: return@withGeneralPacing null
-                    val root = json.parseToJsonElement(body).jsonObject
-                    val data = root["data"]?.jsonArray.orEmpty()
+                    val root = json.parseToJsonElement(body) as? JsonObject ?: return@withGeneralPacing null
+                    val data = (root["data"] as? JsonArray).orEmpty()
                     val matchedNode = data.firstOrNull { elem ->
-                        val attrs = elem.jsonObject["attributes"]?.jsonObject ?: return@firstOrNull false
-                        val titles = attrs["titles"]?.jsonObject
+                        val attrs = (elem as? JsonObject)?.get("attributes") as? JsonObject ?: return@firstOrNull false
+                        val titles = attrs["titles"] as? JsonObject
                         isNovelTitleMatch(
                             cleanQuery,
                             listOf(
@@ -88,27 +88,27 @@ internal suspend fun EnrichmentRepository.fetchKitsuNovelDetailsImpl(title: Stri
                                 titles?.get("ja_jp").cleanString()
                             )
                         )
-                    }?.jsonObject ?: return@withGeneralPacing null
+                    } as? JsonObject ?: return@withGeneralPacing null
 
                     val kitsuId = matchedNode["id"].cleanString() ?: return@withGeneralPacing null
-                    val attrs = matchedNode["attributes"]?.jsonObject ?: return@withGeneralPacing null
-                    val cats = root["included"]?.jsonArray.orEmpty()
-                        .filter { it.jsonObject["type"].cleanString() == "categories" }
-                        .mapNotNull { it.jsonObject["attributes"]?.jsonObject?.get("title").cleanString() }
+                    val attrs = matchedNode["attributes"] as? JsonObject ?: return@withGeneralPacing null
+                    val cats = (root["included"] as? JsonArray).orEmpty()
+                        .filter { (it as? JsonObject)?.get("type").cleanString() == "categories" }
+                        .mapNotNull { ((it as? JsonObject)?.get("attributes") as? JsonObject)?.get("title").cleanString() }
                         .distinct()
 
                     val res = KitsuNovelDetails(
                         kitsuId = kitsuId,
                         title = attrs["canonicalTitle"].cleanString() ?: cleanQuery,
                         synopsis = attrs["synopsis"].cleanString() ?: attrs["description"].cleanString(),
-                        chapterCount = attrs["chapterCount"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.takeIf { it > 0 },
-                        volumeCount = attrs["volumeCount"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.takeIf { it > 0 },
+                        chapterCount = (attrs["chapterCount"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.takeIf { it > 0 },
+                        volumeCount = (attrs["volumeCount"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.takeIf { it > 0 },
                         status = attrs["status"].cleanString(),
-                        score = attrs["averageRating"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull()?.let { it / 10f },
-                        posterUrl = attrs["posterImage"]?.jsonObject?.get("original").cleanString()
-                            ?: attrs["posterImage"]?.jsonObject?.get("large").cleanString(),
-                        bannerUrl = attrs["coverImage"]?.jsonObject?.get("original").cleanString()
-                            ?: attrs["coverImage"]?.jsonObject?.get("large").cleanString(),
+                        score = (attrs["averageRating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()?.let { it / 10f },
+                        posterUrl = (attrs["posterImage"] as? JsonObject)?.get("original").cleanString()
+                            ?: (attrs["posterImage"] as? JsonObject)?.get("large").cleanString(),
+                        bannerUrl = (attrs["coverImage"] as? JsonObject)?.get("original").cleanString()
+                            ?: (attrs["coverImage"] as? JsonObject)?.get("large").cleanString(),
                         categories = cats
                     )
                     kitsuNovelDetailsCache[cacheKey] = res

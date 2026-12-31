@@ -339,9 +339,9 @@ private suspend fun EnrichmentRepository.fetchKitsuMediaScore(title: String, sub
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@withGeneralPacing null
             val body = resp.body?.string() ?: return@withGeneralPacing null
-            val first = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray?.firstOrNull()?.jsonObject
+            val first = ((json.parseToJsonElement(body) as? JsonObject)?.get("data") as? JsonArray)?.firstOrNull() as? JsonObject
                 ?: return@withGeneralPacing null
-            first["attributes"]?.jsonObject?.get("averageRating")?.jsonPrimitive?.contentOrNull?.toFloatOrNull()
+            ((first["attributes"] as? JsonObject)?.get("averageRating") as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()
                 ?.takeIf { it > 0f }?.let { it / 10f }
         }
     } catch (e: Exception) {

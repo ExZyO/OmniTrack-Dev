@@ -461,19 +461,19 @@ internal suspend fun EnrichmentRepository.fetchKitsuNovelReactionsImpl(kitsuId: 
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withGeneralPacing emptyList()
                 val body = resp.body?.string() ?: return@withGeneralPacing emptyList()
-                val root = json.parseToJsonElement(body).jsonObject
-                val usersById = root["included"]?.jsonArray.orEmpty()
-                    .filter { it.jsonObject["type"].cleanString() == "users" }
+                val root = json.parseToJsonElement(body) as? JsonObject ?: return@withGeneralPacing emptyList()
+                val usersById = (root["included"] as? JsonArray).orEmpty()
+                    .filter { (it as? JsonObject)?.get("type").cleanString() == "users" }
                     .associate {
-                        (it.jsonObject["id"].cleanString() ?: "") to
-                            (it.jsonObject["attributes"]?.jsonObject?.get("name").cleanString() ?: "Kitsu Reader")
+                        ((it as? JsonObject)?.get("id").cleanString() ?: "") to
+                            (((it as? JsonObject)?.get("attributes") as? JsonObject)?.get("name").cleanString() ?: "Kitsu Reader")
                     }
-                root["data"]?.jsonArray.orEmpty().mapNotNull { elem ->
-                    val o = elem.jsonObject
-                    val attrs = o["attributes"]?.jsonObject ?: return@mapNotNull null
+                (root["data"] as? JsonArray).orEmpty().mapNotNull { elem ->
+                    val o = elem as? JsonObject ?: return@mapNotNull null
+                    val attrs = o["attributes"] as? JsonObject ?: return@mapNotNull null
                     val txt = attrs["reaction"].cleanString() ?: return@mapNotNull null
-                    val uid = o["relationships"]?.jsonObject?.get("user")?.jsonObject
-                        ?.get("data")?.jsonObject?.get("id").cleanString()
+                    val uid = ((o["relationships"] as? JsonObject)?.get("user") as? JsonObject)
+                        ?.get("data")?.let { (it as? JsonObject)?.get("id").cleanString() }
                     val author = uid?.let { usersById[it] } ?: "Kitsu Reader"
                     NovelReviewItem(author = author, source = "Kitsu", rating = null, comment = txt)
                 }

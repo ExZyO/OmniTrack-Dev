@@ -494,22 +494,28 @@ internal suspend fun OmniSearchRepository.searchJikanLightNovels(query: String):
         jikanClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@withGeneralPacing emptyList()
             val body = response.body?.string() ?: return@withGeneralPacing emptyList()
-            val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray ?: return@withGeneralPacing emptyList()
+            val root = json.parseToJsonElement(body) as? JsonObject ?: return@withGeneralPacing emptyList()
+            val data = root["data"] as? JsonArray ?: return@withGeneralPacing emptyList()
             data.mapNotNull { entry ->
-                val obj = entry.jsonObject
-                val malId = obj["mal_id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: return@mapNotNull null
+                val obj = entry as? JsonObject ?: return@mapNotNull null
+                val malId = (obj["mal_id"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: return@mapNotNull null
                 val title = obj["title_english"].cleanString() ?: obj["title"].cleanString() ?: return@mapNotNull null
                 val nativeTitle = obj["title_japanese"].cleanString()
-                val images = obj["images"]?.jsonObject
-                val coverUrl = images?.get("webp")?.jsonObject?.get("large_image_url").cleanString()
-                    ?: images?.get("jpg")?.jsonObject?.get("large_image_url").cleanString()
-                    ?: images?.get("jpg")?.jsonObject?.get("image_url").cleanString()
+                val images = obj["images"] as? JsonObject
+                val webp = images?.get("webp") as? JsonObject
+                val jpg = images?.get("jpg") as? JsonObject
+                val coverUrl = webp?.get("large_image_url").cleanString()
+                    ?: jpg?.get("large_image_url").cleanString()
+                    ?: jpg?.get("image_url").cleanString()
                     ?: return@mapNotNull null
                 val synopsis = OmniSearchRepository.cleanSynopsis(obj["synopsis"].cleanString())
-                val score = obj["score"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull()
-                val volumes = obj["volumes"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
-                val chapters = obj["chapters"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
-                val year = obj["published"]?.jsonObject?.get("prop")?.jsonObject?.get("from")?.jsonObject?.get("year").cleanString()
+                val score = (obj["score"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()
+                val volumes = (obj["volumes"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
+                val chapters = (obj["chapters"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
+                val published = obj["published"] as? JsonObject
+                val prop = published?.get("prop") as? JsonObject
+                val from = prop?.get("from") as? JsonObject
+                val year = from?.get("year").cleanString()
                 SearchResultItem(
                     title = title,
                     nativeTitle = nativeTitle,
@@ -545,11 +551,12 @@ internal suspend fun OmniSearchRepository.searchKitsuNovels(query: String): List
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@withGeneralPacing emptyList()
             val body = response.body?.string() ?: return@withGeneralPacing emptyList()
-            val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray ?: return@withGeneralPacing emptyList()
+            val root = json.parseToJsonElement(body) as? JsonObject ?: return@withGeneralPacing emptyList()
+            val data = root["data"] as? JsonArray ?: return@withGeneralPacing emptyList()
             data.mapNotNull { entry ->
-                val obj = entry.jsonObject
-                val attrs = obj["attributes"]?.jsonObject ?: return@mapNotNull null
-                val titlesObj = attrs["titles"]?.jsonObject
+                val obj = entry as? JsonObject ?: return@mapNotNull null
+                val attrs = obj["attributes"] as? JsonObject ?: return@mapNotNull null
+                val titlesObj = attrs["titles"] as? JsonObject
                 val eng = titlesObj?.get("en").cleanString() ?: titlesObj?.get("en_us").cleanString()
                 val rom = titlesObj?.get("en_jp").cleanString() ?: attrs["canonicalTitle"].cleanString()
                 val nat = titlesObj?.get("ja_jp").cleanString() ?: titlesObj?.get("ko_kr").cleanString()
@@ -559,18 +566,19 @@ internal suspend fun OmniSearchRepository.searchKitsuNovels(query: String): List
                     com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE -> nat ?: rom ?: eng
                 } ?: return@mapNotNull null
 
-                val posterObj = attrs["posterImage"]?.jsonObject
+                val posterObj = attrs["posterImage"] as? JsonObject
                 val coverUrl = posterObj?.get("original").cleanString()
                     ?: posterObj?.get("large").cleanString()
                     ?: posterObj?.get("medium").cleanString()
                     ?: return@mapNotNull null
-                val bannerUrl = attrs["coverImage"]?.jsonObject?.get("original").cleanString()
-                    ?: attrs["coverImage"]?.jsonObject?.get("large").cleanString()
+                val bannerObj = attrs["coverImage"] as? JsonObject
+                val bannerUrl = bannerObj?.get("original").cleanString()
+                    ?: bannerObj?.get("large").cleanString()
 
                 val synopsis = OmniSearchRepository.cleanSynopsis(attrs["synopsis"].cleanString() ?: attrs["description"].cleanString())
-                val score = attrs["averageRating"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull()?.let { it / 10f }
-                val chapters = attrs["chapterCount"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
-                val volumes = attrs["volumeCount"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
+                val score = (attrs["averageRating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()?.let { it / 10f }
+                val chapters = (attrs["chapterCount"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
+                val volumes = (attrs["volumeCount"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
                 val year = attrs["startDate"].cleanString()?.take(4)
                 val isWebNovel = (chapters ?: 0.0) > 60.0 || (volumes == null || volumes <= 1.0)
                 val novelPlatform = if (isWebNovel) "WEB_NOVEL" else "LIGHT_NOVEL"

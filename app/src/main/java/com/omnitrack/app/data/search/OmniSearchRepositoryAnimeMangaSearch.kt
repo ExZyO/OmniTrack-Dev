@@ -609,16 +609,16 @@ internal suspend fun OmniSearchRepository.searchKitsuManga(query: String): List<
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@withGeneralPacing emptyList()
             val body = response.body?.string() ?: return@withGeneralPacing emptyList()
-            val root = json.parseToJsonElement(body).jsonObject
-            val data = root["data"]?.jsonArray ?: return@withGeneralPacing emptyList()
+            val root = json.parseToJsonElement(body) as? JsonObject ?: return@withGeneralPacing emptyList()
+            val data = root["data"] as? JsonArray ?: return@withGeneralPacing emptyList()
 
             data.mapNotNull { entry ->
-                val obj = entry.jsonObject
-                val attrs = obj["attributes"]?.jsonObject ?: return@mapNotNull null
+                val obj = entry as? JsonObject ?: return@mapNotNull null
+                val attrs = obj["attributes"] as? JsonObject ?: return@mapNotNull null
                 val subtype = attrs["subtype"].cleanString()?.lowercase()
                 if (subtype == "novel") return@mapNotNull null
 
-                val titlesObj = attrs["titles"]?.jsonObject
+                val titlesObj = attrs["titles"] as? JsonObject
                 val eng = titlesObj?.get("en").cleanString() ?: titlesObj?.get("en_us").cleanString()
                 val rom = titlesObj?.get("en_jp").cleanString() ?: attrs["canonicalTitle"].cleanString()
                 val nat = titlesObj?.get("ja_jp").cleanString() ?: titlesObj?.get("ko_kr").cleanString()
@@ -628,17 +628,18 @@ internal suspend fun OmniSearchRepository.searchKitsuManga(query: String): List<
                     com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE -> nat ?: rom ?: eng
                 } ?: return@mapNotNull null
 
-                val posterObj = attrs["posterImage"]?.jsonObject
+                val posterObj = attrs["posterImage"] as? JsonObject
                 val coverUrl = posterObj?.get("large").cleanString()
                     ?: posterObj?.get("original").cleanString()
                     ?: posterObj?.get("medium").cleanString()
                     ?: return@mapNotNull null
-                val bannerUrl = attrs["coverImage"]?.jsonObject?.get("large").cleanString()
-                    ?: attrs["coverImage"]?.jsonObject?.get("original").cleanString()
+                val bannerObj = attrs["coverImage"] as? JsonObject
+                val bannerUrl = bannerObj?.get("large").cleanString()
+                    ?: bannerObj?.get("original").cleanString()
 
                 val synopsis = OmniSearchRepository.cleanSynopsis(attrs["synopsis"].cleanString() ?: attrs["description"].cleanString())
-                val score = attrs["averageRating"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull()?.let { it / 10f }
-                val chapters = attrs["chapterCount"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
+                val score = (attrs["averageRating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()?.let { it / 10f }
+                val chapters = (attrs["chapterCount"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
                 val year = attrs["startDate"].cleanString()?.take(4)
                 val originCountry = when (subtype) {
                     "manhwa" -> "KR"

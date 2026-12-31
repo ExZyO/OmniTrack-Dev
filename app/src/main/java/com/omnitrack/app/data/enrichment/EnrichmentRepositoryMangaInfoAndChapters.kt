@@ -273,7 +273,7 @@ internal suspend fun EnrichmentRepository.resolveMangaDexManga(
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@withMangaDexPacing null
             val body = resp.body?.string() ?: return@withMangaDexPacing null
-            val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray.orEmpty()
+            val data = ((json.parseToJsonElement(body) as? JsonObject)?.get("data") as? JsonArray).orEmpty()
             if (data.isEmpty()) return@withMangaDexPacing null
 
             val alStr = anilistId?.toString()
@@ -318,8 +318,8 @@ internal suspend fun EnrichmentRepository.fetchKitsuMangaChapters(
         val kitsuId = client.newCall(searchReq).execute().use { resp ->
             if (!resp.isSuccessful) return@withContext emptyMap()
             val body = resp.body?.string() ?: return@withContext emptyMap()
-            json.parseToJsonElement(body).jsonObject["data"]?.jsonArray?.firstOrNull()
-                ?.jsonObject?.get("id").cleanString()
+            ((json.parseToJsonElement(body) as? JsonObject)?.get("data") as? JsonArray)?.firstOrNull()
+                ?.let { (it as? JsonObject)?.get("id").cleanString() }
         } ?: return@withContext emptyMap()
 
         val chapReq = Request.Builder()
@@ -331,14 +331,14 @@ internal suspend fun EnrichmentRepository.fetchKitsuMangaChapters(
         client.newCall(chapReq).execute().use { resp ->
             if (!resp.isSuccessful) return@withContext emptyMap()
             val body = resp.body?.string() ?: return@withContext emptyMap()
-            val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray.orEmpty()
+            val data = ((json.parseToJsonElement(body) as? JsonObject)?.get("data") as? JsonArray).orEmpty()
             val map = mutableMapOf<Int, Pair<Int?, String>>()
             val extraTitleRegex = Regex("""(?i)\b(extras?|omake|bonus|afterword|side\s*story|interlude|special|echoes)\b""")
             for (node in data) {
-                val attrs = node.jsonObject["attributes"]?.jsonObject ?: continue
-                val chNum = attrs["number"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: continue
+                val attrs = (node as? JsonObject)?.get("attributes") as? JsonObject ?: continue
+                val chNum = (attrs["number"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: continue
                 if (chNum <= 0) continue
-                val volNum = attrs["volumeNumber"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                val volNum = (attrs["volumeNumber"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
                 val cTitle = attrs["canonicalTitle"].cleanString() ?: continue
                 if (extraTitleRegex.containsMatchIn(cTitle)) continue
                 map[chNum] = volNum to cTitle

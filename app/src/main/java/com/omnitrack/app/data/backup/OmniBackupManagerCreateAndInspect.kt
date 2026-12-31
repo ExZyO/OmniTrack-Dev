@@ -503,7 +503,6 @@ internal suspend fun OmniBackupManager.inspectBackupImpl(
         var cachedCount = 0
         var entryCount = 0
         var isApk = false
-        val sampleEntries = mutableListOf<String>()
         var fastManifestExit = false
 
         var parsedManifest: OmniBackupManifest? = null
@@ -512,9 +511,6 @@ internal suspend fun OmniBackupManager.inspectBackupImpl(
             while (entry != null) {
                 entryCount++
                 val name = normalizeZipEntryName(entry.name)
-                if (sampleEntries.size < 8) {
-                    sampleEntries.add(name)
-                }
                 if (name == "AndroidManifest.xml" || name == "classes.dex") {
                     isApk = true
                 }
@@ -561,7 +557,7 @@ internal suspend fun OmniBackupManager.inspectBackupImpl(
         if (manifestBytes == null) {
             AppLogger.w(
                 "BackupManager",
-                "inspectBackup missing manifest.json: file=$sourceName size=$fileSizeBytes entries=$entryCount isApk=$isApk sample=$sampleEntries"
+                "inspectBackup missing manifest.json: size=$fileSizeBytes entries=$entryCount isApk=$isApk"
             )
             val errorMsg = when {
                 isApk -> "Selected file '${sourceName ?: "archive"}' is an Android APK, not an .omnibk backup. Pick an omnitrack_backup_*.omnibk file."
@@ -620,7 +616,7 @@ internal suspend fun OmniBackupManager.inspectBackupImpl(
 
         AppLogger.i(
             "BackupManager",
-            "inspectBackup valid: file=$sourceName v=${manifest.version} app=${manifest.appVersion} items=$mediaCount fastExit=$fastManifestExit"
+            "inspectBackup valid: v=${manifest.version} app=${manifest.appVersion} items=$mediaCount fastExit=$fastManifestExit"
         )
 
         BackupInspectionResult(
@@ -646,7 +642,7 @@ internal suspend fun OmniBackupManager.inspectBackupImpl(
         )
     } catch (e: Exception) {
         if (e is CancellationException) throw e
-        AppLogger.e("BackupManager", "inspectBackup failed for file=$sourceName: ${e.message}", e)
+        AppLogger.e("BackupManager", "inspectBackup failed: ${e.javaClass.simpleName}")
         BackupInspectionResult(
             valid = false,
             errorMessage = e.message ?: "Unable to read .omnibk archive"
