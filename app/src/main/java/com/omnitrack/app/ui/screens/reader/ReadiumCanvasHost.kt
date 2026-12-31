@@ -1849,72 +1849,22 @@ fun ReadiumCanvasHost(
     }
 
     val tapListener = remember {
-        object : InputListener {
-            override fun onTap(event: TapEvent): Boolean {
-                if (controller.selectionActive) {
-                    // Tap while selecting clears selection + toolbar only, no overlay toggle.
-                    dismissActiveSelectionAndToolbar()
-                    return true
-                }
-                val toolbarWasOpen = hasActiveHighlightToolbarState.value || tappedHighlightHandles != null
-                if (!settingsState.value.readiumScrollMode && !toolbarWasOpen) {
-                    // Paginated edge taps turn pages (Directional adapter);
-                    // don't also toggle the overlay.
-                    val frame = gestureFrameRef
-                    val frac = frame?.lastTapUpFraction ?: 0.5f
-                    val fresh = frame != null &&
-                        System.currentTimeMillis() - frame.lastTapUpMs < 600L
-                    if (fresh && (frac < 0.15f || frac > 0.85f)) return true
-                }
-                val frame = gestureFrameRef
-                if (highlightsState.value.isNotEmpty() && frame != null && frame.width > 0 && frame.height > 0) {
-                    val tapX = event.point.x
-                    val tapY = event.point.y
-                    val fw = frame.width.toFloat()
-                    val fh = frame.height.toFloat()
-                    hostScope.launch {
-                        val hit = hitTestHighlightInJs(
-                            controller, tapX, tapY, fw, fh, tinyOnly = false
-                        )
-                        val hl = hit?.id?.let { id ->
-                            highlightsState.value.firstOrNull { it.id == id }
-                        }
-                        if (hl != null) {
-                            lastSelectionKey = ""
-                            controller.selectionActive = false
-                            if (hl.noteText.isNullOrBlank() && hl.imagePath.isNullOrBlank()) {
-                                // Keep custom visual handles without activating Chromium's DOM selection
-                                // (which steals vertical touch gestures and blocks page scrolling).
-                                tappedHighlightHandles = if (hit.startTip != null && hit.endTip != null) {
-                                    hit.startTip to hit.endTip
-                                } else null
-                            } else {
-                                tappedHighlightHandles = null
-                            }
-                            onHighlightTapState.value(
-                                hl,
-                                frameToRootAnchor(hit.topAnchor),
-                                frameToRootY(hit.bottomY)
-                            )
-                        } else if (toolbarWasOpen) {
-                            // Mirror Native mode: tapping outside an existing selected highlight
-                            // dismisses BOTH the handles and the highlight toolbar without toggling overlay.
-                            dismissActiveSelectionAndToolbar()
-                        } else {
-                            tappedHighlightHandles = null
-                            onToggleOverlayState.value()
-                        }
-                    }
-                    return true
-                }
-                if (toolbarWasOpen) {
-                    dismissActiveSelectionAndToolbar()
-                } else {
-                    onToggleOverlayState.value()
-                }
-                return true
-            }
-        }
+        createReadiumTapListener(
+            controller = controller,
+            hostScope = hostScope,
+            gestureFrameProvider = { gestureFrameRef },
+            settingsProvider = { settingsState.value },
+            highlightsProvider = { highlightsState.value },
+            hasActiveHighlightToolbarProvider = { hasActiveHighlightToolbarState.value },
+            hasTappedHighlightHandlesProvider = { tappedHighlightHandles != null },
+            onSetTappedHighlightHandles = { tappedHighlightHandles = it },
+            onClearLastSelectionKey = { lastSelectionKey = "" },
+            onDismissActiveSelectionAndToolbar = ::dismissActiveSelectionAndToolbar,
+            onHighlightTap = { hl, top, bot -> onHighlightTapState.value(hl, top, bot) },
+            onToggleOverlay = { onToggleOverlayState.value() },
+            frameToRootAnchor = ::frameToRootAnchor,
+            frameToRootY = ::frameToRootY
+        )
     }
 
     // Open (and reopen) the Publication. Transform-affecting settings are
@@ -2090,31 +2040,15 @@ fun ReadiumCanvasHost(
             settings.horizontalMarginDp != lastSubmittedMarginDp
         lastSubmittedFontSp = settings.fontSizeSp
         lastSubmittedMarginDp = settings.horizontalMarginDp
-        val shouldAnchorReflow = refs.appliedScrollMode && layoutMetricsChanged
-        if (shouldAnchorReflow && !isPinchingFontSize) {
-            controller.captureVisibleReadingAnchorJs()
-        }
-        if (shouldAnchorReflow) {
-            controller.lastProgrammaticScrollMs = System.currentTimeMillis()
-        }
-        nav.submitPreferences(
-            buildEpubPreferences(
-                settingsState.value.copy(
-                    readiumScrollMode = refs.appliedScrollMode
-                ),
-                isDarkBackground(effectiveBgState.value, settingsState.value),
-                cinematic = effectiveBgState.value.alpha == 0f
-            )
+        applyReadiumLivePrefsUpdate(
+            nav = nav,
+            controller = controller,
+            refs = refs,
+            settings = settingsState.value,
+            effectiveBg = effectiveBgState.value,
+            layoutMetricsChanged = layoutMetricsChanged,
+            isPinchingFontSize = isPinchingFontSize
         )
-        if (shouldAnchorReflow) {
-            delay(40L)
-            controller.restoreVisibleReadingAnchorJs()
-            delay(90L)
-            controller.restoreVisibleReadingAnchorJs()
-            if (!isPinchingFontSize) {
-                controller.clearVisibleReadingAnchorJs()
-            }
-        }
     }
 
     // Live ::selection color sync so WebView text selection matches Normal mode immediately.
@@ -2180,76 +2114,39 @@ fun ReadiumCanvasHost(
     }
 
     SideEffect {
-        // Fires ONLY on onDestroyActionMode (selection dismissed), never on onGetContentRect.
-        EmptySelectionActionModeCallback.onSelectionHandleReleased = {
-            if (edgeScrollDir != 0 || controller.isDraggingSelectionHandle) {
-                AppLogger.d("ReadiumEdgeScroll", "stop reason=action_mode_destroyed")
-                stopSelectionEdgeAutoScroll(emitSettled = false)
+        wireReadiumSelectionBridgeCallbacks(
+            controller = controller,
+            refs = refs,
+            hostScope = hostScope,
+            gestureFrame = gestureFrameRef,
+            bridgeOnChangingRef = bridgeOnChangingRef,
+            bridgeOnDragEdgeRef = bridgeOnDragEdgeRef,
+            bridgeOnChangedRef = bridgeOnChangedRef,
+            bridgeOnScrollProgRef = bridgeOnScrollProgRef,
+            bridgeOnScrollMetricsRef = bridgeOnScrollMetricsRef,
+            isScrollMode = { settingsState.value.readiumScrollMode },
+            edgeScrollDirProvider = { edgeScrollDir },
+            edgeScrollFromTouchProvider = { edgeScrollFromTouch },
+            onSetEdgeScrollDir = { edgeScrollDir = it },
+            onSetEdgeScrollParams = { prox, xf, yf, movedEnd ->
+                edgeScrollProx = prox
+                edgeScrollXFrac = xf
+                edgeScrollYFrac = yf
+                edgeScrollMovedEnd = movedEnd
+            },
+            onSetLastEdgeDragEventMs = { lastEdgeDragEventMs = it },
+            onStopEdgeAutoScroll = { emit -> stopSelectionEdgeAutoScroll(emitSettled = emit) },
+            onSelectionChanging = { onSelectionChangingState.value() },
+            onJsSelectionBridgeSeen = { jsSelectionBridgeSeen = true },
+            onDecodedSelection = ::handleDecodedSelection,
+            onUpdateChapterProgression = { chapterProgression = it.toFloat() },
+            onLiveChapterProgression = { onLiveChapterProgressionState.value(it) },
+            onScrollMetrics = { st, sh, ih ->
+                liveScrollTopPx = st
+                liveScrollHeightPx = sh
+                liveViewportHeightPx = ih
             }
-        }
-        val handleChanging: () -> Unit = {
-            controller.isDraggingSelectionHandle = true
-            onSelectionChangingState.value()
-        }
-        val handleDragEdge: (Int, Float, Float, Float, String, String) -> Unit = { dir, prox, xf, yf, movedEnd, diag ->
-            lastEdgeDragEventMs = System.currentTimeMillis()
-            if (dir != 0 && prox > 0f && settingsState.value.readiumScrollMode) {
-                val prevDir = edgeScrollDir
-                controller.selectionActive = true
-                controller.isDraggingSelectionHandle = true
-                if (!edgeScrollFromTouch) {
-                    edgeScrollDir = dir
-                    edgeScrollProx = prox
-                    edgeScrollXFrac = xf
-                    edgeScrollYFrac = yf
-                    edgeScrollMovedEnd = movedEnd
-                }
-                if (prevDir != dir) {
-                    AppLogger.d(
-                        "ReadiumEdgeScroll",
-                        "bridge edge dir=$dir prox=${"%.2f".format(prox)} xf=${"%.2f".format(xf)} yf=${"%.2f".format(yf)} end=$movedEnd $diag"
-                    )
-                }
-            } else if (edgeScrollDir != 0 && !edgeScrollFromTouch) {
-                AppLogger.d("ReadiumEdgeScroll", "stop reason=dir_zero $diag")
-                edgeScrollDir = 0
-                edgeScrollProx = 0f
-            }
-        }
-        val handleChanged: (String) -> Unit = { payload ->
-            jsSelectionBridgeSeen = true
-            if (edgeScrollDir == 0) {
-                controller.isDraggingSelectionHandle = false
-                hostScope.launch {
-                    handleDecodedSelection(payload)
-                }
-            }
-        }
-        val handleScrollProg: (Double, Boolean, Boolean) -> Unit = { liveProg, atTop, atBottom ->
-            refs.jsAtTop = atTop
-            refs.jsAtBottom = atBottom
-            if (controller.landingRequest == null) {
-                refs.chapterProgression = liveProg
-                controller.chapterProgression = liveProg
-                chapterProgression = liveProg.toFloat()
-                onLiveChapterProgressionState.value(liveProg)
-            }
-        }
-        val handleScrollMetrics: (Double, Double, Double) -> Unit = { st, sh, ih ->
-            liveScrollTopPx = st
-            liveScrollHeightPx = sh
-            liveViewportHeightPx = ih
-        }
-        bridgeOnChangingRef.set(handleChanging)
-        bridgeOnDragEdgeRef.set(handleDragEdge)
-        bridgeOnChangedRef.set(handleChanged)
-        bridgeOnScrollProgRef.set(handleScrollProg)
-        bridgeOnScrollMetricsRef.set(handleScrollMetrics)
-        gestureFrameRef?.onJsSelectionChanging = handleChanging
-        gestureFrameRef?.onJsSelectionDragEdge = handleDragEdge
-        gestureFrameRef?.onJsSelectionChanged = handleChanged
-        gestureFrameRef?.onJsScrollProgress = handleScrollProg
-        gestureFrameRef?.onJsScrollMetrics = handleScrollMetrics
+        )
     }
 
     // Smooth edge auto-scroll while dragging a Readium selection handle near viewport top/bottom.

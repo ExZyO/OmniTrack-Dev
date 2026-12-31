@@ -81,7 +81,7 @@ object ReaderSelectionHandleMath {
         val minorX = 24f * density
         val topPad = 8f * density
         val bottomPad = 64f * density
-        val centerYOffset = 14f * density
+        val centerYOffset = 11f * density
 
         val hitStart = startTip != null &&
             touchPos.x in (startTip.x - majorX)..(startTip.x + minorX) &&
@@ -161,7 +161,7 @@ fun ReaderSelectionHandlesOverlay(
     val snapMarginPx = with(density) { 12.dp.toPx() }
     val minScrollStepPx = with(density) { 2.dp.toPx() }
     val maxScrollStepPx = with(density) { 9.dp.toPx() }
-    val handleHalfWPx = with(density) { 12.dp.toPx() }
+    val handleHalfWPx = with(density) { 9.dp.toPx() }
 
     var overlayRootPos by remember { mutableStateOf(Offset.Zero) }
     var overlayHeightPx by remember { mutableStateOf(0f) }
@@ -264,7 +264,7 @@ fun ReaderSelectionHandlesOverlay(
         if (startTipRoot != null) {
             val offsetPx = IntOffset(
                 ((startTipRoot.x - overlayRootPos.x) - handleHalfWPx).roundToInt(),
-                ((startTipRoot.y - overlayRootPos.y) - 2f).roundToInt()
+                ((startTipRoot.y - overlayRootPos.y) - 1f).roundToInt()
             )
             SelectionPentagonHandle(modifier = Modifier.offset { offsetPx })
         }
@@ -272,7 +272,7 @@ fun ReaderSelectionHandlesOverlay(
         if (endTipRoot != null) {
             val offsetPx = IntOffset(
                 ((endTipRoot.x - overlayRootPos.x) - handleHalfWPx).roundToInt(),
-                ((endTipRoot.y - overlayRootPos.y) - 2f).roundToInt()
+                ((endTipRoot.y - overlayRootPos.y) - 1f).roundToInt()
             )
             SelectionPentagonHandle(modifier = Modifier.offset { offsetPx })
         }
@@ -281,7 +281,7 @@ fun ReaderSelectionHandlesOverlay(
 
 @Composable
 internal fun SelectionPentagonHandle(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.size(width = 24.dp, height = 28.dp)) {
+    Canvas(modifier = modifier.size(width = 18.dp, height = 22.dp)) {
         val w = size.width
         val h = size.height
         val path = Path().apply {

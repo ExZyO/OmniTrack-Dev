@@ -123,6 +123,28 @@ class ReaderSelectionLayoutRegistry {
         return Rect(mappedL, box.top, mappedR, box.bottom)
     }
 
+    private fun visualBottomForChar(layout: TextLayoutResult, charIdx: Int, textLen: Int, fallbackBottom: Float): Float {
+        if (textLen <= 0 || layout.lineCount <= 0) return fallbackBottom
+        val safeLen = minOf(textLen, layout.layoutInput.text.length).coerceAtLeast(1)
+        val safeIdx = charIdx.coerceIn(0, safeLen - 1)
+        val line = layout.getLineForOffset(safeIdx).coerceIn(0, layout.lineCount - 1)
+        val lineTop = layout.getLineTop(line)
+        val lineBottom = layout.getLineBottom(line)
+        val baseline = layout.getLineBaseline(line)
+        val fontSize = layout.layoutInput.style.fontSize
+        val fontSizePx = if (fontSize.isSp) {
+            with(layout.layoutInput.density) { fontSize.toPx() }
+        } else {
+            0f
+        }
+        return computeHighlightVisualBottom(
+            lineTop = lineTop,
+            lineBottom = lineBottom,
+            baseline = baseline,
+            fontSizePx = fontSizePx
+        )
+    }
+
     private fun boundingBoxInRoot(snap: BlockLayoutSnapshot, rawCharIdx: Int): Pair<Offset, Rect>? {
         val seg = segmentForRawOffset(snap, rawCharIdx)
         if (seg != null) {
@@ -138,6 +160,25 @@ class ReaderSelectionLayoutRegistry {
         val charIdx = (rawCharIdx + snap.offsetShift).coerceIn(0, annLen - 1)
         val box = justifiedCharBox(snap.layout, charIdx, annLen) ?: return null
         return snap.rootTopLeft to box
+    }
+
+    private fun handleBoxInRoot(snap: BlockLayoutSnapshot, rawCharIdx: Int): Pair<Offset, Rect>? {
+        val seg = segmentForRawOffset(snap, rawCharIdx)
+        if (seg != null) {
+            val segLen = minOf(
+                (seg.rawEndOffset - seg.rawStartOffset).coerceAtLeast(1),
+                seg.layout.layoutInput.text.length.coerceAtLeast(1)
+            )
+            val localIdx = (rawCharIdx - seg.rawStartOffset + seg.offsetShift).coerceIn(0, segLen - 1)
+            val box = justifiedCharBox(seg.layout, localIdx, segLen) ?: return null
+            val visBottom = visualBottomForChar(seg.layout, localIdx, segLen, box.bottom)
+            return seg.rootTopLeft to Rect(box.left, box.top, box.right, visBottom)
+        }
+        val annLen = (snap.rawText.length + snap.offsetShift).coerceAtLeast(1)
+        val charIdx = (rawCharIdx + snap.offsetShift).coerceIn(0, annLen - 1)
+        val box = justifiedCharBox(snap.layout, charIdx, annLen) ?: return null
+        val visBottom = visualBottomForChar(snap.layout, charIdx, annLen, box.bottom)
+        return snap.rootTopLeft to Rect(box.left, box.top, box.right, visBottom)
     }
 
     fun resolveCharAtRootPos(
@@ -204,14 +245,18 @@ class ReaderSelectionLayoutRegistry {
         return candidate.blockIndex to safeIdx
     }
 
-    /** Returns start/end handle tip coordinates (bottom of line) in root space for drawing handles. */
+    /**
+     * Returns start/end handle tip coordinates in root space, aligned to the painted highlight's
+     * tight visual bottom (baseline + glyph descent) rather than full `lineHeight` leading so
+     * handles kiss the highlight edge instead of overlapping the line below.
+     */
     fun resolveHandleTipsInRoot(sel: ActiveInPlaceSelection): Pair<Offset?, Offset?> {
         val startTip = entries[sel.blockIndex]?.let { snap ->
-            val (origin, box) = boundingBoxInRoot(snap, sel.startOffset) ?: return@let null
+            val (origin, box) = handleBoxInRoot(snap, sel.startOffset) ?: return@let null
             Offset(origin.x + box.left, origin.y + box.bottom)
         }
         val endTip = entries[sel.endBlockIndex]?.let { snap ->
-            val (origin, box) = boundingBoxInRoot(snap, (sel.endBlockOffset - 1).coerceAtLeast(0)) ?: return@let null
+            val (origin, box) = handleBoxInRoot(snap, (sel.endBlockOffset - 1).coerceAtLeast(0)) ?: return@let null
             Offset(origin.x + box.right, origin.y + box.bottom)
         }
         return startTip to endTip
@@ -219,16 +264,17 @@ class ReaderSelectionLayoutRegistry {
 
     /**
      * Returns start/end character vertical-center coordinates in root space for computing
-     * `grabDelta` during handle drags. Anchoring drags to the line center (instead of `box.bottom`)
-     * prevents 1px of downward jitter from jumping immediately to the next line or paragraph.
+     * `grabDelta` during handle drags. Anchoring drags to the glyph vertical center (using tight
+     * visual bottom instead of `lineBottom` leading) prevents 1px of downward jitter from jumping
+     * immediately to the next line or paragraph.
      */
     fun resolveHandleGrabCentersInRoot(sel: ActiveInPlaceSelection): Pair<Offset?, Offset?> {
         val startCenter = entries[sel.blockIndex]?.let { snap ->
-            val (origin, box) = boundingBoxInRoot(snap, sel.startOffset) ?: return@let null
+            val (origin, box) = handleBoxInRoot(snap, sel.startOffset) ?: return@let null
             Offset(origin.x + box.left, origin.y + (box.top + box.bottom) * 0.5f)
         }
         val endCenter = entries[sel.endBlockIndex]?.let { snap ->
-            val (origin, box) = boundingBoxInRoot(snap, (sel.endBlockOffset - 1).coerceAtLeast(0)) ?: return@let null
+            val (origin, box) = handleBoxInRoot(snap, (sel.endBlockOffset - 1).coerceAtLeast(0)) ?: return@let null
             Offset(origin.x + box.right, origin.y + (box.top + box.bottom) * 0.5f)
         }
         return startCenter to endCenter
@@ -238,7 +284,7 @@ class ReaderSelectionLayoutRegistry {
     fun resolveMagnifierSourceInRoot(blockIndex: Int, charOffset: Int, isEnd: Boolean): Offset? {
         val snap = entries[blockIndex] ?: return null
         val adj = if (isEnd) (charOffset - 1).coerceAtLeast(0) else charOffset
-        val (origin, box) = boundingBoxInRoot(snap, adj) ?: return null
+        val (origin, box) = handleBoxInRoot(snap, adj) ?: return null
         val x = if (isEnd) box.right else box.left
         return Offset(origin.x + x, origin.y + (box.top + box.bottom) * 0.5f)
     }

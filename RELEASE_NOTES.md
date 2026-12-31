@@ -4,6 +4,15 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Aligned Native Selection Handles Tightly to Highlighted Text (Plus Word-Jump Fix):**
+  - **Vertical Handle Alignment:** Moved the blue drag handles (and drag/magnifier centers) from the full line-height box bottom (which included extra spacing below the text and caused handles to hang down over the next line) to the exact bottom edge of the highlighted word using each font's real baseline and glyph size — so handles stay lined up cleanly even with custom fonts or tall line spacing.
+  - **Sleeker Handles (Same Easy Touch Area):** Slimmed the visual blue drag handles slightly so they fit comfortably between lines without covering the words underneath, while keeping the same generous invisible grab area.
+  - **Horizontal Word-Jump Fix (Now Included):** Also ships the indented/justified/drop-cap horizontal fix that prevents long-pressing words like **In** or **The** from jumping one word right onto **a** or **guardsmen**.
+
+- **Publisher-Mode Reading Canvas Final Trim & Refreshed Typography Visual Baseline:**
+  - Extracted the remaining tap-listener, live preference reflow, and selection-bridge wiring out of the **Publisher-Mode Reading Canvas** so **0 app methods** exceed 75% of Android's optimization limit in both debug and release builds.
+  - Updated the saved OLED Typography visual test snapshot to match the current Publisher-default controls so visual checks return to 16/16 passing.
+
 - **Fixed Native Selection Jumping to Next Word on First/Indented/Drop-Cap Words (e.g. "In" Selecting "a"):**
   - Fixed a horizontal mapping bug where first-line paragraph indents (and centered, right-aligned, or last lines) were mistaken for stretched justified lines, which shifted long-press touches rightward onto the next word (such as selecting **a** after **In**) while drawing the blue handles back under the first word.
   - Made long-press word picking check the actual letter under your finger instead of the nearest boundary between letters, and made drop-cap paragraphs check exact text bounds first so tall drop-cap letters never steal handle drags from adjacent lines.
@@ -547,6 +556,16 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Native Selection Vertical Handle Alignment (`ReaderCanvasDrawHelpers`, `ReaderSelectionLayoutRegistry`, `ReaderSelectionHandles`, `NativeSelectionGeometryTest`):**
+  - Added pure JVM helper `computeHighlightVisualBottom(lineTop, lineBottom, baseline, fontSizePx)` estimating the painted `SpanStyle(background)` glyph bottom (`baseline + fontSizePx * 0.24f`, clamped to `[lineTop + fontSizePx * 0.5f, lineBottom]`, falling back safely to `lineBottom` when metrics are missing).
+  - Updated `ReaderSelectionLayoutRegistry.resolveHandleTipsInRoot`, `resolveHandleGrabCentersInRoot`, and `resolveMagnifierSourceInRoot` to use `handleBoxInRoot` (tight visual bottom) instead of `lineBottom` leading so handles, drag centers, and magnifier loupes align to painted glyphs across custom fonts and tall line heights.
+  - Trimmed `SelectionPentagonHandle` from `24x28dp` to `18x22dp` (`handleHalfWPx = 9.dp`, tip offset `-1px`, overlap tie-breaker `centerYOffset = 11.dp`) while keeping the asymmetric `72x72dp` hit zones unchanged.
+  - Added 3 unit tests for `computeHighlightVisualBottom` in `NativeSelectionGeometryTest`.
+
+- **Second `ReadiumCanvasHost` Trim & Typography Screenshot Baseline (`ReadiumCanvasHost`, `ReadiumCanvasEffects`, `wave1_reader_typography_oled.png`):**
+  - Extracted `createReadiumTapListener`, `applyReadiumLivePrefsUpdate`, and `wireReadiumSelectionBridgeCallbacks` into `ReadiumCanvasEffects.kt` to push `ReadiumCanvasHost` (81.3% in `b610`) safely below 75% in debug builds.
+  - Refreshed `app/src/test/screenshots/wave1_reader_typography_oled.png` after visual inspection of the `b610` recorded baseline.
 
 - **Native Selection Alignment Fix (`ReaderCanvasDrawHelpers`, `ReaderSelectionHandles`, `ReaderSelectionLayoutRegistry`, `NativeSelectionGeometryTest`):**
   - Added `isLineJustificationCandidate(textAlign, line, lineCount, lineEndsWithNewline)` and gated justification scaling/unscaling in `resolveJustifiedLineXRange`, `resolveCharIndexFromTouch`, and `ReaderSelectionLayoutRegistry.justifiedCharBox` so Start/Center/End lines, final lines, and newline-terminated lines never shift horizontally.

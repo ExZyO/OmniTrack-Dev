@@ -10,11 +10,14 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.fragment.app.FragmentContainerView
+import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.util.AppLogger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +29,8 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.json.JSONTokener
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.navigator.input.InputListener
+import org.readium.r2.navigator.input.TapEvent
 import org.readium.r2.shared.ExperimentalReadiumApi
 import kotlin.math.abs
 
@@ -667,4 +672,190 @@ internal suspend fun runReadiumCoverReveal(
     onStartFade()
     delay(100L)
     onDismiss()
+}
+
+internal fun createReadiumTapListener(
+    controller: ReadiumReaderController,
+    hostScope: CoroutineScope,
+    gestureFrameProvider: () -> ReadiumGestureFrameLayout?,
+    settingsProvider: () -> ReaderThemeSettings,
+    highlightsProvider: () -> List<ReaderHighlightEntity>,
+    hasActiveHighlightToolbarProvider: () -> Boolean,
+    hasTappedHighlightHandlesProvider: () -> Boolean,
+    onSetTappedHighlightHandles: (Pair<Offset, Offset>?) -> Unit,
+    onClearLastSelectionKey: () -> Unit,
+    onDismissActiveSelectionAndToolbar: () -> Unit,
+    onHighlightTap: (ReaderHighlightEntity, Offset?, Float?) -> Unit,
+    onToggleOverlay: () -> Unit,
+    frameToRootAnchor: (Offset?) -> Offset?,
+    frameToRootY: (Float?) -> Float?
+): InputListener = object : InputListener {
+    override fun onTap(event: TapEvent): Boolean {
+        if (controller.selectionActive) {
+            onDismissActiveSelectionAndToolbar()
+            return true
+        }
+        val toolbarWasOpen = hasActiveHighlightToolbarProvider() || hasTappedHighlightHandlesProvider()
+        if (!settingsProvider().readiumScrollMode && !toolbarWasOpen) {
+            val frame = gestureFrameProvider()
+            val frac = frame?.lastTapUpFraction ?: 0.5f
+            val fresh = frame != null && System.currentTimeMillis() - frame.lastTapUpMs < 600L
+            if (fresh && (frac < 0.15f || frac > 0.85f)) return true
+        }
+        val frame = gestureFrameProvider()
+        val highlights = highlightsProvider()
+        if (highlights.isNotEmpty() && frame != null && frame.width > 0 && frame.height > 0) {
+            val tapX = event.point.x
+            val tapY = event.point.y
+            val fw = frame.width.toFloat()
+            val fh = frame.height.toFloat()
+            hostScope.launch {
+                val hit = hitTestHighlightInJs(controller, tapX, tapY, fw, fh, tinyOnly = false)
+                val hl = hit?.id?.let { id -> highlights.firstOrNull { it.id == id } }
+                if (hl != null) {
+                    onClearLastSelectionKey()
+                    controller.selectionActive = false
+                    if (hl.noteText.isNullOrBlank() && hl.imagePath.isNullOrBlank()) {
+                        onSetTappedHighlightHandles(
+                            if (hit.startTip != null && hit.endTip != null) hit.startTip to hit.endTip else null
+                        )
+                    } else {
+                        onSetTappedHighlightHandles(null)
+                    }
+                    onHighlightTap(hl, frameToRootAnchor(hit.topAnchor), frameToRootY(hit.bottomY))
+                } else if (toolbarWasOpen) {
+                    onDismissActiveSelectionAndToolbar()
+                } else {
+                    onSetTappedHighlightHandles(null)
+                    onToggleOverlay()
+                }
+            }
+            return true
+        }
+        if (toolbarWasOpen) {
+            onDismissActiveSelectionAndToolbar()
+        } else {
+            onToggleOverlay()
+        }
+        return true
+    }
+}
+
+internal suspend fun applyReadiumLivePrefsUpdate(
+    nav: EpubNavigatorFragment,
+    controller: ReadiumReaderController,
+    refs: ReadiumHostRefs,
+    settings: ReaderThemeSettings,
+    effectiveBg: Color,
+    layoutMetricsChanged: Boolean,
+    isPinchingFontSize: Boolean
+) {
+    val shouldAnchorReflow = refs.appliedScrollMode && layoutMetricsChanged
+    if (shouldAnchorReflow && !isPinchingFontSize) {
+        controller.captureVisibleReadingAnchorJs()
+    }
+    if (shouldAnchorReflow) {
+        controller.lastProgrammaticScrollMs = System.currentTimeMillis()
+    }
+    nav.submitPreferences(
+        buildEpubPreferences(
+            settings.copy(readiumScrollMode = refs.appliedScrollMode),
+            isDarkBackground(effectiveBg, settings),
+            cinematic = effectiveBg.alpha == 0f
+        )
+    )
+    if (shouldAnchorReflow) {
+        delay(40L)
+        controller.restoreVisibleReadingAnchorJs()
+        delay(90L)
+        controller.restoreVisibleReadingAnchorJs()
+        if (!isPinchingFontSize) {
+            controller.clearVisibleReadingAnchorJs()
+        }
+    }
+}
+
+internal fun wireReadiumSelectionBridgeCallbacks(
+    controller: ReadiumReaderController,
+    refs: ReadiumHostRefs,
+    hostScope: CoroutineScope,
+    gestureFrame: ReadiumGestureFrameLayout?,
+    bridgeOnChangingRef: AtomicReference<() -> Unit>,
+    bridgeOnDragEdgeRef: AtomicReference<(Int, Float, Float, Float, String, String) -> Unit>,
+    bridgeOnChangedRef: AtomicReference<(String) -> Unit>,
+    bridgeOnScrollProgRef: AtomicReference<(Double, Boolean, Boolean) -> Unit>,
+    bridgeOnScrollMetricsRef: AtomicReference<(Double, Double, Double) -> Unit>,
+    isScrollMode: () -> Boolean,
+    edgeScrollDirProvider: () -> Int,
+    edgeScrollFromTouchProvider: () -> Boolean,
+    onSetEdgeScrollDir: (Int) -> Unit,
+    onSetEdgeScrollParams: (prox: Float, xf: Float, yf: Float, movedEnd: String) -> Unit,
+    onSetLastEdgeDragEventMs: (Long) -> Unit,
+    onStopEdgeAutoScroll: (emitSettled: Boolean) -> Unit,
+    onSelectionChanging: () -> Unit,
+    onJsSelectionBridgeSeen: () -> Unit,
+    onDecodedSelection: suspend (String) -> Unit,
+    onUpdateChapterProgression: (Double) -> Unit,
+    onLiveChapterProgression: (Double) -> Unit,
+    onScrollMetrics: (st: Double, sh: Double, ih: Double) -> Unit
+) {
+    EmptySelectionActionModeCallback.onSelectionHandleReleased = {
+        if (edgeScrollDirProvider() != 0 || controller.isDraggingSelectionHandle) {
+            AppLogger.d("ReadiumEdgeScroll", "stop reason=action_mode_destroyed")
+            onStopEdgeAutoScroll(false)
+        }
+    }
+    val handleChanging: () -> Unit = {
+        controller.isDraggingSelectionHandle = true
+        onSelectionChanging()
+    }
+    val handleDragEdge: (Int, Float, Float, Float, String, String) -> Unit = { dir, prox, xf, yf, movedEnd, diag ->
+        onSetLastEdgeDragEventMs(System.currentTimeMillis())
+        val curDir = edgeScrollDirProvider()
+        if (dir != 0 && prox > 0f && isScrollMode()) {
+            controller.selectionActive = true
+            controller.isDraggingSelectionHandle = true
+            if (!edgeScrollFromTouchProvider()) {
+                onSetEdgeScrollDir(dir)
+                onSetEdgeScrollParams(prox, xf, yf, movedEnd)
+            }
+            if (curDir != dir) {
+                AppLogger.d(
+                    "ReadiumEdgeScroll",
+                    "bridge edge dir=$dir prox=${"%.2f".format(prox)} xf=${"%.2f".format(xf)} yf=${"%.2f".format(yf)} end=$movedEnd $diag"
+                )
+            }
+        } else if (curDir != 0 && !edgeScrollFromTouchProvider()) {
+            AppLogger.d("ReadiumEdgeScroll", "stop reason=dir_zero $diag")
+            onSetEdgeScrollDir(0)
+            onSetEdgeScrollParams(0f, xf, yf, movedEnd)
+        }
+    }
+    val handleChanged: (String) -> Unit = { payload ->
+        onJsSelectionBridgeSeen()
+        if (edgeScrollDirProvider() == 0) {
+            controller.isDraggingSelectionHandle = false
+            hostScope.launch { onDecodedSelection(payload) }
+        }
+    }
+    val handleScrollProg: (Double, Boolean, Boolean) -> Unit = { liveProg, atTop, atBottom ->
+        refs.jsAtTop = atTop
+        refs.jsAtBottom = atBottom
+        if (controller.landingRequest == null) {
+            refs.chapterProgression = liveProg
+            controller.chapterProgression = liveProg
+            onUpdateChapterProgression(liveProg)
+            onLiveChapterProgression(liveProg)
+        }
+    }
+    bridgeOnChangingRef.set(handleChanging)
+    bridgeOnDragEdgeRef.set(handleDragEdge)
+    bridgeOnChangedRef.set(handleChanged)
+    bridgeOnScrollProgRef.set(handleScrollProg)
+    bridgeOnScrollMetricsRef.set(onScrollMetrics)
+    gestureFrame?.onJsSelectionChanging = handleChanging
+    gestureFrame?.onJsSelectionDragEdge = handleDragEdge
+    gestureFrame?.onJsSelectionChanged = handleChanged
+    gestureFrame?.onJsScrollProgress = handleScrollProg
+    gestureFrame?.onJsScrollMetrics = onScrollMetrics
 }

@@ -313,6 +313,18 @@ internal class DynamicTextBgLayoutCache {
  * of a `TextAlign.Justify` paragraph (never centered/right/start lines, never the last line,
  * and never a line terminated by a hard newline).
  */
+internal fun computeHighlightVisualBottom(
+    lineTop: Float,
+    lineBottom: Float,
+    baseline: Float,
+    fontSizePx: Float
+): Float {
+    if (fontSizePx <= 0f || baseline <= lineTop || lineBottom <= lineTop) return lineBottom
+    val minBottom = (lineTop + fontSizePx * 0.5f).coerceAtMost(lineBottom)
+    val estimatedDescent = fontSizePx * 0.24f
+    return (baseline + estimatedDescent).coerceIn(minBottom, lineBottom)
+}
+
 internal fun isLineJustificationCandidate(
     textAlign: TextAlign,
     line: Int,
