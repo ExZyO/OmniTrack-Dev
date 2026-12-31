@@ -13,11 +13,7 @@ import com.omnitrack.app.data.repository.MediaRepository
 import com.omnitrack.app.data.search.OmniSearchRepository
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -34,7 +30,6 @@ internal suspend fun LocalEpubScanner.scanFolderImpl(
     settings: LocalBooksSettings,
     repository: MediaRepository,
     skipIfUnchanged: Boolean = false,
-    newEntriesOnly: Boolean = false,
     onProgress: (String) -> Unit = {}
 ): EpubScanResult = withContext(Dispatchers.IO) {
     val treeUri = Uri.parse(folder.treeUri)
@@ -60,7 +55,6 @@ internal suspend fun LocalEpubScanner.scanFolderImpl(
     )
 
     while (queue.isNotEmpty()) {
-        currentCoroutineContext().ensureActive()
         val dirId = queue.removeFirst()
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirId)
         runCatching {
@@ -116,33 +110,8 @@ internal suspend fun LocalEpubScanner.scanFolderImpl(
         discovered
     }
 
-    // Incremental mode: process ONLY files whose URI is not already known. Known files are
-    // not reparsed, relinked, or updated, and missing files are never deleted (staleUris
-    // stays empty, so the delete block below and every stale-based exclusion are inert).
-    val scanDiscovered = if (newEntriesOnly) {
-        effectiveDiscovered.filter { it.uri.toString() !in existingRows }
-    } else {
-        effectiveDiscovered
-    }
-    if (newEntriesOnly && scanDiscovered.isEmpty()) {
-        return@withContext EpubScanResult(
-            totalEpubs = existingRows.size,
-            newlyParsed = 0,
-            linkedEntries = 0,
-            createdEntries = 0,
-            detectedMoonFolderUri = detectedMoonUri
-        )
-    }
-    if (newEntriesOnly) {
-        onProgress("Found ${scanDiscovered.size} new book${if (scanDiscovered.size == 1) "" else "s"} in ${folder.displayName}...")
-    }
-
     val discoveredUris = effectiveDiscovered.map { it.uri.toString() }.toSet()
-    val staleUris = if (newEntriesOnly) {
-        emptyList()
-    } else {
-        existingRows.keys.filter { it !in discoveredUris }
-    }
+    val staleUris = existingRows.keys.filter { it !in discoveredUris }
     if (staleUris.isNotEmpty()) {
         val staleMediaIds = staleUris.mapNotNull { existingRows[it]?.mediaId }.distinct()
         repository.deleteLocalEpubsByUris(staleUris)
@@ -173,7 +142,7 @@ internal suspend fun LocalEpubScanner.scanFolderImpl(
     val parseGate = Semaphore(4)
 
     val scannedEntities: List<LocalEpubFileEntity> = coroutineScope {
-        scanDiscovered.map { doc ->
+        effectiveDiscovered.map { doc ->
             async(Dispatchers.IO) {
                 val uriStr = doc.uri.toString()
                 val cached = existingRows[uriStr]
@@ -189,7 +158,7 @@ internal suspend fun LocalEpubScanner.scanFolderImpl(
                 } else {
                     parseGate.withPermit {
                         val idx = processedCounter.incrementAndGet()
-                        val totalCount = scanDiscovered.size
+                        val totalCount = effectiveDiscovered.size
                         if (idx == 1 || idx % 5 == 0 || idx >= totalCount - 15) {
                             onProgress("Reading EPUB $idx / $totalCount...")
                         }
@@ -338,7 +307,6 @@ internal suspend fun LocalEpubScanner.scanFolderImpl(
     var groupIdx = 0
 
     for ((_, groupFiles) in groupEntries) {
-        currentCoroutineContext().ensureActive()
         groupIdx++
         if (groupIdx == 1 || groupIdx % 10 == 0 || groupIdx >= totalGroups - 5) {
             val verb = if (searchRepo != null) "Matching & saving books" else "Saving books"
@@ -432,7 +400,7 @@ internal suspend fun LocalEpubScanner.scanFolderImpl(
                             searchAliases = best.searchAliases ?: draft.searchAliases
                         )
                     }
-                }.onFailure { if (it is CancellationException) throw it }
+                }
             }
 
             val newId = repository.insertMedia(draft)
@@ -441,7 +409,6 @@ internal suspend fun LocalEpubScanner.scanFolderImpl(
             newId
         }
 
-        val groupEntities = mutableListOf<LocalEpubFileEntity>()
         groupFiles.forEach { f ->
             val relinked = if (matchedRelink != null && f.readerProgressPercent <= 0f && f.readerChapterIndex == 0) {
                 f.copy(
@@ -465,17 +432,9 @@ internal suspend fun LocalEpubScanner.scanFolderImpl(
                 f.copy(mediaId = resolvedMediaId)
             }
             finalEntities.add(relinked)
-            groupEntities.add(relinked)
-        }
-        // Flush this group's EPUB links immediately: cancelling mid-save must not orphan
-        // a just-inserted entry without its LocalEpubFileEntity rows.
-        if (groupEntities.isNotEmpty()) {
-            // NonCancellable: cancel must not land between insertMedia and link flush.
-            withContext(NonCancellable) { repository.upsertLocalEpubs(groupEntities) }
         }
     }
 
-    currentCoroutineContext().ensureActive()
     onProgress("Finalizing ${finalEntities.size} EPUB links...")
     finalEntities.chunked(250).forEach { chunk ->
         repository.upsertLocalEpubs(chunk)
@@ -504,7 +463,7 @@ internal suspend fun LocalEpubScanner.scanFolderImpl(
         }
     }
     EpubScanResult(
-        totalEpubs = if (newEntriesOnly) existingRows.size + finalEntities.size else finalEntities.size,
+        totalEpubs = finalEntities.size,
         newlyParsed = newlyParsed,
         linkedEntries = linkedCount,
         createdEntries = createdCount,

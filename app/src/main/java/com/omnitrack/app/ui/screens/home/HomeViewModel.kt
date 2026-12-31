@@ -232,11 +232,6 @@ class HomeViewModel(
 
     internal fun launchQuietStartupExternalSync() = launchQuietStartupExternalSyncImpl()
 
-    fun scanLibraryForNewEntries() = scanLibraryForNewEntriesImpl()
-
-    fun cancelScanLibraryForNewEntries() =
-        com.omnitrack.app.data.localbooks.LocalEpubScanner.cancelScanNewEntries()
-
     private fun initializeLibraryMaintenance() = initializeLibraryMaintenanceImpl()
 
     fun selectMediaType(type: MediaType) = selectMediaTypeImpl(type = type)

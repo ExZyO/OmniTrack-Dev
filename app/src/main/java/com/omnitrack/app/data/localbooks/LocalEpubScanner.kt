@@ -7,8 +7,6 @@ import com.omnitrack.app.data.preferences.LocalBooksSettings
 import com.omnitrack.app.data.preferences.LocalEpubFolderConfig
 import com.omnitrack.app.data.repository.MediaRepository
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,10 +37,6 @@ object LocalEpubScanner {
     internal val scannerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal val _scanState = MutableStateFlow(LocalEpubScanState())
     val scanState: StateFlow<LocalEpubScanState> = _scanState.asStateFlow()
-    // Atomic claim + generation guard for incremental scan: prevents double-tap race and
-    // a cancelled scan's late catch clobbering a restarted scan's state.
-    internal val newEntriesScanClaim = AtomicBoolean(false)
-    internal val newEntriesScanGeneration = AtomicInteger(0)
     @Volatile
     internal var hasRunLegacyCoverUpgrade: Boolean = false
     @Volatile
@@ -50,30 +44,6 @@ object LocalEpubScanner {
 
     fun hasFolderReadPermission(context: Context, treeUriStr: String): Boolean =
         hasFolderReadPermissionImpl(context = context, treeUriStr = treeUriStr)
-
-    /** GlobalSyncStatusManager task id for the incremental Library scan (cancellable). */
-    const val NEW_ENTRIES_SCAN_TASK_ID = "local_import_new_entries"
-
-    /**
-     * Incremental scan: only EPUB files whose URI is not already known are parsed/linked/created.
-     * Known files are never reparsed, relinked, updated, or deleted. Progress + result are
-     * reported through GlobalSyncStatusManager (banner + toast) and [scanState].
-     */
-    fun startScanNewEntriesInBackground(
-        context: Context,
-        folders: List<LocalEpubFolderConfig>,
-        settings: LocalBooksSettings,
-        repository: MediaRepository,
-        prefManager: com.omnitrack.app.data.preferences.PreferenceManager
-    ) = startScanNewEntriesInBackgroundImpl(
-        context = context,
-        folders = folders,
-        settings = settings,
-        repository = repository,
-        prefManager = prefManager
-    )
-
-    fun cancelScanNewEntries() = cancelScanNewEntriesImpl()
 
     fun startScanFoldersInBackground(
         context: Context,
@@ -136,7 +106,6 @@ object LocalEpubScanner {
         settings: LocalBooksSettings,
         repository: MediaRepository,
         skipIfUnchanged: Boolean = false,
-        newEntriesOnly: Boolean = false,
         onProgress: (String) -> Unit = {}
     ): EpubScanResult = scanFolderImpl(
         context = context,
@@ -144,7 +113,6 @@ object LocalEpubScanner {
         settings = settings,
         repository = repository,
         skipIfUnchanged = skipIfUnchanged,
-        newEntriesOnly = newEntriesOnly,
         onProgress = onProgress
     )
 

@@ -102,7 +102,6 @@ internal fun LibraryTabScaffoldContent(
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val combineBooksAndNovels by prefManager.combineBooksAndNovels.collectAsState(initial = PreferenceManager.cachedCombineBooksAndNovels)
-    val localEpubScanState by com.omnitrack.app.data.localbooks.LocalEpubScanner.scanState.collectAsState()
     val pinnedMediaIds by prefManager.pinnedMediaIds.collectAsState(initial = PreferenceManager.cachedPinnedMediaIds)
     val pinnedGroupIds by prefManager.pinnedGroupIds.collectAsState(initial = PreferenceManager.cachedPinnedGroupIds)
 
@@ -381,10 +380,7 @@ internal fun LibraryTabScaffoldContent(
                 coroutineScope = coroutineScope,
                 focusManager = focusManager,
                 modalState = modalState,
-                onOpenLocalBookPicker = onOpenLocalBookPicker,
-                isScanningNewEntries = localEpubScanState.isScanning,
-                onScanLibraryForNewEntries = { viewModel.scanLibraryForNewEntries() },
-                onCancelScanLibraryForNewEntries = { viewModel.cancelScanLibraryForNewEntries() }
+                onOpenLocalBookPicker = onOpenLocalBookPicker
             )
         }
 
