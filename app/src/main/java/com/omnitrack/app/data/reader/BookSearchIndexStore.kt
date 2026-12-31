@@ -177,7 +177,12 @@ class BookSearchIndexStore(private val dbFile: File) : AutoCloseable {
         }.getOrNull()
     }
 
-    fun saveIndex(fileSize: Long, index: EpubBookIndex): Boolean = synchronized(lock) {
+    fun saveIndex(
+        fileSize: Long,
+        index: EpubBookIndex,
+        isCancelled: () -> Boolean = { false }
+    ): Boolean = synchronized(lock) {
+        if (isCancelled()) return@synchronized false
         val db = openOrCreateDb() ?: return@synchronized false
         return@synchronized runCatching {
             db.rawQuery("PRAGMA synchronous = OFF", null).use { it.moveToFirst() }
@@ -195,6 +200,7 @@ class BookSearchIndexStore(private val dbFile: File) : AutoCloseable {
                     "INSERT INTO chapters_fts (chapter_index, content) VALUES (?, ?)"
                 )
                 for (ch in index.searchChapters) {
+                    if (isCancelled()) return@runCatching false
                     val idx = ch.chapterIndex
                     val plainText = ch.blocks.firstOrNull()?.text.orEmpty()
                     val wc = index.chapterWordCounts.getOrElse(idx) { 0 }
@@ -251,7 +257,11 @@ class BookSearchIndexStore(private val dbFile: File) : AutoCloseable {
             if (parentDir != null) {
                 textStore?.close()
                 textStore = null
-                val wrote = BookTextMmapStore.writeChaptersAtomically(parentDir, index.searchChapters.size) { idx ->
+                val wrote = BookTextMmapStore.writeChaptersAtomically(
+                    parentDir,
+                    index.searchChapters.size,
+                    isCancelled = isCancelled
+                ) { idx ->
                     index.searchChapters.getOrNull(idx)?.blocks?.firstOrNull()?.text.orEmpty()
                 }
                 if (wrote) {

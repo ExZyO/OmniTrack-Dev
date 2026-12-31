@@ -444,9 +444,12 @@ internal suspend fun EnrichmentRepository.fetchMetahubClearart(imdbId: String): 
 
 internal suspend fun EnrichmentRepository.fetchTmdbImages(tmdbId: Long, isMovie: Boolean, apiKey: String): Pair<String?, String?> {
     if (apiKey.isBlank()) return null to null
-    return NetworkPacer.withTmdbPacing {
+    val typeStr = if (isMovie) "movie" else "tv"
+    val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+    val coalesceKey = "tmdb_images_${typeStr}_${tmdbId}_${pref.name}"
+    return EnrichmentRepository.tmdbImagesCoalescer.getOrPut(coalesceKey) {
+    NetworkPacer.withTmdbPacing {
         try {
-            val typeStr = if (isMovie) "movie" else "tv"
             val url = "https://api.themoviedb.org/3/$typeStr/$tmdbId/images?api_key=$apiKey&include_image_language=en,null,xx,ja"
             val request = Request.Builder().url(url).get().build()
             client.newCall(request).execute().use { response ->
@@ -534,6 +537,7 @@ internal suspend fun EnrichmentRepository.fetchTmdbImages(tmdbId: Long, isMovie:
             null to null
         }
     }
+    }
 }
 
 internal suspend fun EnrichmentRepository.fetchTmdbClearart(tmdbId: Long, isMovie: Boolean, apiKey: String): String? =
@@ -541,9 +545,10 @@ internal suspend fun EnrichmentRepository.fetchTmdbClearart(tmdbId: Long, isMovi
 
 internal suspend fun EnrichmentRepository.fetchTmdbImdbIdImpl(tmdbId: Long, isMovie: Boolean, apiKey: String): String? {
     if (apiKey.isBlank()) return null
-    return NetworkPacer.withTmdbPacing {
+    val typeStr = if (isMovie) "movie" else "tv"
+    return EnrichmentRepository.tmdbStringCoalescer.getOrPut("tmdb_ext_${typeStr}_$tmdbId") {
+    NetworkPacer.withTmdbPacing {
         try {
-            val typeStr = if (isMovie) "movie" else "tv"
             val endpoint = if (isMovie) "external_ids" else "external_ids"
             val url = "https://api.themoviedb.org/3/$typeStr/$tmdbId/$endpoint?api_key=$apiKey"
             val request = Request.Builder().url(url).get().build()
@@ -560,11 +565,14 @@ internal suspend fun EnrichmentRepository.fetchTmdbImdbIdImpl(tmdbId: Long, isMo
             null
         }
     }
+    }
 }
 
 internal suspend fun EnrichmentRepository.searchTmdbForAnimeImpl(title: String, apiKey: String, nativeTitle: String? = null): Pair<Long, Boolean>? {
     if (apiKey.isBlank()) return null
-    return NetworkPacer.withTmdbPacing {
+    val coalesceKey = "tmdb_anime_search_${title.trim().lowercase()}_${nativeTitle?.trim()?.lowercase().orEmpty()}"
+    return EnrichmentRepository.tmdbAnimeSearchCoalescer.getOrPut(coalesceKey) {
+    NetworkPacer.withTmdbPacing {
         try {
             val cleanTitle = title
                 .replace(Regex("(?i)\\b(season|part|cour|act)\\s*\\d+.*$"), "")
@@ -619,12 +627,16 @@ internal suspend fun EnrichmentRepository.searchTmdbForAnimeImpl(title: String, 
             null
         }
     }
+    }
 }
 
 internal suspend fun EnrichmentRepository.fetchOmdbRatings(
     imdbId: String,
     apiKey: String
-): EnrichmentRepository.MdbRatings? = NetworkPacer.withGeneralPacing {
+): EnrichmentRepository.MdbRatings? = EnrichmentRepository.omdbRatingsCoalescer.getOrPut(
+    "omdb_ratings_${imdbId.trim().lowercase()}"
+) {
+    NetworkPacer.withGeneralPacing {
     try {
         val url = "https://www.omdbapi.com/?i=${URLEncoder.encode(imdbId, "UTF-8")}&apikey=${URLEncoder.encode(apiKey, "UTF-8")}"
         val request = Request.Builder().url(url).get().build()
@@ -665,4 +677,5 @@ internal suspend fun EnrichmentRepository.fetchOmdbRatings(
     } catch (_: Exception) {
         null
     }
+}
 }

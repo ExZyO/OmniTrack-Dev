@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -198,6 +199,8 @@ class EpubBookSession internal constructor(
     private val artExtractMutex = Mutex()
     @Volatile
     private var artExtractionFinished = false
+    @Volatile
+    private var closed = false
     @Volatile
     private var cachedIndex: EpubBookIndex? = null
 
@@ -530,6 +533,9 @@ class EpubBookSession internal constructor(
             var totalChars = 0
 
             for (idx in chapters.indices) {
+                if (closed || !kotlin.coroutines.coroutineContext.isActive) {
+                    throw kotlinx.coroutines.CancellationException("Book session closed during indexing")
+                }
                 val meta = chapters[idx]
                 val html = runCatching { readEntryText(meta.href) }.getOrNull().orEmpty()
                 val chapterDir = NativeEpubParser.parentDir(meta.href)
@@ -646,8 +652,13 @@ class EpubBookSession internal constructor(
                 illustrations = stableIllustrations,
                 chapterTitles = searchList.map { it.chapterTitle }
             )
+            if (closed || !kotlin.coroutines.coroutineContext.isActive) {
+                throw kotlinx.coroutines.CancellationException("Book session closed before saving index")
+            }
             // Persist to SQLite FTS4 + flat mmap'd book_text_v1.bin once, then drop raw chapter strings from Java heap!
-            val saved = runCatching { searchStore.saveIndex(fileSizeBytes, fullIndex) }.getOrDefault(false)
+            val saved = runCatching {
+                searchStore.saveIndex(fileSizeBytes, fullIndex, isCancelled = { closed })
+            }.getOrDefault(false)
             val lightweightIndex = if (saved && searchStore.getTextStore() != null) {
                 fullIndex.copy(searchChapters = emptyList())
             } else {
@@ -1052,6 +1063,7 @@ class EpubBookSession internal constructor(
     }
 
     override fun close() {
+        closed = true
         runCatching { rulesMmapStore?.close() }
         rulesMmapStore = null
         rulesMmapFingerprint = ""

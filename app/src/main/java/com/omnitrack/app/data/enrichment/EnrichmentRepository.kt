@@ -105,6 +105,13 @@ class EnrichmentRepository(
         internal val aniZipLogoMemoryCache = java.util.concurrent.ConcurrentHashMap<Long, String>()
         internal val aniZipRootCache = java.util.concurrent.ConcurrentHashMap<Long, JsonObject>()
         internal val aniZipMissTimestamps = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+        internal val tmdbImagesCoalescer = com.omnitrack.app.data.network.InFlightCoalescer<Pair<String?, String?>>()
+        internal val tmdbStringCoalescer = com.omnitrack.app.data.network.InFlightCoalescer<String?>()
+        internal val tmdbFloatCoalescer = com.omnitrack.app.data.network.InFlightCoalescer<Float?>()
+        internal val tmdbAnimeSearchCoalescer = com.omnitrack.app.data.network.InFlightCoalescer<Pair<Long, Boolean>?>()
+        internal val tmdbDetailsCoalescer = com.omnitrack.app.data.network.InFlightCoalescer<ExtraDetails?>()
+        internal val tmdbCollectionCoalescer = com.omnitrack.app.data.network.InFlightCoalescer<TmdbCollectionData?>()
+        internal val omdbRatingsCoalescer = com.omnitrack.app.data.network.InFlightCoalescer<MdbRatings?>()
         internal val episodeFillerMemoryCache = java.util.concurrent.ConcurrentHashMap<Long, Map<Int, com.omnitrack.app.data.model.EpisodeFillerInfo>>()
         internal val seriesGraphSeasonCache = java.util.concurrent.ConcurrentHashMap<Long, List<ExternalEpisodeRating>>()
         @Volatile internal var jikanCircuitBreakerUntil = 0L

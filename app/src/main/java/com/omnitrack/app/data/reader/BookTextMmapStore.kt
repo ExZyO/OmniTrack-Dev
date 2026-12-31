@@ -244,6 +244,7 @@ class BookTextMmapStore private constructor(
         fun writeChaptersAtomically(
             dir: File,
             chapterCount: Int,
+            isCancelled: () -> Boolean = { false },
             chapterTextProvider: (Int) -> String
         ): Boolean = writeChaptersAtomicallyTo(
             dir = dir,
@@ -251,6 +252,7 @@ class BookTextMmapStore private constructor(
             idxFileName = IDX_FILE_NAME,
             chapterCount = chapterCount,
             rulesFingerprint = null,
+            isCancelled = isCancelled,
             chapterTextProvider = chapterTextProvider
         )
 
@@ -260,8 +262,10 @@ class BookTextMmapStore private constructor(
             idxFileName: String,
             chapterCount: Int,
             rulesFingerprint: String? = null,
+            isCancelled: () -> Boolean = { false },
             chapterTextProvider: (Int) -> String
         ): Boolean = runCatching {
+            if (isCancelled()) return@runCatching false
             dir.mkdirs()
             val binTmp = File(dir, "$binFileName.tmp")
             val idxTmp = File(dir, "$idxFileName.tmp")
@@ -278,6 +282,12 @@ class BookTextMmapStore private constructor(
             var cursor = 0L
             BufferedOutputStream(FileOutputStream(binTmp), 64 * 1024).use { binOut ->
                 for (i in 0 until chapterCount) {
+                    if (isCancelled()) {
+                        binTmp.delete()
+                        idxTmp.delete()
+                        fpTmp?.delete()
+                        return@runCatching false
+                    }
                     val text = chapterTextProvider(i)
                     val utf8 = text.toByteArray(StandardCharsets.UTF_8)
                     offsets[i] = cursor

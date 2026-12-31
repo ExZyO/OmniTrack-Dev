@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Shared TMDb & OMDb Requests + Faster Cancel When Leaving Unfinished Book Indexing:**
+  - **Stops Duplicate TMDb & OMDb Requests:** When multiple cards or screens look up the same title's images, ratings, details, IDs, or collection simultaneously, they now share a single live request instead of hitting the server multiple times.
+  - **Immediate Stop on Background Book Search Indexing:** Closing a book before its background search index finishes now stops indexing immediately and cleans up temporary files cleanly instead of continuing work in the background.
+
 - **Split Publisher-Mode Reading Canvas Into Smaller Parts (Same Look & Reading Experience):**
   - Broke down the final remaining oversized screen — the **Publisher-Mode Reading Canvas** (was 104.5% of Android's optimization limit in debug builds) — into focused parts covering book opening, gesture/scroll/auto-scroll behavior, selection handling, error/loading cards, highlight handles, bookmark corner, and bottom status footer. All reading features, crash protection, selection handles, highlights, footnotes, Read-Aloud scrubbing, and page progress stay identical.
 
@@ -532,6 +536,11 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **TMDb/OMDb In-Flight Coalescing & Cancellable Book Search Indexing (`InFlightCoalescer`, `EnrichmentRepository`, `EnrichmentRepositoryClearartAndRatings`, `EnrichmentRepositoryRatingsAndTmdbDetails`, `BookTextMmapStore`, `BookSearchIndexStore`, `EpubBookSession`, `ReaderSideEffectsHost`, `InFlightCoalescerTest`, `BookIndexCancellationTest`):**
+  - Added `InFlightCoalescer<T>` (thread-safe `ConcurrentHashMap<String, CompletableDeferred<T>>` with immediate cleanup in `finally`) and wired it into `fetchTmdbImages`, `fetchTmdbImdbIdImpl`, `searchTmdbForAnimeImpl`, `fetchTmdbVote`, `fetchTmdbDetails`, `fetchTmdbCollectionImpl`, and `fetchOmdbRatings`.
+  - Added `@Volatile private var closed = false` in `EpubBookSession`, cancellation checks inside `buildSearchAndStatsIndex`, `BookSearchIndexStore.saveIndex`, and `BookTextMmapStore.writeChaptersAtomicallyTo` (cleaning up `.tmp` files on cancel), and rethrew `CancellationException` in `ReaderSideEffectsHost`.
+  - Added unit tests in `InFlightCoalescerTest` (concurrent deduplication, independent keys/refetch, error recovery) and `BookIndexCancellationTest` (early stop and `.tmp` cleanup).
 
 - **Isolated Split #2 — `ReadiumCanvasHost` (`ReadiumCanvasHost`, `ReadiumCanvasNavigatorOpen`, `ReadiumCanvasEffects`, `ReadiumCanvasOverlays`):**
   - Extracted `openAndAttachReadiumNavigator` into `ReadiumCanvasNavigatorOpen.kt` (preserving `ReadiumSafeCloser.closeDeferred`, stale-locator guard, `OmniTrackSelectionBridge`, `EmptySelectionActionModeCallback`, and decoration hit-testing).

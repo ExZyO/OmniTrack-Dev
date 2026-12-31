@@ -249,24 +249,27 @@ internal suspend fun EnrichmentRepository.fetchJikanScore(malId: Long, isManga: 
 
 internal suspend fun EnrichmentRepository.fetchTmdbVote(tmdbId: Long, isMovie: Boolean, tmdbKey: String): Float? {
     if (tmdbKey.isBlank()) return null
-    return try {
-        val apiKey = tmdbKey
-        val type = if (isMovie) "movie" else "tv"
-        val url = "https://api.themoviedb.org/3/$type/$tmdbId?api_key=$apiKey"
-        val req = Request.Builder().url(url).get().build()
-        client.newCall(req).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val body = response.body?.string() ?: return null
-            val root = json.parseToJsonElement(body).jsonObject
-            root["vote_average"]?.jsonPrimitive?.content?.toFloatOrNull()
+    val type = if (isMovie) "movie" else "tv"
+    return EnrichmentRepository.tmdbFloatCoalescer.getOrPut("tmdb_vote_${type}_$tmdbId") {
+        try {
+            val apiKey = tmdbKey
+            val url = "https://api.themoviedb.org/3/$type/$tmdbId?api_key=$apiKey"
+            val req = Request.Builder().url(url).get().build()
+            client.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) return@getOrPut null
+                val body = response.body?.string() ?: return@getOrPut null
+                val root = json.parseToJsonElement(body).jsonObject
+                root["vote_average"]?.jsonPrimitive?.content?.toFloatOrNull()
+            }
+        } catch (_: Exception) {
+            null
         }
-    } catch (_: Exception) {
-        null
     }
 }
 
 internal suspend fun EnrichmentRepository.fetchTmdbCollectionImpl(collectionId: Long, tmdbKey: String): EnrichmentRepository.TmdbCollectionData? = withContext(Dispatchers.IO) {
     if (tmdbKey.isBlank()) return@withContext null
+    EnrichmentRepository.tmdbCollectionCoalescer.getOrPut("tmdb_collection_$collectionId") {
     NetworkPacer.withTmdbPacing {
         try {
             val url = "https://api.themoviedb.org/3/collection/$collectionId?api_key=$tmdbKey"
@@ -303,13 +306,15 @@ internal suspend fun EnrichmentRepository.fetchTmdbCollectionImpl(collectionId: 
             null
         }
     }
+    }
 }
 
 internal suspend fun EnrichmentRepository.fetchTmdbDetails(tmdbId: Long, isMovie: Boolean, tmdbKey: String): EnrichmentRepository.ExtraDetails? {
     if (tmdbKey.isBlank()) return null
-    return try {
+    val type = if (isMovie) "movie" else "tv"
+    return EnrichmentRepository.tmdbDetailsCoalescer.getOrPut("tmdb_details_${type}_$tmdbId") {
+    try {
         val apiKey = tmdbKey
-        val type = if (isMovie) "movie" else "tv"
         val append = if (isMovie) "videos,release_dates" else "videos,content_ratings"
         val url = "https://api.themoviedb.org/3/$type/$tmdbId?api_key=$apiKey&append_to_response=$append&include_video_language=en,ja,null"
         val req = Request.Builder().url(url).get().build()
@@ -414,6 +419,7 @@ internal suspend fun EnrichmentRepository.fetchTmdbDetails(tmdbId: Long, isMovie
         }
     } catch (_: Exception) {
         null
+    }
     }
 }
 

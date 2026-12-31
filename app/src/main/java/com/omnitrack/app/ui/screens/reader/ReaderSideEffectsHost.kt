@@ -292,13 +292,15 @@ fun ReaderSideEffectsHost(
                 runCatching { opened.prefetchAdjacent(resolvedChapterIdx, extractImages = !readiumEnabled) }
             }
             launch(Dispatchers.IO) {
-                runCatching {
+                try {
                     val idx = opened.buildSearchAndStatsIndex { done, total ->
                         launch(Dispatchers.Main) { onIndexProgressChange(done to total) }
                     }
                     withContext(Dispatchers.Main) { onBookIndexChange(idx) }
                     opened.extractAllIllustrationsInBackground(skipEagerExtraction = readiumEnabled)
-                }.onFailure { err ->
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (err: Throwable) {
                     AppLogger.e("OmniReader", "buildSearchAndStatsIndex failed: ${err.message}", err)
                 }
             }
