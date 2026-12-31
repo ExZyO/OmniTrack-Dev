@@ -9,8 +9,8 @@
   - **Sleeker Handles (Same Easy Touch Area):** Slimmed the visual blue drag handles slightly so they fit comfortably between lines without covering the words underneath, while keeping the same generous invisible grab area.
   - **Horizontal Word-Jump Fix (Now Included):** Also ships the indented/justified/drop-cap horizontal fix that prevents long-pressing words like **In** or **The** from jumping one word right onto **a** or **guardsmen**.
 
-- **Publisher-Mode Reading Canvas Final Trim & Refreshed Typography Visual Baseline:**
-  - Extracted the remaining tap-listener, live preference reflow, and selection-bridge wiring out of the **Publisher-Mode Reading Canvas** so **0 app methods** exceed 75% of Android's optimization limit in both debug and release builds.
+- **Publisher-Mode Reading Canvas Second Trim & Refreshed Typography Visual Baseline:**
+  - Extracted the remaining tap-listener, live preference reflow, and selection-bridge wiring out of the **Publisher-Mode Reading Canvas** (which was still 81.3% in b610 debug builds despite the first trim) to bring it below 75% of Android's optimization limit in both debug and release builds (exact scanned numbers recorded after build verification).
   - Updated the saved OLED Typography visual test snapshot to match the current Publisher-default controls so visual checks return to 16/16 passing.
 
 - **Fixed Native Selection Jumping to Next Word on First/Indented/Drop-Cap Words (e.g. "In" Selecting "a"):**
@@ -18,8 +18,8 @@
   - Made long-press word picking check the actual letter under your finger instead of the nearest boundary between letters, and made drop-cap paragraphs check exact text bounds first so tall drop-cap letters never steal handle drags from adjacent lines.
   - Added automated checks covering indented first lines, justified expansion/inversion, non-justified/last lines, and word bounds on `"In a whirl of cloak..."`.
 
-- **Publisher-Mode Reading Canvas Dropped Safely Below 75% (Zero App Hotspots Left):**
-  - Moved the final position-tracking, scroll-edge refresh, and chapter-cover reveal helpers out of the **Publisher-Mode Reading Canvas** (was 81.2% in b608) so **every single screen and routine** in both debug and release builds sits safely under 75% of Android's optimization limit.
+- **Publisher-Mode Reading Canvas First Trim (b610 — Release 0 >= 75%, Debug 1 Remaining at 81.3%):**
+  - Moved position-tracking, scroll-edge refresh, and chapter-cover reveal helpers out of the **Publisher-Mode Reading Canvas**. In the measured **b610** builds, release reached **0** methods over 75% (largest: backup creation at **60.1%**; backup restore is no longer near the top), while debug had **0** over 100% and **1** remaining at/above 75% (the **Publisher-Mode Reading Canvas** at **81.3%**, still safely under the limit).
 
 - **Final Reader Optimization Cleanup (All Screens Below Android's Limit):**
   - Grouped settings passed inside the main **Reader** and **Reader Controls** views into compact bundles and split canvas, bottom bars, and overlays into focused helpers so the last two debug-build hotspots drop safely below 75% of Android's optimization limit (keeping every reading feature identical).
@@ -574,8 +574,8 @@
   - Updated `ReaderSelectionLayoutRegistry.segmentForRootPos` to test strict segment bounds before padded fallback so tall drop-cap segments never steal handle drags from side text lines, and clamped `boundingBoxInRoot` `segLen` against `seg.layout.layoutInput.text.length`.
   - Added `NativeSelectionGeometryTest`.
 
-- **Final `ReadiumCanvasHost` Trim (`ReadiumCanvasHost`, `ReadiumCanvasEffects`):**
-  - Extracted `collectReadiumLocatorUpdates`, `runReadiumScrollEdgeRefreshes`, and `runReadiumCoverReveal` into `ReadiumCanvasEffects.kt`, dropping `ReadiumCanvasHost` from 13,311 code units (81.2% in `b608`) well below the 12,288 (75%) ceiling so both debug and release APKs reach 0 app methods >= 75%.
+- **Final `ReadiumCanvasHost` Trim (`ReadiumCanvasHost`, `ReadiumCanvasEffects` — b610 measured):**
+  - Extracted `collectReadiumLocatorUpdates`, `runReadiumScrollEdgeRefreshes`, and `runReadiumCoverReveal` into `ReadiumCanvasEffects.kt`. Measured `b610` DEX scan: release **0** over 100% and **0** >= 75% (largest: backup creation at **60.1%**; backup restore no longer near top); debug **0** over 100% and **1** >= 75% (`ReadiumCanvasHost` at **81.3%**, 13,313 code units — still under the 16,384 ceiling, addressed by the second trim queued for `b611`).
 
 - **Parameter-Bundle Refactor for `OmniReaderScreen` & `OmniReaderLoadedContent` (`OmniReaderContentParams`, `OmniReaderLoadedContent`, `OmniReaderScreen`):**
   - Replaced 136 flat parameters on `OmniReaderLoadedContent` with 4 cohesive holder classes (`OmniReaderSessionData`, `OmniReaderCanvasControls`, `OmniReaderTtsAndDeps`, `OmniReaderReadiumBridgeParams`) plus direct `OmniReaderOverlayUiState`, removing Compose debug dirty-bitmask bloat from both `OmniReaderScreen` (was 86.7% in `b606`) and `OmniReaderLoadedContent` (was 92.0% in `b606`).

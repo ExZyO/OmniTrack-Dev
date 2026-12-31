@@ -307,11 +307,8 @@ internal class DynamicTextBgLayoutCache {
 }
 
 /**
- * Pure JVM-testable horizontal justification mapper: on Android `StaticLayout` with
-/**
- * Android `StaticLayout` with `JUSTIFICATION_MODE_INTER_WORD` only stretches non-final lines
- * of a `TextAlign.Justify` paragraph (never centered/right/start lines, never the last line,
- * and never a line terminated by a hard newline).
+ * Estimates the tight painted bottom of a highlight span (baseline + glyph descent) so selection
+ * handles hug the highlighted word instead of dropping into extra `lineHeight` leading below it.
  */
 internal fun computeHighlightVisualBottom(
     lineTop: Float,
@@ -325,6 +322,11 @@ internal fun computeHighlightVisualBottom(
     return (baseline + estimatedDescent).coerceIn(minBottom, lineBottom)
 }
 
+/**
+ * Android `StaticLayout` with `JUSTIFICATION_MODE_INTER_WORD` only stretches non-final lines
+ * of a `TextAlign.Justify` paragraph (never centered/right/start lines, never the last line,
+ * and never a line terminated by a hard newline).
+ */
 internal fun isLineJustificationCandidate(
     textAlign: TextAlign,
     line: Int,
