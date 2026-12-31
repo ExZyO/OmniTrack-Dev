@@ -227,7 +227,7 @@ fun DetailAnimeCastSection(
                         !item.voiceActorName.isNullOrBlank() -> item.voiceActorName
                         isMangaOrNovel || item.vndbCharacterId != null -> when (item.characterRole.uppercase()) {
                             "PROTAGONIST" -> "Protagonist"
-                            "MAIN" -> "Main Heroine"
+                            "MAIN" -> "Main Character"
                             else -> item.characterRole
                                 .replace("_", " ")
                                 .lowercase()
