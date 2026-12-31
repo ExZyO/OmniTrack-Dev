@@ -9,6 +9,10 @@
   - **Sleeker Handles (Same Easy Touch Area):** Slimmed the visual blue drag handles slightly so they fit comfortably between lines without covering the words underneath, while keeping the same generous invisible grab area.
   - **Horizontal Word-Jump Fix (Now Included):** Also ships the indented/justified/drop-cap horizontal fix that prevents long-pressing words like **In** or **The** from jumping one word right onto **a** or **guardsmen**.
 
+- **Fixed Main Manga Series Hidden by Same-Title One-Shots (e.g. Black Clover) & Updated Match Icons:**
+  - **Main Series Never Swallowed by One-Shots:** Fixed a Discover search issue where AniList returned the 1-chapter **Black Clover** one-shot ahead of the 392-chapter main series, causing same-title merging to hide the main series completely. Discover now keeps main series and one-shots separate (and prevents different entries with identical titles from collapsing together), always ranks the main series first, and labels one-shots clearly in the match picker.
+  - **Cleaner Details Menu Icons:** Replaced the sparkle icons in the Details 3-dot menu with a search-list icon for **Match & Enrich Online** and a chain-link icon for **Link / Combine Edition**.
+
 - **AniList Manga/Manhwa Chapter Counts, Manual Total Chapter Edits & Persistent Custom Entry Matching:**
   - **AniList Beats Duplicate Sources:** When a manga or manhwa is linked to AniList with a known chapter count, OmniTrack now trusts AniList's count instead of letting noisy secondary sites like MangaDex (which often contain duplicate or split chapters) inflate it (for example, keeping **222** instead of jumping to **476**). Already-polluted entries linked to AniList repair automatically when refreshed (without cutting off chapters you have already read).
   - **Manual Total Chapters Edits Stick:** Editing **Total Chapters** (including lowering it) now locks your manual value so background chapter refreshes and Chimanew syncs stop overwriting it, and immediately refreshes the chapter list to match.
@@ -562,6 +566,12 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Search One-Shot Separation & Non-Sparkle Match Icons (`SearchResultItem`, `OmniSearchRepositoryAnimeMangaSearch`, `DetailOptionsMenuSheet`, `DetailLocalEpubSection`, `DetailSecondaryModals`, `OnlineMatchAndChapterCountTest`):**
+  - Added `isOneShot: Boolean = false` on `SearchResultItem` populated from AniList (`format == ONE_SHOT`), Jikan (`type == one-shot`), and Kitsu (`subtype == oneshot`).
+  - Updated `prioritizeAndDedupe` to sort main series ahead of same-titled one-shots and higher `totalProgress` first, split manga dedupe keys by `:ONESHOT` vs `:SERIES`, and avoid merging items with conflicting non-null `anilistId`/`malId`.
+  - Replaced `Icons.Default.AutoAwesome` in `DetailOptionsMenuSheet` with `Icons.Default.ManageSearch` (Match & Enrich Online) and `Icons.Default.Link` (Link / Combine Edition), and displayed `"One-shot"` labels in the match picker and confirmation dialog.
+  - Added `blackCloverOneShotDoesNotSwallowMainMangaSeriesInSearch` in `OnlineMatchAndChapterCountTest`.
 
 - **AniList Manga Chapter Authority, Manual Total Lock & Persistent Custom Entry Matching (`PreferenceManager`, `EnrichmentRepositoryMangaSeries`, `ChimanewBridgeManager`, `DetailOnlineMatchHelpers`, `DetailViewModelMangaNovelSeries`, `DetailViewModelRatingStatusAndTrackerActions`, `DetailViewModelSplitAuxAniList`, `DetailViewModelRefreshAndLocalEpubLinking`, `DetailLocalEpubSection`, `DetailScreen`, `DetailOptionsMenuSheet`, `DetailPrimaryModals`, `DetailSecondaryModals`, `OnlineMatchAndChapterCountTest`):**
   - Added `MANUAL_TOTAL_PROGRESS_IDS` in DataStore (`cachedManualTotalProgressIds`), locked/unlocked in `updateCustomEntryDetails` and `applyOnlineMatchToCustomEntry`, and guarded in `ChimanewBridgeManager.syncSingleItemFromInstalledChimanew`, `launchMangaSeriesFetch`, and `loadAniListAndRemainingAux`.

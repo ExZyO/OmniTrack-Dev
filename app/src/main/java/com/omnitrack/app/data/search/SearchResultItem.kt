@@ -54,7 +54,8 @@ data class SearchResultItem(
     val fanficTagsSearch: String? = null,
     val fanficMetaJson: String? = null,
     val searchAliases: String? = null,
-    val mangaUpdatesId: String? = null
+    val mangaUpdatesId: String? = null,
+    val isOneShot: Boolean = false
 ) {
     fun toMediaItemEntity(status: TrackingStatus = TrackingStatus.PLAN_TO_TRACK): MediaItemEntity {
         val effectiveCover = CoverAutoHealManager.lookupHealedUrl(

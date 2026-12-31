@@ -55,6 +55,8 @@ internal fun OmniSearchRepository.prioritizeAndDedupe(
                 )
             ) 0 else 1
         },
+        // Keep main series strictly ahead of same-titled one-shots (e.g. Black Clover 392ch vs 1ch one-shot)
+        { (_, item) -> if (item.isOneShot) 1 else 0 },
         { (_, item) -> providerPriority[item.sourceProvider] ?: 50 },
         { (_, item) ->
             if (q.isNotEmpty() && (
@@ -63,6 +65,7 @@ internal fun OmniSearchRepository.prioritizeAndDedupe(
                 )
             ) 0 else 1
         },
+        { (_, item) -> -(item.totalProgress ?: 0.0) },
         { (index, _) -> index }
     )).map { it.value }
     val indexByKey = mutableMapOf<String, Int>()
@@ -70,18 +73,32 @@ internal fun OmniSearchRepository.prioritizeAndDedupe(
     for (item in prioritized) {
         val subtypeKey = when (item.mediaType) {
             MediaType.NOVEL -> ":${item.platform ?: ""}"
+            MediaType.MANGA -> if (item.isOneShot) ":ONESHOT" else ":SERIES"
             MediaType.BOOK -> ":${com.omnitrack.app.data.model.normalizeBookFormatGroup(item.bookFormat)}"
             MediaType.COMIC -> ":${com.omnitrack.app.data.model.normalizeComicFormatGroup(item.comicFormat)}"
             else -> ""
         }
-        val key = "${item.mediaType.name}$subtypeKey:${item.title.trim().lowercase()}"
-        val existingIdx = indexByKey[key]
-        if (existingIdx == null) {
+        val baseKey = "${item.mediaType.name}$subtypeKey:${item.title.trim().lowercase()}"
+        val existingIdx = indexByKey[baseKey]
+        val existingItem = existingIdx?.let { deduped[it] }
+        val conflictsByAniListId = existingItem != null &&
+            existingItem.anilistId != null && item.anilistId != null &&
+            existingItem.anilistId != item.anilistId
+        val conflictsByMalId = existingItem != null &&
+            existingItem.malId != null && item.malId != null &&
+            existingItem.malId != item.malId
+        val key = if (conflictsByAniListId || conflictsByMalId) {
+            "$baseKey#id_${item.anilistId ?: item.malId}"
+        } else {
+            baseKey
+        }
+        val resolvedIdx = indexByKey[key]
+        if (resolvedIdx == null) {
             indexByKey[key] = deduped.size
             deduped.add(item)
         } else {
-            val existing = deduped[existingIdx]
-            deduped[existingIdx] = existing.copy(
+            val existing = deduped[resolvedIdx]
+            deduped[resolvedIdx] = existing.copy(
                 tmdbId = existing.tmdbId ?: item.tmdbId,
                 anilistId = existing.anilistId ?: item.anilistId,
                 malId = existing.malId ?: item.malId,
@@ -284,6 +301,7 @@ internal suspend fun OmniSearchRepository.searchAniList(
                             media(search: ${'$'}search, type: $typeStr$formatParam) {
                                 id
                                 idMal
+                                format
                                 title { romaji english native }
                                 synonyms
                                 coverImage { extraLarge large }
@@ -367,6 +385,8 @@ internal suspend fun OmniSearchRepository.searchAniList(
                         val year = obj["startDate"]?.jsonObject?.get("year").cleanString()
                         val anilistId = obj["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
                         val malId = obj["idMal"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                        val anilistFormat = obj["format"].cleanString()
+                        val isOneShot = anilistFormat.equals("ONE_SHOT", ignoreCase = true)
 
                         val targetType = when {
                             formatNovel -> MediaType.NOVEL
@@ -404,7 +424,8 @@ internal suspend fun OmniSearchRepository.searchAniList(
                             totalProgress = totalProgress,
                             originCountry = originCountry,
                             platform = novelPlatform,
-                            searchAliases = aliases
+                            searchAliases = aliases,
+                            isOneShot = isOneShot
                         )
                     }
                     if (parsed.isNotEmpty()) {
@@ -562,7 +583,8 @@ internal suspend fun OmniSearchRepository.searchJikanMangaMirror(query: String):
                     sourceProvider = "MAL",
                     malId = malId,
                     totalProgress = chapters,
-                    originCountry = originCountry
+                    originCountry = originCountry,
+                    isOneShot = typeStr == "one-shot"
                 )
             }
         }
@@ -637,7 +659,8 @@ internal suspend fun OmniSearchRepository.searchKitsuManga(query: String): List<
                     communityScore = score,
                     sourceProvider = "Kitsu",
                     totalProgress = chapters,
-                    originCountry = originCountry
+                    originCountry = originCountry,
+                    isOneShot = subtype == "oneshot"
                 )
             }
         }

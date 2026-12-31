@@ -386,7 +386,7 @@ internal fun DetailSecondaryModalsHost(
 
     modalState.pendingOnlineMatchResult?.let { matched ->
         val matchDetailLine = listOfNotNull(
-            matched.mediaType.displayName,
+            if (matched.isOneShot) "One-shot" else matched.mediaType.displayName,
             matched.sourceProvider.takeIf { it.isNotBlank() },
             matched.releaseYear?.takeIf { it.isNotBlank() },
             matched.totalProgress?.toInt()?.takeIf { it > 0 }?.let { total ->

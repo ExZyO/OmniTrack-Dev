@@ -1002,7 +1002,7 @@ fun LinkOnlineMetadataSheet(
                                 )
                                 Text(
                                     text = listOfNotNull(
-                                        match.mediaType.displayName,
+                                        if (match.isOneShot) "One-shot" else match.mediaType.displayName,
                                         match.sourceProvider.takeIf { it.isNotBlank() },
                                         match.releaseYear?.takeIf { it.isNotBlank() },
                                         match.totalProgress?.toInt()?.takeIf { it > 0 }?.let { total ->

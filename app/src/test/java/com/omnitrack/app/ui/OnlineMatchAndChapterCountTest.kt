@@ -5,6 +5,7 @@ import com.omnitrack.app.data.enrichment.resolveMangaTotalChapters
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.model.TrackingStatus
 import com.omnitrack.app.data.search.SearchResultItem
+import com.omnitrack.app.data.search.prioritizeAndDedupe
 import com.omnitrack.app.ui.screens.detail.applyCustomEntryOnlineMatch
 import com.omnitrack.app.ui.screens.detail.buildOnlineMatchScopeTabsFor
 import com.omnitrack.app.ui.screens.detail.defaultOnlineMatchScopeFor
@@ -171,5 +172,38 @@ class OnlineMatchAndChapterCountTest {
         assertEquals("SHOW", defaultOnlineMatchScopeFor(MediaType.SHOW))
         assertTrue(buildOnlineMatchScopeTabsFor(MediaType.MANGA).any { it.first == "MANGA" })
         assertTrue(buildOnlineMatchScopeTabsFor(MediaType.GAME).any { it.first == "GAME" })
+    }
+
+    @Test
+    fun blackCloverOneShotDoesNotSwallowMainMangaSeriesInSearch() {
+        val repo = com.omnitrack.app.data.search.OmniSearchRepository()
+        val oneShot = SearchResultItem(
+            title = "Black Clover",
+            nativeTitle = "ブラッククローバー",
+            coverUrl = "https://anilist.co/oneshot.jpg",
+            mediaType = MediaType.MANGA,
+            sourceProvider = "AniList",
+            anilistId = 114652L,
+            totalProgress = 1.0,
+            isOneShot = true
+        )
+        val mainSeries = SearchResultItem(
+            title = "Black Clover",
+            nativeTitle = "ブラッククローバー",
+            coverUrl = "https://anilist.co/main.jpg",
+            mediaType = MediaType.MANGA,
+            sourceProvider = "AniList",
+            anilistId = 86123L,
+            totalProgress = 392.0,
+            isOneShot = false
+        )
+        val results = repo.let {
+            with(it) { prioritizeAndDedupe(listOf(oneShot, mainSeries), "Black Clover") }
+        }
+        assertEquals(2, results.size)
+        assertEquals(86123L, results[0].anilistId)
+        assertEquals(392.0, results[0].totalProgress ?: 0.0, 0.001)
+        assertEquals(114652L, results[1].anilistId)
+        assertTrue(results[1].isOneShot)
     }
 }
