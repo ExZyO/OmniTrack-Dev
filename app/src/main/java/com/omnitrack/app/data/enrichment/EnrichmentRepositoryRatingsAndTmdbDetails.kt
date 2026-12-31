@@ -319,8 +319,8 @@ internal suspend fun EnrichmentRepository.fetchTmdbDetails(tmdbId: Long, isMovie
         val url = "https://api.themoviedb.org/3/$type/$tmdbId?api_key=$apiKey&append_to_response=$append&include_video_language=en,ja,null"
         val req = Request.Builder().url(url).get().build()
         client.newCall(req).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val body = response.body?.string() ?: return null
+            if (!response.isSuccessful) return@use null
+            val body = response.body?.string() ?: return@use null
             val root = json.parseToJsonElement(body).jsonObject
 
             val runtime = if (isMovie) {
