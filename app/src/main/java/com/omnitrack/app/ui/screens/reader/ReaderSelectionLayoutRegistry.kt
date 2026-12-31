@@ -61,7 +61,14 @@ class ReaderSelectionLayoutRegistry {
 
     private fun segmentForRootPos(snap: BlockLayoutSnapshot, rootPos: Offset): BlockLayoutSegment? {
         if (snap.extraSegments.isEmpty()) return null
+        // Strict bounds first so a tall drop-cap segment never steals drags inside side text lines.
         return snap.extraSegments.firstOrNull { seg ->
+            val left = seg.rootTopLeft.x
+            val top = seg.rootTopLeft.y
+            val right = left + seg.layout.size.width.toFloat()
+            val bottom = top + seg.layout.size.height.toFloat()
+            rootPos.x in left..right && rootPos.y in top..bottom
+        } ?: snap.extraSegments.firstOrNull { seg ->
             val left = seg.rootTopLeft.x
             val top = seg.rootTopLeft.y
             val right = left + seg.layout.size.width.toFloat()
@@ -88,13 +95,19 @@ class ReaderSelectionLayoutRegistry {
 
     private fun justifiedCharBox(layout: TextLayoutResult, charIdx: Int, textLen: Int): Rect? {
         if (textLen <= 0 || layout.lineCount <= 0) return null
-        val safeIdx = charIdx.coerceIn(0, textLen - 1)
+        val safeLen = minOf(textLen, layout.layoutInput.text.length).coerceAtLeast(1)
+        val safeIdx = charIdx.coerceIn(0, safeLen - 1)
         val box = runCatching { layout.getBoundingBox(safeIdx) }.getOrNull() ?: return null
         val line = layout.getLineForOffset(safeIdx).coerceIn(0, layout.lineCount - 1)
-        val lineStart = layout.getLineStart(line).coerceIn(0, textLen - 1)
-        val visEndExcl = layout.getLineEnd(line, visibleEnd = true).coerceIn(lineStart, textLen)
-        val rawEndExcl = layout.getLineEnd(line, visibleEnd = false).coerceIn(lineStart, textLen)
-        val lastVis = ((if (visEndExcl > lineStart) visEndExcl else rawEndExcl) - 1).coerceIn(lineStart, textLen - 1)
+        val lineStart = layout.getLineStart(line).coerceIn(0, safeLen - 1)
+        val visEndExcl = layout.getLineEnd(line, visibleEnd = true).coerceIn(lineStart, safeLen)
+        val rawEndExcl = layout.getLineEnd(line, visibleEnd = false).coerceIn(lineStart, safeLen)
+        val textStr = layout.layoutInput.text.text
+        val endsWithNewline = rawEndExcl in 1..textStr.length && textStr[rawEndExcl - 1] == '\n'
+        if (!isLineJustificationCandidate(layout.layoutInput.style.textAlign, line, layout.lineCount, endsWithNewline)) {
+            return box
+        }
+        val lastVis = ((if (visEndExcl > lineStart) visEndExcl else rawEndExcl) - 1).coerceIn(lineStart, safeLen - 1)
         val lsBox = runCatching { layout.getBoundingBox(lineStart) }.getOrNull() ?: return box
         val leBox = runCatching { layout.getBoundingBox(lastVis) }.getOrNull() ?: return box
         val (mappedL, mappedR) = scaleUnjustifiedHorizontalRange(
@@ -113,7 +126,10 @@ class ReaderSelectionLayoutRegistry {
     private fun boundingBoxInRoot(snap: BlockLayoutSnapshot, rawCharIdx: Int): Pair<Offset, Rect>? {
         val seg = segmentForRawOffset(snap, rawCharIdx)
         if (seg != null) {
-            val segLen = (seg.rawEndOffset - seg.rawStartOffset).coerceAtLeast(1)
+            val segLen = minOf(
+                (seg.rawEndOffset - seg.rawStartOffset).coerceAtLeast(1),
+                seg.layout.layoutInput.text.length.coerceAtLeast(1)
+            )
             val localIdx = (rawCharIdx - seg.rawStartOffset + seg.offsetShift).coerceIn(0, segLen - 1)
             val box = justifiedCharBox(seg.layout, localIdx, segLen) ?: return null
             return seg.rootTopLeft to box

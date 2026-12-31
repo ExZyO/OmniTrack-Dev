@@ -324,25 +324,46 @@ internal fun resolveCharIndexFromTouch(
     val midY = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f
     // Invert Android StaticLayout justified-line horizontal expansion so touch X matches
     // the exact visual glyph drawn on justified lines (mathematical inverse of justifiedCharBox).
+    val textStr = layout.layoutInput.text.text
+    val endsWithNewline = lineEnd in 1..textStr.length && textStr[lineEnd - 1] == '\n'
+    val isJustifiedLine = isLineJustificationCandidate(
+        textAlign = layout.layoutInput.style.textAlign,
+        line = line,
+        lineCount = layout.lineCount,
+        lineEndsWithNewline = endsWithNewline
+    )
     val lastVis = (effectiveLineEnd - 1).coerceIn(lineStart, (textLength - 1).coerceAtLeast(0))
-    val lsBox = runCatching { layout.getBoundingBox(lineStart) }.getOrNull()
-    val leBox = runCatching { layout.getBoundingBox(lastVis) }.getOrNull()
-    val mappedX = if (lsBox != null && leBox != null) {
-        unscaleJustifiedHorizontalX(
-            touchX = pos.x,
-            unjustLineLeft = minOf(lsBox.left, leBox.left),
-            unjustLineRight = maxOf(lsBox.right, leBox.right),
-            actualLineLeft = lineLeft,
-            actualLineRight = lineRight
-        )
+    val mappedX = if (isJustifiedLine) {
+        val lsBox = runCatching { layout.getBoundingBox(lineStart) }.getOrNull()
+        val leBox = runCatching { layout.getBoundingBox(lastVis) }.getOrNull()
+        if (lsBox != null && leBox != null) {
+            unscaleJustifiedHorizontalX(
+                touchX = pos.x,
+                unjustLineLeft = minOf(lsBox.left, leBox.left),
+                unjustLineRight = maxOf(lsBox.right, leBox.right),
+                actualLineLeft = lineLeft,
+                actualLineRight = lineRight
+            )
+        } else {
+            pos.x
+        }
     } else {
         pos.x
     }
     val rawOffset = layout.getOffsetForPosition(Offset(mappedX, midY)).coerceIn(0, textLength)
     if (isStartHandle == null) {
-        // Keep long-press/drag hits on wrapped lines inside this line's visible bounds
-        // so touching the right edge of a line's last word never jumps to the next line.
-        return rawOffset.coerceIn(lineStart, effectiveLineEnd)
+        // Keep long-press/drag hits inside this line's visible bounds AND check the actual glyph
+        // box containing mappedX (getOffsetForPosition returns the nearest cursor boundary, so
+        // touching the right half of 'n' in "In" would otherwise jump right onto ' ' or 'a').
+        val clamped = rawOffset.coerceIn(lineStart, effectiveLineEnd)
+        if (clamped > lineStart) {
+            val prevIdx = (clamped - 1).coerceIn(lineStart, (textLength - 1).coerceAtLeast(lineStart))
+            val prevBox = runCatching { layout.getBoundingBox(prevIdx) }.getOrNull()
+            if (prevBox != null && mappedX >= prevBox.left && mappedX <= prevBox.right) {
+                return prevIdx
+            }
+        }
+        return clamped
     }
     val probeIdx = rawOffset.coerceIn(lineStart, (lineEnd - 1).coerceAtLeast(lineStart))
     val box = runCatching { layout.getBoundingBox(probeIdx) }.getOrNull() ?: return rawOffset

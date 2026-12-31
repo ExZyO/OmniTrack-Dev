@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
@@ -307,10 +308,30 @@ internal class DynamicTextBgLayoutCache {
 
 /**
  * Pure JVM-testable horizontal justification mapper: on Android `StaticLayout` with
+/**
+ * Android `StaticLayout` with `JUSTIFICATION_MODE_INTER_WORD` only stretches non-final lines
+ * of a `TextAlign.Justify` paragraph (never centered/right/start lines, never the last line,
+ * and never a line terminated by a hard newline).
+ */
+internal fun isLineJustificationCandidate(
+    textAlign: TextAlign,
+    line: Int,
+    lineCount: Int,
+    lineEndsWithNewline: Boolean
+): Boolean = textAlign == TextAlign.Justify &&
+    line >= 0 &&
+    line < lineCount - 1 &&
+    !lineEndsWithNewline
+
+/**
+ * Pure JVM-testable horizontal justification mapper: on Android `StaticLayout` with
  * `JUSTIFICATION_MODE_INTER_WORD`, `getPathForRange`/`getBoundingBox` can report unjustified
- * x-coordinates narrower than `getLineRight(line) - getLineLeft(line)`. When the justified line
- * spans more than 2.5px wider than the unjustified span, linearly map `[unjustLineLeft, unjustLineRight]`
- * onto `[actualLineLeft, actualLineRight]` (snapping start/end segments to exact line edges).
+ * x-coordinates narrower than `getLineRight(line) - getLineLeft(line)`.
+ *
+ * Importantly, justification NEVER shifts `lineStart` left of its `TextIndent` — when Android
+ * reports `actualLineLeft = 0f` on an indented first line while `unjustLineLeft` is already at
+ * the indented position, we anchor left at `maxOf(actualLineLeft, unjustLineLeft)` so words near
+ * the start of line 0 (like `"In"` / `"a"`) never drift left onto the indent margin.
  */
 internal fun scaleUnjustifiedHorizontalRange(
     segLeft: Float,
@@ -322,20 +343,21 @@ internal fun scaleUnjustifiedHorizontalRange(
     isAtLineStart: Boolean,
     isAtLineEnd: Boolean
 ): Pair<Float, Float> {
-    val actualSpan = actualLineRight - actualLineLeft
+    val effectiveLineLeft = if (unjustLineLeft > actualLineLeft + 2.5f) unjustLineLeft else actualLineLeft
+    val actualSpan = actualLineRight - effectiveLineLeft
     val unjustSpan = unjustLineRight - unjustLineLeft
     if (actualSpan <= 1f || unjustSpan <= 1f) return segLeft to segRight
     if (actualSpan - unjustSpan <= 2.5f) return segLeft to segRight
     val scale = actualSpan / unjustSpan
     val mappedLeft = if (isAtLineStart) {
-        actualLineLeft
+        effectiveLineLeft
     } else {
-        (actualLineLeft + (segLeft - unjustLineLeft) * scale).coerceIn(actualLineLeft, actualLineRight)
+        (effectiveLineLeft + (segLeft - unjustLineLeft) * scale).coerceIn(effectiveLineLeft, actualLineRight)
     }
     val mappedRight = if (isAtLineEnd) {
         actualLineRight
     } else {
-        (actualLineLeft + (segRight - unjustLineLeft) * scale).coerceIn(mappedLeft, actualLineRight)
+        (effectiveLineLeft + (segRight - unjustLineLeft) * scale).coerceIn(mappedLeft, actualLineRight)
     }
     return mappedLeft to mappedRight
 }
@@ -352,11 +374,12 @@ internal fun unscaleJustifiedHorizontalX(
     actualLineLeft: Float,
     actualLineRight: Float
 ): Float {
-    val actualSpan = actualLineRight - actualLineLeft
+    val effectiveLineLeft = if (unjustLineLeft > actualLineLeft + 2.5f) unjustLineLeft else actualLineLeft
+    val actualSpan = actualLineRight - effectiveLineLeft
     val unjustSpan = unjustLineRight - unjustLineLeft
     if (actualSpan <= 1f || unjustSpan <= 1f) return touchX
     if (actualSpan - unjustSpan <= 2.5f) return touchX
-    val frac = ((touchX - actualLineLeft) / actualSpan).coerceIn(0f, 1f)
+    val frac = ((touchX - effectiveLineLeft) / actualSpan).coerceIn(0f, 1f)
     return unjustLineLeft + frac * unjustSpan
 }
 
@@ -712,6 +735,11 @@ internal fun measureLineSegmentHorizontalBounds(
     val lineStart = layout.getLineStart(line).coerceIn(0, textLength - 1)
     val visEndExcl = layout.getLineEnd(line, visibleEnd = true).coerceIn(lineStart, textLength)
     val rawEndExcl = layout.getLineEnd(line, visibleEnd = false).coerceIn(lineStart, textLength)
+    val textStr = layout.layoutInput.text.text
+    val endsWithNewline = rawEndExcl in 1..textStr.length && textStr[rawEndExcl - 1] == '\n'
+    if (!isLineJustificationCandidate(layout.layoutInput.style.textAlign, line, layout.lineCount, endsWithNewline)) {
+        return rawLeft to rawRight
+    }
     val lastVis = ((if (visEndExcl > lineStart) visEndExcl else rawEndExcl) - 1).coerceIn(lineStart, textLength - 1)
     val actualLineLeft = layout.getLineLeft(line)
     val actualLineRight = layout.getLineRight(line)

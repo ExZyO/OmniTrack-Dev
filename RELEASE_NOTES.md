@@ -4,6 +4,11 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Fixed Native Selection Jumping to Next Word on First/Indented/Drop-Cap Words (e.g. "In" Selecting "a"):**
+  - Fixed a horizontal mapping bug where first-line paragraph indents (and centered, right-aligned, or last lines) were mistaken for stretched justified lines, which shifted long-press touches rightward onto the next word (such as selecting **a** after **In**) while drawing the blue handles back under the first word.
+  - Made long-press word picking check the actual letter under your finger instead of the nearest boundary between letters, and made drop-cap paragraphs check exact text bounds first so tall drop-cap letters never steal handle drags from adjacent lines.
+  - Added automated checks covering indented first lines, justified expansion/inversion, non-justified/last lines, and word bounds on `"In a whirl of cloak..."`.
+
 - **Publisher-Mode Reading Canvas Dropped Safely Below 75% (Zero App Hotspots Left):**
   - Moved the final position-tracking, scroll-edge refresh, and chapter-cover reveal helpers out of the **Publisher-Mode Reading Canvas** (was 81.2% in b608) so **every single screen and routine** in both debug and release builds sits safely under 75% of Android's optimization limit.
 
@@ -542,6 +547,13 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Native Selection Alignment Fix (`ReaderCanvasDrawHelpers`, `ReaderSelectionHandles`, `ReaderSelectionLayoutRegistry`, `NativeSelectionGeometryTest`):**
+  - Added `isLineJustificationCandidate(textAlign, line, lineCount, lineEndsWithNewline)` and gated justification scaling/unscaling in `resolveJustifiedLineXRange`, `resolveCharIndexFromTouch`, and `ReaderSelectionLayoutRegistry.justifiedCharBox` so Start/Center/End lines, final lines, and newline-terminated lines never shift horizontally.
+  - Updated `scaleUnjustifiedHorizontalRange` and `unscaleJustifiedHorizontalX` to anchor `effectiveLineLeft = maxOf(actualLineLeft, unjustLineLeft)` when `unjustLineLeft > actualLineLeft + 2.5f` so `TextIndent(firstLine)` never shifts `"In"`/`"a"` left or maps touches rightward.
+  - Made `resolveCharIndexFromTouch` (`isStartHandle == null`) check `prevBox` bounds before returning `rawOffset`, preventing right-half touches on narrow words from jumping onto the following space/word.
+  - Updated `ReaderSelectionLayoutRegistry.segmentForRootPos` to test strict segment bounds before padded fallback so tall drop-cap segments never steal handle drags from side text lines, and clamped `boundingBoxInRoot` `segLen` against `seg.layout.layoutInput.text.length`.
+  - Added `NativeSelectionGeometryTest`.
 
 - **Final `ReadiumCanvasHost` Trim (`ReadiumCanvasHost`, `ReadiumCanvasEffects`):**
   - Extracted `collectReadiumLocatorUpdates`, `runReadiumScrollEdgeRefreshes`, and `runReadiumCoverReveal` into `ReadiumCanvasEffects.kt`, dropping `ReadiumCanvasHost` from 13,311 code units (81.2% in `b608`) well below the 12,288 (75%) ceiling so both debug and release APKs reach 0 app methods >= 75%.
