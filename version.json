@@ -1,7 +1,9 @@
 {
-  "version": "v1.0.0-b182",
-  "versionCode": 182,
-  "apkUrl": "https://github.com/ExZyO/OmniTrack/releases/download/v1.0.0-b182/OmniTrack-v1.0.0-b182.apk",
-  "debugApkUrl": "https://github.com/ExZyO/OmniTrack/releases/download/v1.0.0-b182/OmniTrack-v1.0.0-b182-debug.apk",
-  "releaseNotes": "OmniTrack v1.0.0-b182: 1:1 Nuvio episode checkmark stroked ring, remove redundant in-image episode badges, surface episode layout & scaling in Visual Presentation settings, and fix trailer embed third-party cookies"
+  "version": "v1.2.3-b629",
+  "versionCode": 629,
+  "apkUrl": "https://github.com/ExZyO/OmniTrack-Dev/releases/download/v1.2.3-b629/OmniTrackPlus-v1.2.3-b629.apk",
+  "debugApkUrl": "https://github.com/ExZyO/OmniTrack-Dev/releases/download/v1.2.3-b629/OmniTrackPlus-v1.2.3-b629-debug.apk",
+  "apkSha256": "4328decdbc6d560021d525839bc8b27b20fcb96a52be8f11f5e8ee356538735e",
+  "debugApkSha256": "d5e8fbe9b547780008186a2f7bd49cd1dd5e7c755346c5a014566edb0fc246ac",
+  "releaseNotes": "OmniTrack+ v1.2.3-b629: Add AppUpdateChecker dev version tests"
 }
