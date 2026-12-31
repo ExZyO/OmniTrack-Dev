@@ -640,6 +640,10 @@ internal fun buildUpdatedCustomEntry(
         else -> base.customBannerPath
     }
     val resolvedBannerUrl = bannerUrlTrim.takeIf { it.isNotBlank() }
+    // Manual Protection is auto-toggled on visibly in the editor sheet when
+    // metadata is edited; an explicit user off there is respected here.
+    // primaryCreator always maps to bookAuthor (label varies by type), so
+    // comparing primaryTrim against bookAuthor is the correct field.
     return base.copy(
         title = title.trim(),
         nativeTitle = nativeTitle.trim().takeIf { it.isNotBlank() },

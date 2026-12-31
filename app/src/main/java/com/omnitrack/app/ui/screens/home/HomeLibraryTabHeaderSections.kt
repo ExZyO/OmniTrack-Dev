@@ -22,8 +22,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -420,7 +424,10 @@ internal fun LibraryTopActionHeader(
     coroutineScope: CoroutineScope,
     focusManager: FocusManager,
     modalState: HomeScreenUiModalState,
-    onOpenLocalBookPicker: () -> Unit
+    onOpenLocalBookPicker: () -> Unit,
+    isScanningNewEntries: Boolean = false,
+    onScanLibraryForNewEntries: () -> Unit = {},
+    onCancelScanLibraryForNewEntries: () -> Unit = {}
 ) {
     Row(
         modifier = Modifier
@@ -446,6 +453,45 @@ internal fun LibraryTopActionHeader(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Incremental scan: only local-book files not already in the Library are
+            // added/linked. While running, the spinner button cancels the scan.
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .semantics {
+                        contentDescription = if (isScanningNewEntries) {
+                            "Cancel Library Scan"
+                        } else {
+                            "Scan Library for New Entries"
+                        }
+                    }
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isScanningNewEntries) AccentGold.copy(alpha = 0.16f) else Color.Transparent)
+                    .clickable {
+                        if (isScanningNewEntries) {
+                            onCancelScanLibraryForNewEntries()
+                        } else {
+                            onScanLibraryForNewEntries()
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (isScanningNewEntries) {
+                    CircularProgressIndicator(
+                        color = AccentGold,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = null, // parent Box semantics owns the label (TalkBack once)
+                        tint = AccentGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .size(38.dp)

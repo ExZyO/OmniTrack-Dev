@@ -79,7 +79,7 @@ internal suspend fun TrackerSyncEngine.syncSingleItemFromMdblist(
                 val updated = liveItem.copy(
                     status = TrackingStatus.COMPLETED,
                     currentProgress = 1.0,
-                    totalProgress = liveItem.totalProgress ?: 1.0,
+                    totalProgress = if (liveItem.id > 0L && liveItem.id in PreferenceManager.cachedManualTotalProgressIds) liveItem.totalProgress else liveItem.totalProgress ?: 1.0,
                     finishedAtMs = liveItem.finishedAtMs ?: System.currentTimeMillis(),
                     lastUpdated = System.currentTimeMillis()
                 )
@@ -268,7 +268,7 @@ internal suspend fun TrackerSyncEngine.importMdblistLibraryImpl(onStatus: (Strin
                     currentLocal = currentLocal.copy(
                         status = TrackingStatus.COMPLETED,
                         currentProgress = 1.0,
-                        totalProgress = currentLocal.totalProgress ?: 1.0,
+                        totalProgress = if (currentLocal.id > 0L && currentLocal.id in PreferenceManager.cachedManualTotalProgressIds) currentLocal.totalProgress else currentLocal.totalProgress ?: 1.0,
                         finishedAtMs = currentLocal.finishedAtMs ?: System.currentTimeMillis(),
                         lastUpdated = System.currentTimeMillis()
                     )

@@ -553,7 +553,7 @@ internal suspend fun TrackerSyncEngine.pullFromTrackerImpl(
 
     var updated = item.copy(
         matchedTrackerMetaJson = TrackerMetadataCodec.encodeMatchedSnapshots(nextSnaps),
-        totalProgress = item.totalProgress?.takeIf { it > 0.0 } ?: snap.remoteTotal,
+        totalProgress = if (item.id > 0L && item.id in PreferenceManager.cachedManualTotalProgressIds) item.totalProgress else item.totalProgress?.takeIf { it > 0.0 } ?: snap.remoteTotal,
         currentProgress = snap.remoteProgress ?: item.currentProgress,
         volumesProgress = snap.remoteVolumes ?: item.volumesProgress,
         userRating = snap.remoteScore10?.takeIf { it > 0f } ?: item.userRating,

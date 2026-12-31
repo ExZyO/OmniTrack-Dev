@@ -116,7 +116,7 @@ internal suspend fun TrackerSyncEngine.syncSingleItemFromNuvioReturnImpl(item: M
                             liveItem.copy(
                                 status = TrackingStatus.COMPLETED,
                                 currentProgress = 1.0,
-                                totalProgress = liveItem.totalProgress ?: 1.0,
+                                totalProgress = if (liveItem.id > 0L && liveItem.id in PreferenceManager.cachedManualTotalProgressIds) liveItem.totalProgress else liveItem.totalProgress ?: 1.0,
                                 finishedAtMs = liveItem.finishedAtMs ?: System.currentTimeMillis(),
                                 lastUpdated = System.currentTimeMillis()
                             )
@@ -188,7 +188,7 @@ internal suspend fun TrackerSyncEngine.syncSingleItemFromNuvioReturnImpl(item: M
                                 repository.updateMedia(
                                     liveItem.copy(
                                         currentProgress = maxOf(liveItem.currentProgress, completedCount),
-                                        totalProgress = liveItem.totalProgress ?: airedCount,
+                                        totalProgress = if (liveItem.id > 0L && liveItem.id in PreferenceManager.cachedManualTotalProgressIds) liveItem.totalProgress else liveItem.totalProgress ?: airedCount,
                                         status = nextStatus,
                                         startedAtMs = liveItem.startedAtMs ?: System.currentTimeMillis(),
                                         lastUpdated = System.currentTimeMillis()
@@ -295,7 +295,7 @@ internal suspend fun TrackerSyncEngine.syncSingleItemFromNuvioReturnImpl(item: M
                             liveItem.copy(
                                 status = TrackingStatus.COMPLETED,
                                 currentProgress = 1.0,
-                                totalProgress = liveItem.totalProgress ?: 1.0,
+                                totalProgress = if (liveItem.id > 0L && liveItem.id in PreferenceManager.cachedManualTotalProgressIds) liveItem.totalProgress else liveItem.totalProgress ?: 1.0,
                                 finishedAtMs = liveItem.finishedAtMs ?: System.currentTimeMillis(),
                                 lastUpdated = System.currentTimeMillis()
                             )

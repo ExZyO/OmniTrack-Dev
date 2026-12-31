@@ -232,6 +232,12 @@ internal fun DetailViewModel.maybeEnrich(item: MediaItemEntity, force: Boolean =
             if (!isStillCurrentItem()) return@launch
             // Fetch the latest state from repository so we never overwrite user-changed cover or banner
             val latest = repository.getMediaById(item.id).firstOrNull() ?: item
+            // Await persisted lock set: cached set hydrates async at app start,
+            // so a cold-start detail open could otherwise refill a cleared total.
+            val manualTotalIds = (preferenceManager
+                ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull())
+                ?.manualTotalProgressIds?.firstOrNull()
+                ?: PreferenceManager.cachedManualTotalProgressIds
             val currentPref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
             val latestHasStaleTvdb = latest.clearartUrl?.contains("thetvdb.com") == true &&
                 currentPref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
@@ -254,7 +260,7 @@ internal fun DetailViewModel.maybeEnrich(item: MediaItemEntity, force: Boolean =
                 runtimeMinutes = enrichment.runtimeMinutes ?: latest.runtimeMinutes,
                 contentRating = enrichment.contentRating ?: latest.contentRating,
                 airStatus = enrichment.airStatus ?: latest.airStatus,
-                totalProgress = if (latest.totalProgress == null || latest.totalProgress == 0.0) enrichment.totalEpisodes?.toDouble() ?: latest.totalProgress else latest.totalProgress
+                totalProgress = if ((latest.totalProgress == null || latest.totalProgress == 0.0) && latest.id !in manualTotalIds) enrichment.totalEpisodes?.toDouble() ?: latest.totalProgress else latest.totalProgress
             )
             if (updated != latest) {
                 repository.updateMedia(updated)

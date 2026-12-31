@@ -279,6 +279,7 @@ internal fun DetailViewModel.loadRecommendationsAndReviews(item: MediaItemEntity
             val resolvedEngForLibrary = _englishTitle.value?.trim()?.takeIf { it.isNotBlank() }
             val resolvedRomajiForLibrary = _romajiTitle.value?.trim()
             val shouldUpdateLibraryTitle =
+                !item.isCustomEntry &&
                 _preferredTitleLanguage.value == PreferredTitleLanguage.ENGLISH &&
                     resolvedEngForLibrary != null &&
                     !item.title.equals(resolvedEngForLibrary, ignoreCase = true) &&

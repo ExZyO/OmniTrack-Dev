@@ -536,7 +536,7 @@ fun DetailViewModel.applyOnlineMatchToCustomEntry(
             keepCustomDetails = keepCustomDetails,
             useArtPriority = useArtPriority
         )
-        val shouldLockCustomTotal = keepCustomDetails && (live.totalProgress ?: 0.0) > 0.0
+        val shouldLockCustomTotal = keepCustomDetails && ((live.totalProgress ?: 0.0) > 0.0 || live.id in PreferenceManager.cachedManualTotalProgressIds)
         PreferenceManager.cachedManualTotalProgressIds = if (shouldLockCustomTotal) {
             PreferenceManager.cachedManualTotalProgressIds + updated.id
         } else {

@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -167,6 +168,7 @@ fun CustomEntryEditorSheet(
     var customBannerPath by remember(existingItemId) { mutableStateOf(initFields.customBannerPath) }
     var pickedLocalBanner by remember(existingItemId) { mutableStateOf(false) }
     var manualProtected by remember(existingItemId) { mutableStateOf(initFields.manualProtected) }
+    var protectionExplicitlyOff by remember(existingItemId) { mutableStateOf(false) }
     var linkedParentMediaId by remember(existingItemId) { mutableStateOf(initFields.linkedParentMediaId) }
     var linkedSeasonNumberStr by remember(existingItemId) { mutableStateOf(initFields.linkedSeasonNumberStr) }
     var showParentPickerDialog by remember { mutableStateOf(false) }
@@ -247,6 +249,30 @@ fun CustomEntryEditorSheet(
         MediaType.MANGA -> "e.g. Manga, Manhwa, Manhua"
         MediaType.FANFICTION -> "e.g. AO3, FFN, SpaceBattles"
         else -> "e.g. TV, OVA, Film"
+    }
+
+    // Editing metadata on a Discover/tracker entry auto-enables Manual
+    // Protection visibly, otherwise enrichment overwrites the edit on reopen.
+    // Normalized comparison: blank vs null/whitespace is not an edit.
+    fun norm(v: String?): String? = v?.trim()?.takeIf { it.isNotBlank() }
+    val metadataEdited = existingItem != null && (
+        norm(title) != norm(initFields.title) ||
+        norm(nativeTitle) != norm(initFields.nativeTitle) ||
+        norm(synopsis) != norm(initFields.synopsis) ||
+        norm(totalProgressStr) != norm(initFields.totalProgressStr) ||
+        norm(primaryCreator) != norm(initFields.primaryCreator) ||
+        norm(secondaryCreator) != norm(initFields.secondaryCreator) ||
+        norm(releaseYear) != norm(initFields.releaseYear) ||
+        norm(originCountryCode) != norm(initFields.originCountryCode) ||
+        norm(coverUrlInput) != norm(initFields.coverUrlInput) ||
+        customCoverPath != initFields.customCoverPath ||
+        norm(bannerUrlInput) != norm(initFields.bannerUrlInput) ||
+        customBannerPath != initFields.customBannerPath
+    )
+    LaunchedEffect(metadataEdited, protectionExplicitlyOff) {
+        if (metadataEdited && !manualProtected && !protectionExplicitlyOff) {
+            manualProtected = true
+        }
     }
 
     val previewCoverModel: Any? = remember(customCoverPath, coverUrlInput) {
@@ -475,7 +501,7 @@ fun CustomEntryEditorSheet(
                         linkedSeasonNumberStr = ""
                     },
                     onLinkedSeasonNumberChange = { linkedSeasonNumberStr = it },
-                    onManualProtectedChange = { manualProtected = it },
+                    onManualProtectedChange = { manualProtected = it; protectionExplicitlyOff = !it },
                     fieldColors = fieldColors
                 )
             }

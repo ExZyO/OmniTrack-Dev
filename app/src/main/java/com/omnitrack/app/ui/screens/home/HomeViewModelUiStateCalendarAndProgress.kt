@@ -682,3 +682,22 @@ internal fun HomeViewModel.resolveHeroClearLogosImpl(entries: List<Pair<String, 
         }
     }
 }
+
+/**
+ * Library "Scan for New Entries" button: incremental local-book folder scan.
+ * Only files not already known are parsed/linked/created; nothing is deleted or updated.
+ */
+internal fun HomeViewModel.scanLibraryForNewEntriesImpl() {
+    viewModelScope.launch(Dispatchers.IO) {
+        val app = runCatching { com.omnitrack.app.OmniTrackApplication.instance }.getOrNull() ?: return@launch
+        val prefManager = app.preferenceManager
+        val localSettings = runCatching { prefManager.localBooksSettings.first() }.getOrNull() ?: return@launch
+        com.omnitrack.app.data.localbooks.LocalEpubScanner.startScanNewEntriesInBackground(
+            context = app,
+            folders = localSettings.folders,
+            settings = localSettings,
+            repository = repository,
+            prefManager = prefManager
+        )
+    }
+}

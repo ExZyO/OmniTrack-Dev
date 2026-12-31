@@ -498,10 +498,20 @@ fun DetailViewModel.updateCustomEntryDetails(updated: MediaItemEntity) {
         }
         updatePreviewEntity { withTs }
         val totalChanged = prev != null && prev.totalProgress != withTs.totalProgress
-        if (totalChanged && withTs.id > 0L) {
+        val protectionTurnedOff = prev?.isCustomEntry == true && !withTs.isCustomEntry
+        if ((totalChanged || withTs.isCustomEntry || protectionTurnedOff) && withTs.id > 0L) {
             val prefs = preferenceManager
                 ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
-            val shouldLock = (withTs.totalProgress ?: 0.0) > 0.0
+            // Lock also when user clears total to blank/unknown (e.g. ongoing manga
+            // showing latest chapter as total) so enrichment cannot refill it.
+            // Preserve an existing cleared-total lock on later edits; only an
+            // explicit Manual Protection off (without a total change) unlocks.
+            val alreadyLocked = withTs.id in PreferenceManager.cachedManualTotalProgressIds
+            val shouldLock = when {
+                protectionTurnedOff && !totalChanged -> false
+                totalChanged -> true
+                else -> alreadyLocked || (withTs.totalProgress ?: 0.0) > 0.0
+            }
             PreferenceManager.cachedManualTotalProgressIds = if (shouldLock) {
                 PreferenceManager.cachedManualTotalProgressIds + withTs.id
             } else {
@@ -524,7 +534,9 @@ fun DetailViewModel.updateCustomEntryDetails(updated: MediaItemEntity) {
                 enrichmentRepository.clearNovelSeriesCacheFor(withTs)
                 activeSeriesFetchKey = null
                 loadedAuxKeys.removeAll { it.startsWith("${withTs.id}_") }
-                if (withTs.isCustomEntry) {
+                if (withTs.isCustomEntry && withTs.anilistId == null && withTs.malId == null &&
+                    withTs.mangadexId.isNullOrBlank() && withTs.mangaUpdatesId.isNullOrBlank() &&
+                    withTs.bangumiId == null && withTs.kitsuId == null && withTs.comickId.isNullOrBlank()) {
                     if (withTs.mediaType == MediaType.NOVEL || withTs.mediaType == MediaType.MANGA) {
                         withContext(Dispatchers.Main) {
                             populateLocalCustomSeries(withTs)
@@ -532,8 +544,8 @@ fun DetailViewModel.updateCustomEntryDetails(updated: MediaItemEntity) {
                     }
                 } else {
                     when (withTs.mediaType) {
-                        MediaType.NOVEL -> launchNovelSeriesFetch(withTs)
-                        MediaType.MANGA -> launchMangaSeriesFetch(withTs)
+                        MediaType.NOVEL -> launchNovelSeriesFetch(withTs, allowCustomOnline = withTs.isCustomEntry)
+                        MediaType.MANGA -> launchMangaSeriesFetch(withTs, allowCustomOnline = withTs.isCustomEntry)
                         else -> Unit
                     }
                 }

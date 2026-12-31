@@ -3,6 +3,7 @@ package com.omnitrack.app.data.sync
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.model.TrackingStatus
+import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.data.repository.MediaRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -98,7 +99,7 @@ object BookCsvImporter {
                     bookAuthor = existing.bookAuthor ?: author,
                     bookFormat = existing.bookFormat ?: bookFormat,
                     releaseYear = existing.releaseYear ?: year,
-                    totalProgress = existing.totalProgress ?: pages?.toDouble(),
+                    totalProgress = if (existing.id > 0L && existing.id in PreferenceManager.cachedManualTotalProgressIds) existing.totalProgress else existing.totalProgress ?: pages?.toDouble(),
                     currentProgress = nextProgress,
                     status = mergedStatus,
                     userRating = existing.userRating ?: rating10,
@@ -250,7 +251,7 @@ object BookCsvImporter {
                 val changed = existing.copy(
                     malId = existing.malId ?: malId,
                     currentProgress = maxOf(existing.currentProgress, progress),
-                    totalProgress = existing.totalProgress?.takeIf { it > 0.0 } ?: total,
+                    totalProgress = if (existing.id > 0L && existing.id in PreferenceManager.cachedManualTotalProgressIds) existing.totalProgress else existing.totalProgress?.takeIf { it > 0.0 } ?: total,
                     userRating = existing.userRating ?: score,
                     status = if (existing.status == TrackingStatus.PLAN_TO_TRACK && status != TrackingStatus.PLAN_TO_TRACK) status else existing.status
                 )

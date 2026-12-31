@@ -490,7 +490,13 @@ internal fun DetailViewModel.launchNovelSeriesFetch(item: MediaItemEntity, allow
             if (item.id > 0L) {
                 val latest = repository.getMediaById(item.id).firstOrNull()
                 if (latest != null) {
+                    // Await persisted lock set (cold-start hydration race, as in enrichment).
+                    val manualTotalIds = (preferenceManager
+                        ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull())
+                        ?.manualTotalProgressIds?.firstOrNull()
+                        ?: PreferenceManager.cachedManualTotalProgressIds
                     val nextTotal = when {
+                        latest.id in manualTotalIds -> latest.totalProgress
                         latest.totalProgress == null || latest.totalProgress == 0.0 -> content.totalCount?.toDouble()
                         !content.isLightNovel && (content.totalCount ?: 0) > latest.totalProgress.toInt() -> content.totalCount?.toDouble()
                         else -> latest.totalProgress

@@ -17,6 +17,7 @@ import java.io.File
 import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -261,10 +262,12 @@ object ChimanewBridgeManager {
         val bestTotal = matches.maxOf { it.totalChapters }
         val bestCopy = matches.maxByOrNull { it.highestChapterRead } ?: matches.first()
         val nextProgress = maxOf(item.currentProgress, bestRead)
-        val isManualTotalLocked = item.id > 0L &&
-            item.id in com.omnitrack.app.data.preferences.PreferenceManager.cachedManualTotalProgressIds
+        // Await persisted lock set: quiet startup sync can run before cache hydrates.
+        val manualTotalIds = preferenceManager.manualTotalProgressIds.firstOrNull()
+            ?: PreferenceManager.cachedManualTotalProgressIds
+        val isManualTotalLocked = item.id > 0L && item.id in manualTotalIds
         val nextTotal = when {
-            isManualTotalLocked && (item.totalProgress ?: 0.0) > 0.0 -> item.totalProgress
+            isManualTotalLocked -> item.totalProgress // incl. cleared/unknown total
             bestTotal > 0 -> maxOf(item.totalProgress ?: 0.0, bestTotal.toDouble())
             else -> item.totalProgress
         }
@@ -479,6 +482,9 @@ object ChimanewBridgeManager {
         preferenceManager: PreferenceManager,
         sourceLabel: String
     ): ChimanewSyncReport {
+        // Await persisted lock set once: startup sync can run before cache hydrates.
+        val manualTotalIds = preferenceManager.manualTotalProgressIds.firstOrNull()
+            ?: PreferenceManager.cachedManualTotalProgressIds
         val allManga = repository.getAllMediaOnce().filter { it.mediaType == MediaType.MANGA }
         val lookupIndex = MangaLookupIndex(allManga)
         val allowNameFallback = settings.autoMatchByNameOnly
@@ -559,7 +565,11 @@ object ChimanewBridgeManager {
             // Never overwrite OmniTrack personalNotes, userRating, custom artwork, or History/Continue Tracking timestamp!
             val updated = live.copy(
                 currentProgress = nextProgress,
-                totalProgress = live.totalProgress?.takeIf { it > 0.0 } ?: maxChimanewTotal,
+                totalProgress = if (live.id > 0L && live.id in manualTotalIds) {
+                    live.totalProgress // incl. cleared/unknown total
+                } else {
+                    live.totalProgress?.takeIf { it > 0.0 } ?: maxChimanewTotal
+                },
                 status = nextStatus,
                 chimanewMangaId = nextChimanewId,
                 originCountry = inferredOrigin,

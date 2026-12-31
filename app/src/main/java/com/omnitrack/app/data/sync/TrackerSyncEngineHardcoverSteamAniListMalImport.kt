@@ -93,7 +93,7 @@ internal suspend fun TrackerSyncEngine.importHardcoverLibraryImpl(
                 bookAuthor = existing.bookAuthor ?: rec.author,
                 coverUrl = existing.coverUrl.takeIf { it.isNotBlank() } ?: rec.coverUrl.orEmpty(),
                 releaseYear = existing.releaseYear ?: rec.releaseYear,
-                totalProgress = existing.totalProgress ?: rec.pages?.toDouble(),
+                totalProgress = if (existing.id > 0L && existing.id in PreferenceManager.cachedManualTotalProgressIds) existing.totalProgress else existing.totalProgress ?: rec.pages?.toDouble(),
                 currentProgress = nextProgress,
                 userRating = existing.userRating ?: rec.userRating10,
                 status = mergedStatus
@@ -300,7 +300,7 @@ internal suspend fun TrackerSyncEngine.smartMergeIncomingItemWithId(incoming: Me
     }
     val nextProgress = maxOf(existing.currentProgress, incoming.currentProgress)
     val nextPlaytime = maxOf(existing.playtimeHours, incoming.playtimeHours)
-    val nextTotal = existing.totalProgress?.takeIf { it > 0.0 } ?: incoming.totalProgress
+    val nextTotal = if (existing.id > 0L && existing.id in PreferenceManager.cachedManualTotalProgressIds) existing.totalProgress else existing.totalProgress?.takeIf { it > 0.0 } ?: incoming.totalProgress
     val nextRating = existing.userRating ?: incoming.userRating
     val nextStatus = when {
         incoming.status == com.omnitrack.app.data.model.TrackingStatus.COMPLETED &&
