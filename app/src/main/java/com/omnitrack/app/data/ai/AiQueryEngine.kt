@@ -1,7 +1,6 @@
 package com.omnitrack.app.data.ai
 
 import com.omnitrack.app.data.model.MediaType
-import com.omnitrack.app.data.network.NetworkPacer
 import com.omnitrack.app.util.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,6 +33,12 @@ data class AiQueryResult(
     val errorMessage: String? = null
 )
 
+private data class AiCallOutcome(
+    val result: AiQueryResult?,
+    val error: String?,
+    val isTimeout: Boolean = false
+)
+
 /**
  * AI Natural Language Query Engine.
  * Resolves conversational, descriptive, or vague queries into top 3-5 matching canonical media
@@ -43,8 +48,8 @@ data class AiQueryResult(
 class AiQueryEngine(
     private val client: OkHttpClient = com.omnitrack.app.data.network.NetworkClient.sharedClient.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .callTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
         .build()
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -70,7 +75,7 @@ class AiQueryEngine(
 
         // 2. Try OpenRouter API if configured
         val cleanOpenRouterKey = openRouterApiKey?.trim().orEmpty()
-        if (cleanOpenRouterKey.isNotEmpty() && lastErrorMsg?.contains("timed out", ignoreCase = true) != true) {
+        if (cleanOpenRouterKey.isNotEmpty()) {
             val (openRouterResult, openRouterError) = resolveWithOpenRouter(trimmed, cleanOpenRouterKey)
             if (openRouterResult != null) return@withContext openRouterResult
             if (lastErrorMsg == null) lastErrorMsg = openRouterError
@@ -112,71 +117,52 @@ class AiQueryEngine(
         query: String,
         apiKey: String,
         preferredModel: String? = null
-    ): Pair<AiQueryResult?, String?> =
-        NetworkPacer.withGeneralPacing {
-            var bestError: String? = null
-            try {
-                val prompt = buildSearchPrompt(query)
-                val preferred = preferredModel?.trim()?.takeIf { it.isNotBlank() } ?: "gemini-4-hydrogen"
-                // One fast fallback only. Trying every model sequentially made one
-                // slow response turn into minutes of waiting.
-                val modelsToTry = listOf(preferred, "gemini-2.5-flash").distinct()
+    ): Pair<AiQueryResult?, String?> {
+        // No NetworkPacer here: AI search is user-initiated and must not queue
+        // behind background metadata/enrichment calls (shared semaphore).
+        val prompt = buildSearchPrompt(query)
+        val preferred = preferredModel?.trim()?.takeIf { it.isNotBlank() } ?: "gemini-4-hydrogen"
 
-                for (modelName in modelsToTry) {
-                    val isGemini4 = modelName.startsWith("gemini-4")
-                    val isGemini3Or4 = isGemini4 || modelName.startsWith("gemini-3")
-
-                    // A) Official Interactions API for Gemini 4 models (supports explicit low thinking_level)
-                    if (isGemini4) {
-                        val interOutcome = callGeminiInteractions(prompt, modelName, apiKey)
-                        if (interOutcome.first != null) return@withGeneralPacing interOutcome.first to null
-                        if (interOutcome.second != null && bestError == null) {
-                            bestError = interOutcome.second
-                        }
-                        if (interOutcome.second?.contains("timed out", ignoreCase = true) == true) {
-                            return@withGeneralPacing null to interOutcome.second
-                        }
-                    }
-
-                    // B) Standard generateContent REST API with low thinking + generous token budget
-                    val genOutcome = callGeminiGenerateContent(
-                        prompt = prompt,
-                        modelName = modelName,
-                        apiKey = apiKey,
-                        useThinkingLevelLow = isGemini3Or4,
-                        disableThinkingBudget25 = modelName.startsWith("gemini-2.5")
-                    )
-                    if (genOutcome.first != null) return@withGeneralPacing genOutcome.first to null
-                    if (genOutcome.second?.contains("timed out", ignoreCase = true) == true) {
-                        return@withGeneralPacing null to genOutcome.second
-                    }
-                    if (genOutcome.second != null) {
-                        // Prefer quota/auth message over generic 404s if a fallback fails too
-                        val candidateErr = genOutcome.second!!
-                        if (bestError == null || "limit" in candidateErr.lowercase() || "key" in candidateErr.lowercase()) {
-                            bestError = candidateErr
-                        }
-                    }
-                }
-                null to (bestError ?: "AI returned an unreadable response — showing standard search")
-            } catch (e: Exception) {
-                val msg = when (e) {
-                    is SocketTimeoutException, is InterruptedIOException ->
-                        "AI search timed out — showing standard search"
-                    else -> {
-                        AppLogger.w("AiQueryEngine", "Gemini resolve failed: ${e.message}")
-                        "AI search could not connect — showing standard search"
-                    }
-                }
-                null to msg
-            }
+        // Primary attempt gets the 8s client cap. One fast non-thinking
+        // fallback gets 6s. Total worst case ~14s, not minutes.
+        val primary = if (preferred.startsWith("gemini-4")) {
+            callGeminiInteractions(prompt, preferred, apiKey, timeoutSeconds = 8)
+        } else {
+            callGeminiGenerateContent(
+                prompt = prompt,
+                modelName = preferred,
+                apiKey = apiKey,
+                useThinkingLevelLow = preferred.startsWith("gemini-3"),
+                disableThinkingBudget25 = preferred.startsWith("gemini-2.5"),
+                timeoutSeconds = 8
+            )
         }
+        if (primary.result != null) return primary.result to null
+
+        if (preferred != "gemini-2.5-flash") {
+            val fallback = callGeminiGenerateContent(
+                prompt = prompt,
+                modelName = "gemini-2.5-flash",
+                apiKey = apiKey,
+                useThinkingLevelLow = false,
+                disableThinkingBudget25 = true,
+                timeoutSeconds = 6
+            )
+            if (fallback.result != null) return fallback.result to null
+            val err = listOfNotNull(primary.error, fallback.error)
+                .firstOrNull { "limit" in it.lowercase() || "key" in it.lowercase() }
+                ?: fallback.error ?: primary.error
+            return null to (err ?: "AI returned an unreadable response — showing standard search")
+        }
+        return null to (primary.error ?: "AI returned an unreadable response — showing standard search")
+    }
 
     private fun callGeminiInteractions(
         prompt: String,
         modelName: String,
-        apiKey: String
-    ): Pair<AiQueryResult?, String?> {
+        apiKey: String,
+        timeoutSeconds: Long
+    ): AiCallOutcome {
         return try {
             val payload = buildJsonObject {
                 put("model", modelName)
@@ -184,7 +170,7 @@ class AiQueryEngine(
                 put("generation_config", buildJsonObject {
                     put("thinking_level", "low")
                     put("temperature", 0.2)
-                    put("max_output_tokens", 512)
+                    put("max_output_tokens", 1024)
                 })
             }
             val request = Request.Builder()
@@ -193,15 +179,15 @@ class AiQueryEngine(
                 .post(payload.toString().toRequestBody("application/json".toMediaType()))
                 .build()
 
-            client.newCall(request).execute().use { response ->
+            client.newBuilder().callTimeout(timeoutSeconds, TimeUnit.SECONDS).readTimeout(timeoutSeconds, TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     val err = classifyHttpError(response.code, rawBody)
                     AppLogger.w("AiQueryEngine", "Interactions HTTP ${response.code} for $modelName: ${rawBody.take(300)}")
-                    return null to err
+                    return AiCallOutcome(null, err)
                 }
                 val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
-                    ?: return null to "AI returned an unreadable response — showing standard search"
+                    ?: return AiCallOutcome(null, "AI returned an unreadable response — showing standard search")
 
                 val outputsText = root["outputs"]?.jsonArray
                     ?.mapNotNull { outEl ->
@@ -232,22 +218,22 @@ class AiQueryEngine(
                 }
                 if (finalText.isBlank()) {
                     AppLogger.w("AiQueryEngine", "Interactions empty text for $modelName: ${rawBody.take(300)}")
-                    return null to "AI returned an unreadable response — showing standard search"
+                    return AiCallOutcome(null, "AI returned an unreadable response — showing standard search")
                 }
 
                 val parsed = parseAiResponseJson(finalText, usedModel = modelName)
-                if (parsed != null) parsed to null
+                if (parsed != null) AiCallOutcome(parsed, null)
                 else {
                     AppLogger.w("AiQueryEngine", "Interactions unparseable JSON for $modelName: ${finalText.take(300)}")
-                    null to "AI returned an unreadable response — showing standard search"
+                    AiCallOutcome(null, "AI returned an unreadable response — showing standard search")
                 }
             }
         } catch (e: Exception) {
             if (e is SocketTimeoutException || e is InterruptedIOException) {
-                null to "AI search timed out — showing standard search"
+                AiCallOutcome(null, "AI search timed out — showing standard search", isTimeout = true)
             } else {
                 AppLogger.w("AiQueryEngine", "Interactions error for $modelName: ${e.message}")
-                null to null
+                AiCallOutcome(null, null)
             }
         }
     }
@@ -257,8 +243,9 @@ class AiQueryEngine(
         modelName: String,
         apiKey: String,
         useThinkingLevelLow: Boolean,
-        disableThinkingBudget25: Boolean
-    ): Pair<AiQueryResult?, String?> {
+        disableThinkingBudget25: Boolean,
+        timeoutSeconds: Long
+    ): AiCallOutcome {
         return try {
             val payload = buildJsonObject {
                 put("contents", buildJsonArray {
@@ -273,7 +260,7 @@ class AiQueryEngine(
                 put("generationConfig", buildJsonObject {
                     put("responseMimeType", "application/json")
                     put("temperature", 0.2)
-                    put("maxOutputTokens", 512)
+                    put("maxOutputTokens", if (disableThinkingBudget25) 512 else 1024)
                     if (useThinkingLevelLow) {
                         put("thinkingConfig", buildJsonObject {
                             put("thinkingLevel", "LOW")
@@ -293,25 +280,25 @@ class AiQueryEngine(
                 .post(payload.toString().toRequestBody("application/json".toMediaType()))
                 .build()
 
-            client.newCall(request).execute().use { response ->
+            client.newBuilder().callTimeout(timeoutSeconds, TimeUnit.SECONDS).readTimeout(timeoutSeconds, TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     val err = classifyHttpError(response.code, rawBody)
                     AppLogger.w("AiQueryEngine", "generateContent HTTP ${response.code} for $modelName: ${rawBody.take(300)}")
-                    return null to err
+                    return AiCallOutcome(null, err)
                 }
                 val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
-                    ?: return null to "AI returned an unreadable response — showing standard search"
+                    ?: return AiCallOutcome(null, "AI returned an unreadable response — showing standard search")
                 val candidates = root["candidates"]?.jsonArray
                 if (candidates.isNullOrEmpty()) {
                     AppLogger.w("AiQueryEngine", "generateContent no candidates for $modelName: ${rawBody.take(300)}")
-                    return null to "AI returned an unreadable response — showing standard search"
+                    return AiCallOutcome(null, "AI returned an unreadable response — showing standard search")
                 }
                 val candidate = candidates.firstOrNull()?.jsonObject
                 val parts = candidate?.get("content")?.jsonObject?.get("parts")?.jsonArray
                 if (parts.isNullOrEmpty()) {
                     AppLogger.w("AiQueryEngine", "generateContent empty parts for $modelName: ${rawBody.take(300)}")
-                    return null to "AI returned an unreadable response — showing standard search"
+                    return AiCallOutcome(null, "AI returned an unreadable response — showing standard search")
                 }
 
                 val nonThoughtText = parts
@@ -323,22 +310,22 @@ class AiQueryEngine(
                     }
                 if (nonThoughtText.isBlank()) {
                     AppLogger.w("AiQueryEngine", "generateContent blank text for $modelName: ${rawBody.take(300)}")
-                    return null to "AI returned an unreadable response — showing standard search"
+                    return AiCallOutcome(null, "AI returned an unreadable response — showing standard search")
                 }
 
                 val parsed = parseAiResponseJson(nonThoughtText, usedModel = modelName)
-                if (parsed != null) parsed to null
+                if (parsed != null) AiCallOutcome(parsed, null)
                 else {
                     AppLogger.w("AiQueryEngine", "generateContent unparseable JSON for $modelName: ${nonThoughtText.take(300)}")
-                    null to "AI returned an unreadable response — showing standard search"
+                    AiCallOutcome(null, "AI returned an unreadable response — showing standard search")
                 }
             }
         } catch (e: Exception) {
             if (e is SocketTimeoutException || e is InterruptedIOException) {
-                null to "AI search timed out — showing standard search"
+                AiCallOutcome(null, "AI search timed out — showing standard search", isTimeout = true)
             } else {
                 AppLogger.w("AiQueryEngine", "generateContent exception for $modelName: ${e.message}")
-                null to "AI search could not connect — showing standard search"
+                AiCallOutcome(null, "AI search could not connect — showing standard search")
             }
         }
     }
@@ -346,13 +333,13 @@ class AiQueryEngine(
     private suspend fun resolveWithOpenRouter(
         query: String,
         apiKey: String
-    ): Pair<AiQueryResult?, String?> =
-        NetworkPacer.withGeneralPacing {
-            try {
+    ): Pair<AiQueryResult?, String?> {
+            return try {
                 val prompt = buildSearchPrompt(query)
 
                 val payload = buildJsonObject {
                     put("model", "google/gemini-2.0-flash-001")
+                    put("max_tokens", 512)
                     put("messages", buildJsonArray {
                         add(buildJsonObject {
                             put("role", "user")
@@ -367,20 +354,20 @@ class AiQueryEngine(
                     .post(payload.toString().toRequestBody("application/json".toMediaType()))
                     .build()
 
-                client.newCall(request).execute().use { response ->
+                client.newBuilder().callTimeout(6, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
                     val rawBody = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         val err = classifyHttpError(response.code, rawBody)
                         AppLogger.w("AiQueryEngine", "OpenRouter HTTP ${response.code}: ${rawBody.take(300)}")
-                        return@withGeneralPacing null to err
+                        return null to err
                     }
                     val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
-                        ?: return@withGeneralPacing null to "AI returned an unreadable response — showing standard search"
+                        ?: return null to "AI returned an unreadable response — showing standard search"
                     val choices = root["choices"]?.jsonArray
-                        ?: return@withGeneralPacing null to "AI returned an unreadable response — showing standard search"
+                        ?: return null to "AI returned an unreadable response — showing standard search"
                     val content = choices.firstOrNull()?.jsonObject?.get("message")?.jsonObject
                         ?.get("content")?.jsonPrimitive?.contentOrNull
-                        ?: return@withGeneralPacing null to "AI returned an unreadable response — showing standard search"
+                        ?: return null to "AI returned an unreadable response — showing standard search"
 
                     val parsed = parseAiResponseJson(content, usedModel = "openrouter")
                     if (parsed != null) parsed to null
@@ -395,7 +382,7 @@ class AiQueryEngine(
                 }
                 null to msg
             }
-        }
+    }
 
     private fun extractFirstJsonObject(raw: String): String? {
         val cleaned = raw
