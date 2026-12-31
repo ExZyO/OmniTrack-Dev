@@ -42,8 +42,9 @@ data class AiQueryResult(
  */
 class AiQueryEngine(
     private val client: OkHttpClient = com.omnitrack.app.data.network.NetworkClient.sharedClient.newBuilder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .build()
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -69,7 +70,7 @@ class AiQueryEngine(
 
         // 2. Try OpenRouter API if configured
         val cleanOpenRouterKey = openRouterApiKey?.trim().orEmpty()
-        if (cleanOpenRouterKey.isNotEmpty()) {
+        if (cleanOpenRouterKey.isNotEmpty() && lastErrorMsg?.contains("timed out", ignoreCase = true) != true) {
             val (openRouterResult, openRouterError) = resolveWithOpenRouter(trimmed, cleanOpenRouterKey)
             if (openRouterResult != null) return@withContext openRouterResult
             if (lastErrorMsg == null) lastErrorMsg = openRouterError
@@ -116,12 +117,10 @@ class AiQueryEngine(
             var bestError: String? = null
             try {
                 val prompt = buildSearchPrompt(query)
-                val modelsToTry = listOfNotNull(
-                    preferredModel?.trim()?.takeIf { it.isNotBlank() },
-                    "gemini-4-hydrogen",
-                    "gemini-3.8-flash",
-                    "gemini-2.5-flash"
-                ).distinct()
+                val preferred = preferredModel?.trim()?.takeIf { it.isNotBlank() } ?: "gemini-4-hydrogen"
+                // One fast fallback only. Trying every model sequentially made one
+                // slow response turn into minutes of waiting.
+                val modelsToTry = listOf(preferred, "gemini-2.5-flash").distinct()
 
                 for (modelName in modelsToTry) {
                     val isGemini4 = modelName.startsWith("gemini-4")
@@ -134,6 +133,9 @@ class AiQueryEngine(
                         if (interOutcome.second != null && bestError == null) {
                             bestError = interOutcome.second
                         }
+                        if (interOutcome.second?.contains("timed out", ignoreCase = true) == true) {
+                            return@withGeneralPacing null to interOutcome.second
+                        }
                     }
 
                     // B) Standard generateContent REST API with low thinking + generous token budget
@@ -145,6 +147,9 @@ class AiQueryEngine(
                         disableThinkingBudget25 = modelName.startsWith("gemini-2.5")
                     )
                     if (genOutcome.first != null) return@withGeneralPacing genOutcome.first to null
+                    if (genOutcome.second?.contains("timed out", ignoreCase = true) == true) {
+                        return@withGeneralPacing null to genOutcome.second
+                    }
                     if (genOutcome.second != null) {
                         // Prefer quota/auth message over generic 404s if a fallback fails too
                         val candidateErr = genOutcome.second!!
@@ -179,7 +184,7 @@ class AiQueryEngine(
                 put("generation_config", buildJsonObject {
                     put("thinking_level", "low")
                     put("temperature", 0.2)
-                    put("max_output_tokens", 2048)
+                    put("max_output_tokens", 512)
                 })
             }
             val request = Request.Builder()
@@ -268,7 +273,7 @@ class AiQueryEngine(
                 put("generationConfig", buildJsonObject {
                     put("responseMimeType", "application/json")
                     put("temperature", 0.2)
-                    put("maxOutputTokens", 2048)
+                    put("maxOutputTokens", 512)
                     if (useThinkingLevelLow) {
                         put("thinkingConfig", buildJsonObject {
                             put("thinkingLevel", "LOW")
