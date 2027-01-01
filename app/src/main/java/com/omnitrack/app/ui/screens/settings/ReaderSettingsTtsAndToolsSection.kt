@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.tts.TtsDivideMode
+import com.omnitrack.app.ui.screens.reader.FishApiConfigPanel
 import com.omnitrack.app.ui.screens.reader.ModalTtsConfigPanel
 import com.omnitrack.app.ui.screens.reader.openAndroidTtsSettings
 import com.omnitrack.app.ui.theme.AccentGold
@@ -66,31 +67,36 @@ internal fun ReaderSettingsTtsAndToolsSection(
 
     val engineOptions = listOf(
         "EDGE" to "Edge-TTS",
+        "FISH_API" to "Fish API",
         "MODAL" to "Modal Fish",
         "SYSTEM" to "System TTS"
     )
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        engineOptions.forEach { (key, label) ->
-            val selected = live.ttsEngine == key
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) Color.White else Color.White.copy(alpha = 0.08f))
-                    .border(1.dp, Color.White.copy(alpha = if (selected) 1f else 0.16f), RoundedCornerShape(8.dp))
-                    .clickable { onCommit(live.copy(ttsEngine = key)) }
-                    .padding(horizontal = 8.dp, vertical = 9.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    color = if (selected) Color.Black else Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        engineOptions.chunked(2).forEach { rowItems ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowItems.forEach { (key, label) ->
+                    val selected = live.ttsEngine == key
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) Color.White else Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = if (selected) 1f else 0.16f), RoundedCornerShape(8.dp))
+                            .clickable { onCommit(live.copy(ttsEngine = key)) }
+                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) Color.Black else Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
     }
@@ -98,6 +104,13 @@ internal fun ReaderSettingsTtsAndToolsSection(
 
     if (live.ttsEngine == "MODAL") {
         ModalTtsConfigPanel(
+            settings = live,
+            onUpdateSettings = onCommit,
+            modifier = Modifier.padding(vertical = 6.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+    } else if (live.ttsEngine == "FISH_API") {
+        FishApiConfigPanel(
             settings = live,
             onUpdateSettings = onCommit,
             modifier = Modifier.padding(vertical = 6.dp)

@@ -56,6 +56,7 @@ data class ReaderTtsUiState(
     val statusNote: String? = null,
     val bufferingNote: String? = null,
     val showModalFallbackActions: Boolean = false,
+    val showFishApiFallbackActions: Boolean = false,
     val previewVoiceShortName: String? = null,
     val isPreviewLoading: Boolean = false
 )
@@ -128,6 +129,19 @@ class ReaderTtsController(
             onReleaseWakeLock = { releaseWakeLock() }
         )
     }
+    private val fishApiDriver by lazy {
+        FishApiSessionDriver(
+            appContext = appContext,
+            scope = scope,
+            pcmPlayer = pcmPlayer,
+            timelineEntries = timelineEntries,
+            isPaused = { pausedFlag.get() },
+            onStateUpdate = { transform -> _uiState.value = transform(_uiState.value) },
+            onSegmentActive = { segIdx -> currentSegIndex = segIdx },
+            onChapterDone = { onChapterFinished() },
+            onReleaseWakeLock = { releaseWakeLock() }
+        )
+    }
     private val diskCache by lazy { TtsEdgeDiskCache(File(appContext.cacheDir, "tts_edge")) }
     private val edgeMp3Cache = ConcurrentHashMap<Int, RawEdgeChunk>()
     private val edgePcmCache = ConcurrentHashMap<Int, DecodedEdgeChunk>()
@@ -189,12 +203,35 @@ class ReaderTtsController(
         modalDriver.isStartWindowCached(blocks, startBlockIndex, initialSettings, replaceRules, ttsFilters)
     }
 
-    fun startFromBlock(
+    suspend fun isFishApiStartCached(
         blocks: List<EpubBlock>,
         startBlockIndex: Int,
         initialSettings: ReaderThemeSettings,
         replaceRules: List<CompiledReplaceRule>,
         ttsFilters: List<CompiledReplaceRule>
+    ): Boolean = withContext(Dispatchers.IO) {
+        fishApiDriver.isInitialRangeCached(blocks, startBlockIndex, initialSettings, replaceRules, ttsFilters)
+    }
+
+    suspend fun isExternalTtsStartCached(
+        blocks: List<EpubBlock>,
+        startBlockIndex: Int,
+        initialSettings: ReaderThemeSettings,
+        replaceRules: List<CompiledReplaceRule>,
+        ttsFilters: List<CompiledReplaceRule>
+    ): Boolean = when (initialSettings.ttsEngine) {
+        "MODAL" -> isModalStartCached(blocks, startBlockIndex, initialSettings, replaceRules, ttsFilters)
+        "FISH_API" -> isFishApiStartCached(blocks, startBlockIndex, initialSettings, replaceRules, ttsFilters)
+        else -> true
+    }
+
+    fun startFromBlock(
+        blocks: List<EpubBlock>,
+        startBlockIndex: Int,
+        initialSettings: ReaderThemeSettings,
+        replaceRules: List<CompiledReplaceRule>,
+        ttsFilters: List<CompiledReplaceRule>,
+        fishGenerationConfirmed: Boolean = false
     ) {
         currentBlocks = blocks
         currentReplaceRules = replaceRules
@@ -210,10 +247,14 @@ class ReaderTtsController(
         pcmPlayer.setVolume(settings.ttsVolume / 15f)
         pausedFlag.set(false)
         pausedBySwipe = false
-        val activeVoice = if (settings.ttsEngine == "MODAL") settings.ttsModalVoiceName else settings.ttsEdgeVoiceName
+        val activeVoice = when (settings.ttsEngine) {
+            "MODAL" -> settings.ttsModalVoiceName
+            "FISH_API" -> "${settings.ttsFishApiModel}:${settings.ttsFishApiVoiceId.ifBlank { "default" }}"
+            else -> settings.ttsEdgeVoiceName
+        }
         AppLogger.d("ReaderTTS", "startFromBlock engine=${settings.ttsEngine} voice=$activeVoice block=$startBlockIndex seg=$currentSegIndex/${segments.size}")
         startSleepTimerIfConfigured()
-        beginPlaybackAtCurrentSegment(resetFetches = false)
+        beginPlaybackAtCurrentSegment(resetFetches = false, clearFishFailedErrors = true, fishGenerationConfirmed = fishGenerationConfirmed)
     }
 
     fun updateChapterBlocks(
@@ -237,11 +278,26 @@ class ReaderTtsController(
         val built = ReaderTtsSegmenter.buildSegments(blocks, mode, replaceRules, ttsFilters)
         segments = built
         clearEdgeBuffers()
-        if (_uiState.value.isActive && built.isNotEmpty() && (autoContinueIfActive || _uiState.value.isPlaying)) {
+        if (_uiState.value.isActive && built.isNotEmpty() && (autoContinueIfActive || _uiState.value.isPlaying || (_uiState.value.isBuffering && !pausedFlag.get()))) {
             currentSegIndex = if (autoContinueIfActive) {
                 ReaderTtsSegmenter.findSegmentForBlock(built, startBlockIndex)
             } else {
                 currentSegIndex.coerceIn(0, built.lastIndex)
+            }
+            if (settings.ttsEngine == "FISH_API") {
+                val isFreeModel = FishApiModelOption.resolveOrDefault(settings.ttsFishApiModel).isFreeTier
+                if (autoContinueIfActive && isFreeModel) {
+                    pausedFlag.set(false)
+                    beginPlaybackAtCurrentSegment(resetFetches = true, clearFishFailedErrors = false)
+                } else {
+                    val msg = if (autoContinueIfActive) {
+                        "Next chapter ready — tap Play to generate with Fish API (${settings.ttsFishApiModel})"
+                    } else {
+                        "Chapter text updated — tap Play to regenerate"
+                    }
+                    pauseOrResumeFishIfCached(settings, msg)
+                }
+                return
             }
             pausedFlag.set(false)
             beginPlaybackAtCurrentSegment(resetFetches = true)
@@ -265,6 +321,25 @@ class ReaderTtsController(
             prev.ttsModalTemperature != nextSettings.ttsModalTemperature ||
             prev.ttsModalTopP != nextSettings.ttsModalTopP ||
             prev.ttsModalMaxNewTokens != nextSettings.ttsModalMaxNewTokens
+        val nextFishModel = FishApiModelOption.resolveOrDefault(nextSettings.ttsFishApiModel)
+        val fishParamsChanged = prev.ttsFishApiModel != nextSettings.ttsFishApiModel ||
+            prev.ttsFishApiVoiceId != nextSettings.ttsFishApiVoiceId ||
+            prev.ttsFishApiFormat != nextSettings.ttsFishApiFormat ||
+            prev.ttsFishApiOpusBitrate != nextSettings.ttsFishApiOpusBitrate ||
+            prev.ttsFishApiMp3Bitrate != nextSettings.ttsFishApiMp3Bitrate ||
+            prev.ttsFishApiNormalize != nextSettings.ttsFishApiNormalize ||
+            prev.ttsFishApiLanguage != nextSettings.ttsFishApiLanguage ||
+            prev.ttsFishApiMaxNewTokens != nextSettings.ttsFishApiMaxNewTokens ||
+            prev.ttsFishApiRepetitionPenalty != nextSettings.ttsFishApiRepetitionPenalty ||
+            prev.ttsFishApiMinChunkLength != nextSettings.ttsFishApiMinChunkLength ||
+            prev.ttsFishApiConditionOnPreviousChunks != nextSettings.ttsFishApiConditionOnPreviousChunks ||
+            prev.ttsFishApiEarlyStopThreshold != nextSettings.ttsFishApiEarlyStopThreshold ||
+            (!nextFishModel.isFreeTier && prev.ttsFishApiLatency != nextSettings.ttsFishApiLatency) ||
+            (!nextFishModel.isS3Family && (
+                prev.ttsFishApiTemperature != nextSettings.ttsFishApiTemperature ||
+                    prev.ttsFishApiTopP != nextSettings.ttsFishApiTopP ||
+                    prev.ttsFishApiChunkLength != nextSettings.ttsFishApiChunkLength
+                ))
         val prosodyChanged = prev.ttsSpeed != nextSettings.ttsSpeed || prev.ttsPitch != nextSettings.ttsPitch
         val divideChanged = prev.ttsDivideBy != nextSettings.ttsDivideBy
         val timerChanged = prev.ttsSleepTimerMinutes != nextSettings.ttsSleepTimerMinutes
@@ -272,6 +347,7 @@ class ReaderTtsController(
         if (timerChanged) startSleepTimerIfConfigured()
 
         if (divideChanged) {
+            val wasActivePlayback = (_uiState.value.isPlaying || _uiState.value.isBuffering) && !pausedFlag.get()
             val anchorBlock = _uiState.value.currentSegment?.blockIndex ?: 0
             segments = ReaderTtsSegmenter.buildSegments(
                 currentBlocks,
@@ -280,18 +356,42 @@ class ReaderTtsController(
                 currentTtsFilters
             )
             currentSegIndex = ReaderTtsSegmenter.findSegmentForBlock(segments, anchorBlock)
+            if (nextSettings.ttsEngine == "FISH_API") {
+                stopActiveEngineOnly(cancelAllFetches = true)
+            }
             clearEdgeBuffers()
-            if (_uiState.value.isPlaying) beginPlaybackAtCurrentSegment(resetFetches = true)
+            if (wasActivePlayback) {
+                if (nextSettings.ttsEngine == "FISH_API") {
+                    pauseOrResumeFishIfCached(
+                        nextSettings = nextSettings,
+                        pauseMessage = "Chunk splitting changed — tap Play to regenerate"
+                    )
+                } else {
+                    beginPlaybackAtCurrentSegment(resetFetches = true)
+                }
+            }
             return
         }
 
         if (engineChanged) {
             modalParamDebounceJob?.cancel()
             modalParamDebounceJob = null
+            val wasActivePlayback = _uiState.value.isPlaying || _uiState.value.isBuffering
             stopActiveEngineOnly(cancelAllFetches = true)
             clearEdgeBuffers()
-            if (nextSettings.ttsEngine != "MODAL") pcmPlayer.setPlaybackSpeedPitch(1f, 1f)
-            if (_uiState.value.isPlaying || _uiState.value.isBuffering) beginPlaybackAtCurrentSegment(resetFetches = true)
+            if (nextSettings.ttsEngine != "MODAL" && nextSettings.ttsEngine != "FISH_API") {
+                pcmPlayer.setPlaybackSpeedPitch(1f, 1f)
+            }
+            if (wasActivePlayback) {
+                if (nextSettings.ttsEngine == "FISH_API") {
+                    pauseOrResumeFishIfCached(
+                        nextSettings = nextSettings,
+                        pauseMessage = "Switched to Fish API — tap Play to start"
+                    )
+                } else {
+                    beginPlaybackAtCurrentSegment(resetFetches = true)
+                }
+            }
             return
         }
 
@@ -335,8 +435,47 @@ class ReaderTtsController(
             }
         } else if (nextSettings.ttsEngine == "MODAL" && prosodyChanged) {
             modalDriver.applyLiveSpeedPitch(nextSettings)
+        } else if (nextSettings.ttsEngine == "FISH_API" && fishParamsChanged) {
+            // Spend-safety: changing effective Fish settings while active never silently fires
+            // API calls — resumes only if the start + initial lookahead range is already cached.
+            val wasActivePlayback = _uiState.value.isPlaying || _uiState.value.isBuffering
+            stopActiveEngineOnly(cancelAllFetches = true)
+            clearEdgeBuffers()
+            if (wasActivePlayback) {
+                pauseOrResumeFishIfCached(
+                    nextSettings = nextSettings,
+                    pauseMessage = "Fish API settings changed — tap Play to regenerate"
+                )
+            }
+        } else if (nextSettings.ttsEngine == "FISH_API" && prosodyChanged) {
+            fishApiDriver.applyLiveSpeedPitch(nextSettings)
         } else if (nextSettings.ttsEngine == "SYSTEM" && prosodyChanged) {
             applySystemTtsProsody()
+        }
+    }
+
+    private fun pauseOrResumeFishIfCached(nextSettings: ReaderThemeSettings, pauseMessage: String) {
+        val checkGen = playbackGeneration.incrementAndGet()
+        val segSnapshot = segments
+        val segIdxSnapshot = currentSegIndex
+        pausedFlag.set(true)
+        releaseWakeLock()
+        _uiState.value = _uiState.value.copy(
+            isPlaying = false,
+            isBuffering = false,
+            bufferingNote = null,
+            statusNote = pauseMessage,
+            showModalFallbackActions = false,
+            showFishApiFallbackActions = false
+        )
+        scope.launch {
+            val cached = withContext(Dispatchers.IO) {
+                fishApiDriver.isSegmentRangeCachedForCurrentPlan(segSnapshot, segIdxSnapshot, nextSettings)
+            }
+            if (cached && playbackGeneration.get() == checkGen && _uiState.value.isActive && settings == nextSettings && pausedFlag.get()) {
+                pausedFlag.set(false)
+                beginPlaybackAtCurrentSegment(resetFetches = true, clearFishFailedErrors = false)
+            }
         }
     }
 
@@ -358,12 +497,14 @@ class ReaderTtsController(
         }
         settings = nextSettings
         pcmPlayer.setVolume(nextSettings.ttsVolume / 15f)
-        if (nextSettings.ttsEngine != "MODAL") pcmPlayer.setPlaybackSpeedPitch(1f, 1f)
+        if (nextSettings.ttsEngine != "MODAL" && nextSettings.ttsEngine != "FISH_API") {
+            pcmPlayer.setPlaybackSpeedPitch(1f, 1f)
+        }
         stopActiveEngineOnly(cancelAllFetches = true)
         clearEdgeBuffers()
         if (!_uiState.value.isActive || segments.isEmpty()) return
         pausedFlag.set(false)
-        beginPlaybackAtCurrentSegment(resetFetches = true)
+        beginPlaybackAtCurrentSegment(resetFetches = true, clearFishFailedErrors = true, fishGenerationConfirmed = true)
     }
 
     fun playOrPause() {
@@ -559,6 +700,7 @@ class ReaderTtsController(
     private fun clearEdgeBuffers() {
         fetchGeneration.incrementAndGet()
         modalDriver.cancelAll(clearMemory = true)
+        fishApiDriver.cancelAll(clearMemory = true)
         inFlightMp3.values.forEach { it.cancel() }
         inFlightMp3.clear()
         inFlightDecode.values.forEach { it.cancel() }
@@ -666,18 +808,27 @@ class ReaderTtsController(
 
     private fun pauseInternal(releaseFocus: Boolean) {
         pausedFlag.set(true)
-        if (settings.ttsEngine == "SYSTEM") {
-            systemNextJob?.cancel()
-            runCatching { systemTts?.stop() }
-        } else if (settings.ttsEngine == "MODAL") {
-            pcmPlayer.pause()
-        } else {
-            pcmPlayer.pause()
-            idleCloseJob?.cancel()
-            idleCloseJob = scope.launch {
-                delay(25_000L)
-                if (pausedFlag.get()) {
-                    EdgeTtsClient.closePersistentSession()
+        when (settings.ttsEngine) {
+            "SYSTEM" -> {
+                systemNextJob?.cancel()
+                runCatching { systemTts?.stop() }
+            }
+            "MODAL" -> {
+                pcmPlayer.pause()
+            }
+            "FISH_API" -> {
+                idleCloseJob?.cancel()
+                idleCloseJob = null
+                pcmPlayer.pause()
+            }
+            else -> {
+                pcmPlayer.pause()
+                idleCloseJob?.cancel()
+                idleCloseJob = scope.launch {
+                    delay(25_000L)
+                    if (pausedFlag.get()) {
+                        EdgeTtsClient.closePersistentSession()
+                    }
                 }
             }
         }
@@ -702,11 +853,14 @@ class ReaderTtsController(
         } else if (settings.ttsEngine == "MODAL" && modalDriver.isPlaybackActive()) {
             pcmPlayer.resume()
             _uiState.value = _uiState.value.copy(isPlaying = true)
+        } else if (settings.ttsEngine == "FISH_API" && fishApiDriver.isPlaybackActive()) {
+            pcmPlayer.resume()
+            _uiState.value = _uiState.value.copy(isPlaying = true)
         } else if (edgePlaybackJob?.isActive == true) {
             pcmPlayer.resume()
             _uiState.value = _uiState.value.copy(isPlaying = true)
         } else {
-            beginPlaybackAtCurrentSegment()
+            beginPlaybackAtCurrentSegment(clearFishFailedErrors = true, fishGenerationConfirmed = true)
         }
     }
 
@@ -725,6 +879,7 @@ class ReaderTtsController(
         edgeTimelineJob = null
         timelineEntries.clear()
         modalDriver.cancelAll(clearMemory = cancelAllFetches)
+        fishApiDriver.cancelAll(clearMemory = cancelAllFetches)
         if (cancelAllFetches) {
             EdgeTtsClient.closePersistentSession()
             fetchGeneration.incrementAndGet()
@@ -745,7 +900,11 @@ class ReaderTtsController(
         runCatching { systemTts?.stop() }
     }
 
-    private fun beginPlaybackAtCurrentSegment(resetFetches: Boolean = false) {
+    private fun beginPlaybackAtCurrentSegment(
+        resetFetches: Boolean = false,
+        clearFishFailedErrors: Boolean = false,
+        fishGenerationConfirmed: Boolean = false
+    ) {
         val playGen = playbackGeneration.incrementAndGet()
         if (resetFetches) fetchGeneration.incrementAndGet()
         stopActiveEngineOnly(cancelAllFetches = resetFetches)
@@ -761,13 +920,15 @@ class ReaderTtsController(
             isActive = true,
             isPlaying = true,
             isBuffering = (settings.ttsEngine == "EDGE" && !edgeMp3Cache.containsKey(currentSegIndex)) ||
-                settings.ttsEngine == "MODAL",
+                settings.ttsEngine == "MODAL" ||
+                settings.ttsEngine == "FISH_API",
             bufferingNote = null,
             currentSegment = seg,
             activeWordStartInBlock = -1,
             activeWordEndInBlock = -1,
             statusNote = null,
-            showModalFallbackActions = false
+            showModalFallbackActions = false,
+            showFishApiFallbackActions = false
         )
 
         if (settings.ttsEngine == "SYSTEM") {
@@ -779,6 +940,16 @@ class ReaderTtsController(
                 settings = settings,
                 playGen = playGen,
                 currentPlayGen = { playbackGeneration.get() }
+            )
+        } else if (settings.ttsEngine == "FISH_API") {
+            fishApiDriver.startPlayback(
+                segments = segments,
+                startSegmentIndex = currentSegIndex,
+                settings = settings,
+                playGen = playGen,
+                currentPlayGen = { playbackGeneration.get() },
+                clearFailedErrors = clearFishFailedErrors,
+                generationConfirmed = fishGenerationConfirmed
             )
         } else {
             pcmPlayer.setPlaybackSpeedPitch(1f, 1f)

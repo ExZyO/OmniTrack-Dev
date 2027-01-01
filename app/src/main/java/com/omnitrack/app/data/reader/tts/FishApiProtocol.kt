@@ -1,0 +1,550 @@
+package com.omnitrack.app.data.reader.tts
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+enum class FishApiModelOption(
+    val id: String,
+    val label: String,
+    val priceHint: String,
+    val isFreeTier: Boolean,
+    val isS3Family: Boolean
+) {
+    S3_PRO_FREE("s3-pro-free", "S3 Pro Free", "Free (fair use)", isFreeTier = true, isS3Family = true),
+    S3_PRO("s3-pro", "S3 Pro", "$15 / M UTF-8 bytes", isFreeTier = false, isS3Family = true),
+    S2_1_PRO("s2.1-pro", "S2.1 Pro", "$15 / M UTF-8 bytes", isFreeTier = false, isS3Family = false),
+    S2_PRO("s2-pro", "S2 Pro", "$15 / M UTF-8 bytes", isFreeTier = false, isS3Family = false),
+    DRAMA_3("drama-3", "Drama 3", "$50 / M UTF-8 bytes", isFreeTier = false, isS3Family = false);
+
+    companion object {
+        val DEFAULT: FishApiModelOption = S3_PRO_FREE
+
+        fun fromIdOrNull(raw: String?): FishApiModelOption? {
+            val norm = raw?.trim().orEmpty()
+            return entries.firstOrNull { it.id == norm }
+        }
+
+        fun resolveOrDefault(raw: String?): FishApiModelOption =
+            fromIdOrNull(raw) ?: DEFAULT
+    }
+}
+
+@Serializable
+data class FishApiTtsRequest(
+    val text: String,
+    @SerialName("reference_id") val referenceId: String? = null,
+    val temperature: Float? = null,
+    @SerialName("top_p") val topP: Float? = null,
+    @SerialName("chunk_length") val chunkLength: Int? = null,
+    val normalize: Boolean = true,
+    val language: String? = null,
+    val format: String = "opus",
+    @SerialName("mp3_bitrate") val mp3Bitrate: Int? = null,
+    @SerialName("opus_bitrate") val opusBitrate: Int? = null,
+    val latency: String? = null,
+    @SerialName("max_new_tokens") val maxNewTokens: Int = 1024,
+    @SerialName("repetition_penalty") val repetitionPenalty: Float = 1.2f,
+    @SerialName("min_chunk_length") val minChunkLength: Int = 50,
+    @SerialName("condition_on_previous_chunks") val conditionOnPreviousChunks: Boolean = true,
+    @SerialName("early_stop_threshold") val earlyStopThreshold: Float = 1.0f
+)
+
+@Serializable
+data class FishApiModelEntityDto(
+    @SerialName("_id") val id: String = "",
+    val type: String = "tts",
+    val title: String = "",
+    val state: String = "",
+    val visibility: String = "",
+    val languages: List<String> = emptyList(),
+    val tags: List<String> = emptyList()
+)
+
+@Serializable
+data class FishApiModelListResponse(
+    val total: Int = 0,
+    val items: List<FishApiModelEntityDto> = emptyList(),
+    @SerialName("has_more") val hasMore: Boolean? = null
+)
+
+@Serializable
+data class FishApiErrorBody(
+    val status: Int? = null,
+    val message: String? = null,
+    val reason: String? = null
+)
+
+data class FishPlannedChunk(
+    val planIndex: Int,
+    val text: String,
+    val segmentIndices: List<Int>,
+    val segmentCharWeights: List<Int>
+)
+
+data class FishCachedChunk(
+    val format: String,
+    val durationMs: Long,
+    val audioBytes: ByteArray
+)
+
+data class FishRequestParams(
+    val model: FishApiModelOption,
+    val referenceId: String,
+    val format: String,
+    val opusBitrate: Int,
+    val mp3Bitrate: Int,
+    val temperature: Float,
+    val topP: Float,
+    val chunkLength: Int,
+    val normalize: Boolean,
+    val language: String,
+    val latency: String,
+    val maxNewTokens: Int,
+    val repetitionPenalty: Float,
+    val minChunkLength: Int,
+    val conditionOnPreviousChunks: Boolean,
+    val earlyStopThreshold: Float
+) {
+    /** Effective latency sent over the wire (omitted on s3-pro-free). */
+    val effectiveLatency: String
+        get() = if (model.isFreeTier) "free_default" else FishApiProtocol.normalizeLatency(latency)
+
+    /** S3 family manages temperature, top_p, and chunk_length server-side. */
+    val effectiveTemperatureKey: String
+        get() = if (model.isS3Family) "s3_managed" else String.format(java.util.Locale.US, "%.3f", temperature.coerceIn(0f, 1f))
+
+    val effectiveTopPKey: String
+        get() = if (model.isS3Family) "s3_managed" else String.format(java.util.Locale.US, "%.3f", topP.coerceIn(0f, 1f))
+
+    val effectiveChunkLengthKey: String
+        get() = if (model.isS3Family) "s3_managed" else chunkLength.coerceIn(100, 300).toString()
+
+    val effectiveBitrate: Int
+        get() = if (FishApiProtocol.normalizeFormat(format) == "mp3") {
+            FishApiProtocol.normalizeMp3Bitrate(mp3Bitrate)
+        } else {
+            FishApiProtocol.normalizeOpusBitrate(opusBitrate)
+        }
+}
+
+class FishApiException(
+    val userMessage: String,
+    val httpCode: Int? = null,
+    val reason: String? = null,
+    cause: Throwable? = null
+) : Exception(userMessage, cause)
+
+/**
+ * Pure JVM-testable Fish Audio hosted API validators, request builder, container verification,
+ * status/reason error mapping (never matching on human-readable message), and timeline splitter.
+ */
+object FishApiProtocol {
+    const val BASE_URL = "https://api.fish.audio"
+    const val MIN_OPUS_EXTRACT_SDK = 29
+    const val MAX_API_KEY_LEN = 256
+    const val MAX_CHUNK_CHARS = 1200
+    const val TARGET_SAME_BLOCK_CHARS = 550
+    const val SHORT_MERGE_THRESHOLD_CHARS = 220
+    const val TARGET_CROSS_BLOCK_CHARS = 400
+    const val MAX_CROSS_BLOCK_SEGMENTS = 4
+
+    val ALLOWED_OPUS_BITRATES = listOf(-1000, 24000, 32000, 48000, 64000)
+    val ALLOWED_MP3_BITRATES = listOf(64, 128, 192)
+    val ALLOWED_LATENCIES = listOf("low", "balanced", "normal")
+    val ALLOWED_FORMATS = listOf("opus", "mp3")
+
+    private val REF_ID_RE = Regex("^[A-Za-z0-9_-]{4,128}$")
+    private val LANGUAGE_RE = Regex("^[A-Za-z0-9_-]{1,35}$")
+    private val INVISIBLE_CHARS = setOf('\ufeff', '\u200b', '\u200c', '\u200d', '\u2060', '\u00ad')
+
+    fun isOpusSupported(sdkInt: Int): Boolean = sdkInt >= MIN_OPUS_EXTRACT_SDK
+
+    fun resolveEffectiveFormat(raw: String?, sdkInt: Int): String {
+        val norm = normalizeFormat(raw)
+        return if (norm == "opus" && !isOpusSupported(sdkInt)) "mp3" else norm
+    }
+
+    fun isVoiceSelectable(voice: FishApiVoiceRecord): Boolean =
+        voice.isManual || voice.state.equals("trained", ignoreCase = true)
+
+    fun sanitizeApiKey(raw: String): String {
+        val filtered = buildString(raw.length) {
+            for (c in raw) {
+                if (c !in INVISIBLE_CHARS) append(c)
+            }
+        }.trim()
+        return filtered.removePrefix("Bearer ").removePrefix("bearer ").trim()
+    }
+
+    fun validateApiKey(cleaned: String): String? {
+        if (cleaned.isEmpty()) return "Enter your Fish Audio API key."
+        if (cleaned.length > MAX_API_KEY_LEN) return "Fish Audio API key is too long."
+        if (cleaned.any { it.isWhitespace() || it.code < 0x21 || it.code > 0x7E }) {
+            return "Fish Audio API key contains spaces or unsupported characters."
+        }
+        return null
+    }
+
+    fun validateReferenceId(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return "Enter a Fish Audio voice reference ID."
+        if (!REF_ID_RE.matches(trimmed)) {
+            return "Voice ID must be 4 to 128 characters using letters, digits, _ or -."
+        }
+        return null
+    }
+
+    fun normalizeFormat(raw: String?): String {
+        val norm = raw?.trim()?.lowercase().orEmpty()
+        return if (norm in ALLOWED_FORMATS) norm else "opus"
+    }
+
+    fun normalizeOpusBitrate(raw: Int): Int =
+        if (raw in ALLOWED_OPUS_BITRATES) raw else 32000
+
+    fun normalizeMp3Bitrate(raw: Int): Int =
+        if (raw in ALLOWED_MP3_BITRATES) raw else 128
+
+    fun normalizeLatency(raw: String?): String {
+        val norm = raw?.trim()?.lowercase().orEmpty()
+        return if (norm in ALLOWED_LATENCIES) norm else "balanced"
+    }
+
+    fun normalizeLanguage(raw: String?): String {
+        val norm = raw?.trim().orEmpty()
+        if (norm.isEmpty() || norm.equals("auto", ignoreCase = true)) return ""
+        return if (LANGUAGE_RE.matches(norm)) norm else ""
+    }
+
+    /**
+     * Strictly validates the model header against supported models.
+     * Never allows deprecated s1, legacy s2.1-pro-free, or unrecognized values that
+     * would silently fall back to paid s3-pro on the server.
+     */
+    fun requireAllowedModel(rawModel: String): FishApiModelOption {
+        return FishApiModelOption.fromIdOrNull(rawModel)
+            ?: throw FishApiException("Unsupported Fish Audio model selected. Choose a model in Fish API settings.")
+    }
+
+    /**
+     * Builds the OpenAPI-compliant TTSRequest body:
+     * - On S3 family (`s3-pro`, `s3-pro-free`): omits `temperature`, `top_p`, and `chunk_length`
+     *   because the service manages them internally.
+     * - On `s3-pro-free`: also omits `latency` (and never sends `prosody`).
+     */
+    fun buildTtsRequest(text: String, params: FishRequestParams): FishApiTtsRequest {
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) throw FishApiException("Nothing to synthesize.")
+        val fmt = normalizeFormat(params.format)
+        val refId = params.referenceId.trim().takeIf { it.isNotEmpty() }
+        val lang = normalizeLanguage(params.language).takeIf { it.isNotEmpty() }
+        val isS3 = params.model.isS3Family
+        return FishApiTtsRequest(
+            text = cleanText,
+            referenceId = refId,
+            temperature = if (isS3) null else params.temperature.coerceIn(0f, 1f),
+            topP = if (isS3) null else params.topP.coerceIn(0f, 1f),
+            chunkLength = if (isS3) null else params.chunkLength.coerceIn(100, 300),
+            normalize = params.normalize,
+            language = lang,
+            format = fmt,
+            mp3Bitrate = if (fmt == "mp3") normalizeMp3Bitrate(params.mp3Bitrate) else null,
+            opusBitrate = if (fmt == "opus") normalizeOpusBitrate(params.opusBitrate) else null,
+            latency = if (params.model.isFreeTier) null else normalizeLatency(params.latency),
+            maxNewTokens = params.maxNewTokens.coerceIn(128, 2048),
+            repetitionPenalty = params.repetitionPenalty.coerceIn(0.5f, 2.0f),
+            minChunkLength = params.minChunkLength.coerceIn(0, 100),
+            conditionOnPreviousChunks = params.conditionOnPreviousChunks,
+            earlyStopThreshold = params.earlyStopThreshold.coerceIn(0f, 1f)
+        )
+    }
+
+    fun isValidContainer(bytes: ByteArray, format: String): Boolean {
+        if (bytes.size < 4) return false
+        return when (normalizeFormat(format)) {
+            "opus" -> ModalTtsProtocol.isOggHeader(bytes)
+            "mp3" -> isMp3Header(bytes)
+            else -> false
+        }
+    }
+
+    fun isMp3Header(bytes: ByteArray): Boolean {
+        if (bytes.size < 4) return false
+        val isId3 = bytes[0] == 0x49.toByte() && bytes[1] == 0x44.toByte() && bytes[2] == 0x33.toByte()
+        if (isId3) return true
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        return b0 == 0xFF && (b1 and 0xE0) == 0xE0
+    }
+
+    fun computePcmDurationMs(sampleCount: Int, sampleRate: Int, channelCount: Int): Long {
+        if (sampleCount <= 0 || sampleRate <= 0) return 0L
+        val safeChannels = channelCount.coerceAtLeast(1)
+        val frames = sampleCount.toLong() / safeChannels.toLong()
+        return (frames * 1000L) / sampleRate.toLong()
+    }
+
+    /**
+     * Maps Fish Audio HTTP status + optional `reason` field (NEVER matches on `message` text).
+     */
+    fun mapHttpError(code: Int, reason: String?): String {
+        val cleanReason = reason?.trim()?.takeIf { it.isNotEmpty() }?.take(64)
+        val reasonSuffix = if (cleanReason != null) " ($cleanReason)" else ""
+        return when (code) {
+            400 -> "Fish API rejected the request$reasonSuffix. Check voice ID and generation settings."
+            401 -> "Wrong Fish API key. Check your key in Fish API settings."
+            402 -> "Insufficient Fish Audio credit (402)$reasonSuffix. Switch to S3 Pro Free, top up credits, or use another engine."
+            403 -> "Access forbidden by Fish API (403)$reasonSuffix. Check your key permissions or voice visibility."
+            404 -> "Selected Fish voice was not found (404)$reasonSuffix. Refresh your voice list or check the voice ID."
+            415 -> "Unsupported request format (415)$reasonSuffix."
+            429 -> "Fish API rate limit reached (429)$reasonSuffix. Wait a moment and tap Play, or switch engine."
+            in 500..599 -> "Fish Audio server is temporarily unavailable ($code)$reasonSuffix. Tap Play to retry or switch engine."
+            else -> "Fish API returned error $code$reasonSuffix."
+        }
+    }
+
+    /**
+     * Splits a queued chunk timeline entry across its constituent segments proportionally by
+     * character weights when multiple short segments were merged into one Fish API call.
+     */
+    fun buildSegmentTimelineEntries(
+        baseEntry: QueuedTtsTimelineEntry,
+        segmentIndices: List<Int>,
+        segmentCharWeights: List<Int>
+    ): List<QueuedTtsTimelineEntry> {
+        if (segmentIndices.size <= 1) return listOf(baseEntry)
+        val totalAudioFrames = (baseEntry.endAudioFrame - baseEntry.startFrame).coerceAtLeast(1L)
+        val weights = IntArray(segmentIndices.size) { idx ->
+            segmentCharWeights.getOrElse(idx) { 1 }.coerceAtLeast(1)
+        }
+        val totalWeight = weights.sum().coerceAtLeast(1)
+        val out = ArrayList<QueuedTtsTimelineEntry>(segmentIndices.size)
+        var cursorFrame = baseEntry.startFrame
+        for (i in segmentIndices.indices) {
+            val isLast = i == segmentIndices.lastIndex
+            val segEndAudio = if (isLast) {
+                baseEntry.endAudioFrame
+            } else {
+                val share = (totalAudioFrames * weights[i].toLong()) / totalWeight.toLong()
+                (cursorFrame + share.coerceAtLeast(1L)).coerceAtMost(baseEntry.endAudioFrame)
+            }
+            val segEndSilence = if (isLast) baseEntry.endWithSilenceFrame else segEndAudio
+            out.add(
+                QueuedTtsTimelineEntry(
+                    segIndex = segmentIndices[i],
+                    startFrame = cursorFrame,
+                    endAudioFrame = segEndAudio,
+                    endWithSilenceFrame = segEndSilence,
+                    sampleRate = baseEntry.sampleRate,
+                    leadingTrimmedMs = if (i == 0) baseEntry.leadingTrimmedMs else 0L,
+                    wordTimings = emptyList()
+                )
+            )
+            cursorFrame = segEndAudio
+        }
+        return out
+    }
+}
+
+/**
+ * Pure JVM-testable Fish API chunk planner.
+ */
+object FishApiChunkPlanner {
+
+    fun planSegments(
+        segments: List<TtsSegment>,
+        targetSameBlockChars: Int = FishApiProtocol.TARGET_SAME_BLOCK_CHARS,
+        targetCrossBlockChars: Int = FishApiProtocol.TARGET_CROSS_BLOCK_CHARS,
+        maxChunkChars: Int = FishApiProtocol.MAX_CHUNK_CHARS
+    ): List<FishPlannedChunk> {
+        val safeMax = maxChunkChars.coerceIn(200, 4000)
+        val out = ArrayList<FishPlannedChunk>(segments.size / 2 + 1)
+
+        var curText = StringBuilder()
+        var curSegIndices = ArrayList<Int>()
+        var curSegWeights = ArrayList<Int>()
+        var curLastBlock = -1
+
+        fun flush() {
+            if (curText.isEmpty() || curSegIndices.isEmpty()) return
+            out.add(
+                FishPlannedChunk(
+                    planIndex = out.size,
+                    text = curText.toString().trim(),
+                    segmentIndices = curSegIndices.toList(),
+                    segmentCharWeights = curSegWeights.toList()
+                )
+            )
+            curText = StringBuilder()
+            curSegIndices = ArrayList()
+            curSegWeights = ArrayList()
+            curLastBlock = -1
+        }
+
+        for (seg in segments) {
+            val clean = seg.speakText.trim()
+            if (clean.isEmpty()) continue
+
+            if (clean.length > safeMax) {
+                flush()
+                val pieces = splitLongText(clean, safeMax)
+                for (piece in pieces) {
+                    if (piece.isNotBlank()) {
+                        out.add(
+                            FishPlannedChunk(
+                                planIndex = out.size,
+                                text = piece,
+                                segmentIndices = listOf(seg.index),
+                                segmentCharWeights = listOf(piece.length)
+                            )
+                        )
+                    }
+                }
+                continue
+            }
+
+            if (curText.isEmpty()) {
+                curText.append(clean)
+                curSegIndices.add(seg.index)
+                curSegWeights.add(clean.length)
+                curLastBlock = seg.blockIndex
+                continue
+            }
+
+            val projectedLen = curText.length + 1 + clean.length
+            val sameBlock = seg.blockIndex == curLastBlock
+            val canMergeSameBlock = sameBlock && projectedLen <= targetSameBlockChars
+            val canMergeShortCrossBlock = !sameBlock &&
+                curText.length < FishApiProtocol.SHORT_MERGE_THRESHOLD_CHARS &&
+                projectedLen <= targetCrossBlockChars &&
+                curSegIndices.size < FishApiProtocol.MAX_CROSS_BLOCK_SEGMENTS
+
+            if (canMergeSameBlock || canMergeShortCrossBlock) {
+                curText.append(' ').append(clean)
+                curSegIndices.add(seg.index)
+                curSegWeights.add(clean.length)
+                curLastBlock = seg.blockIndex
+            } else {
+                flush()
+                curText.append(clean)
+                curSegIndices.add(seg.index)
+                curSegWeights.add(clean.length)
+                curLastBlock = seg.blockIndex
+            }
+        }
+        flush()
+        return out
+    }
+
+    fun findPlanIndexForSegment(planned: List<FishPlannedChunk>, segmentIndex: Int): Int {
+        if (planned.isEmpty()) return 0
+        val exact = planned.indexOfFirst { segmentIndex in it.segmentIndices }
+        if (exact >= 0) return exact
+        val next = planned.indexOfFirst { chunk -> chunk.segmentIndices.any { it >= segmentIndex } }
+        return if (next >= 0) next else planned.lastIndex
+    }
+
+    /** Inclusive range `[startPlanIdx .. min(startPlanIdx + lookaheadChunks, lastIndex)]`. */
+    fun initialPrefetchRange(startPlanIdx: Int, totalChunks: Int, lookaheadChunks: Int): IntRange {
+        if (totalChunks <= 0) return IntRange.EMPTY
+        val safeStart = startPlanIdx.coerceIn(0, totalChunks - 1)
+        val safeEnd = (safeStart + lookaheadChunks.coerceAtLeast(0)).coerceAtMost(totalChunks - 1)
+        return safeStart..safeEnd
+    }
+
+    private fun splitLongText(text: String, maxChars: Int): List<String> {
+        val result = ArrayList<String>()
+        var cursor = 0
+        val n = text.length
+        while (cursor < n) {
+            while (cursor < n && text[cursor].isWhitespace()) cursor++
+            if (cursor >= n) break
+            if (n - cursor <= maxChars) {
+                result.add(text.substring(cursor).trim())
+                break
+            }
+            val windowEnd = cursor + maxChars
+            var splitAt = -1
+            for (i in windowEnd downTo (cursor + maxChars / 2)) {
+                val c = text[i - 1]
+                if (c == '.' || c == '!' || c == '?' || c == '。' || c == '！' || c == '？' || c == '\n') {
+                    splitAt = i
+                    break
+                }
+            }
+            if (splitAt < 0) {
+                for (i in windowEnd downTo (cursor + maxChars / 2)) {
+                    val c = text[i - 1]
+                    if (c == ',' || c == ';' || c == '、' || c == '，' || c == '；') {
+                        splitAt = i
+                        break
+                    }
+                }
+            }
+            if (splitAt < 0) {
+                for (i in windowEnd downTo (cursor + maxChars / 3)) {
+                    if (text[i - 1].isWhitespace()) {
+                        splitAt = i
+                        break
+                    }
+                }
+            }
+            if (splitAt <= cursor) splitAt = windowEnd
+            result.add(text.substring(cursor, splitAt).trim())
+            cursor = splitAt
+        }
+        return result
+    }
+}
+
+/**
+ * Bounded in-memory chunk cache keyed by full Fish chunk cache key + session fingerprint.
+ */
+class FishChunkMemoryBuffer(
+    private val maxChunks: Int = 8
+) {
+    private data class Entry(
+        val planIndex: Int,
+        val chunk: FishCachedChunk
+    )
+
+    private val lock = Any()
+    private val entries = LinkedHashMap<String, Entry>(16, 0.75f, true)
+    private var fingerprint: String = ""
+
+    fun syncSessionFingerprint(nextFingerprint: String): Boolean = synchronized(lock) {
+        if (fingerprint == nextFingerprint) return@synchronized false
+        fingerprint = nextFingerprint
+        entries.clear()
+        true
+    }
+
+    fun get(cacheKey: String): FishCachedChunk? = synchronized(lock) {
+        entries[cacheKey]?.chunk
+    }
+
+    fun put(cacheKey: String, planIndex: Int, chunk: FishCachedChunk, activePlanIndex: Int) = synchronized(lock) {
+        entries[cacheKey] = Entry(planIndex = planIndex, chunk = chunk)
+        trimLocked(activePlanIndex)
+    }
+
+    fun trimAround(activePlanIndex: Int) = synchronized(lock) {
+        trimLocked(activePlanIndex)
+    }
+
+    fun size(): Int = synchronized(lock) { entries.size }
+
+    fun clear() = synchronized(lock) {
+        entries.clear()
+        fingerprint = ""
+    }
+
+    private fun trimLocked(activePlanIndex: Int) {
+        while (entries.size > maxChunks) {
+            val victimKey = entries.entries
+                .maxByOrNull { (_, e) -> kotlin.math.abs(e.planIndex - activePlanIndex) }
+                ?.key ?: break
+            entries.remove(victimKey)
+        }
+    }
+}

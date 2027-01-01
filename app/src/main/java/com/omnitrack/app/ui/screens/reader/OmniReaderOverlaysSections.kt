@@ -498,6 +498,13 @@ internal fun OmniReaderViewersAndTtsHost(
             text = {
                 val engineName = when (liveReaderSettings.ttsEngine) {
                     "SYSTEM" -> "Android System TTS"
+                    "FISH_API" -> {
+                        val opt = com.omnitrack.app.data.reader.tts.FishApiModelOption.resolveOrDefault(liveReaderSettings.ttsFishApiModel)
+                        val voice = liveReaderSettings.ttsFishApiVoiceDisplay.ifBlank {
+                            liveReaderSettings.ttsFishApiVoiceId.ifBlank { "Default Voice" }
+                        }
+                        "Fish API ($voice · ${opt.id} — ${opt.priceHint})"
+                    }
                     "MODAL" -> "Modal Fish TTS (${liveReaderSettings.ttsModalVoiceName.ifBlank { "No voice selected" }})"
                     else -> "Built-in Edge-TTS (${liveReaderSettings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }})"
                 }

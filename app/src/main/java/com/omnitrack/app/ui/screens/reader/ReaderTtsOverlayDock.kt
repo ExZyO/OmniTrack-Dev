@@ -326,18 +326,25 @@ fun ReaderTtsOverlayDock(
 ) {
     val engineLabel = when (settings.ttsEngine) {
         "SYSTEM" -> "Android System TTS"
+        "FISH_API" -> {
+            val voice = settings.ttsFishApiVoiceDisplay.ifBlank {
+                settings.ttsFishApiVoiceId.ifBlank { "Default" }
+            }
+            "Fish API · $voice (${settings.ttsFishApiModel})"
+        }
         "MODAL" -> "Modal Fish · ${settings.ttsModalVoiceName.ifBlank { "No voice" }}"
         else -> "Edge-TTS · ${settings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }}"
     }
     val statusBadge = when {
         !ttsState.statusNote.isNullOrBlank() -> ttsState.statusNote
+        ttsState.isBuffering && settings.ttsEngine == "FISH_API" -> "Generating…"
         ttsState.isBuffering && !ttsState.bufferingNote.isNullOrBlank() -> "Waking…"
         ttsState.isBuffering -> "Buffering…"
         ttsState.sleepTimerRemainingSec > 0 -> {
             val mins = (ttsState.sleepTimerRemainingSec + 59) / 60
             "${mins}m timer"
         }
-        (settings.ttsEngine == "EDGE" || settings.ttsEngine == "MODAL") &&
+        (settings.ttsEngine == "EDGE" || settings.ttsEngine == "MODAL" || settings.ttsEngine == "FISH_API") &&
             (ttsState.bufferedAhead > 0 || ttsState.bufferedAheadSeconds > 0) -> {
             val sec = ttsState.bufferedAheadSeconds
             val timeStr = if (sec >= 60) "${sec / 60}m ${sec % 60}s" else "${sec}s"
@@ -438,7 +445,7 @@ fun ReaderTtsOverlayDock(
             )
         }
 
-        if (ttsState.showModalFallbackActions && !ttsState.statusNote.isNullOrBlank()) {
+        if ((ttsState.showModalFallbackActions || ttsState.showFishApiFallbackActions) && !ttsState.statusNote.isNullOrBlank()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -472,6 +479,17 @@ fun ReaderTtsOverlayDock(
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Text("Use System TTS", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (ttsState.showFishApiFallbackActions) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .clickable { onFallbackToEngine("MODAL") }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("Use Modal", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }

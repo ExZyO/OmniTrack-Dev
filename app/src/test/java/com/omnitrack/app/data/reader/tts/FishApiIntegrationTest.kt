@@ -1,0 +1,208 @@
+package com.omnitrack.app.data.reader.tts
+
+import java.nio.file.Files
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class FishApiIntegrationTest {
+
+    @OptIn(ExperimentalSerializationApi::class)
+    private val wireJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
+    }
+
+    private fun fakeOggBytes(payload: String = "opus-stream"): ByteArray =
+        byteArrayOf(0x4F, 0x67, 0x67, 0x53) + payload.toByteArray(Charsets.UTF_8)
+
+    private fun fakeMp3Bytes(payload: String = "mp3-frames"): ByteArray =
+        byteArrayOf(0x49, 0x44, 0x33, 0x04) + payload.toByteArray(Charsets.UTF_8)
+
+    private fun sampleParams(
+        model: FishApiModelOption = FishApiModelOption.S3_PRO_FREE,
+        refId: String = "6436c3cc61bb42b893b851b724e18a1e",
+        format: String = "opus",
+        opusBitrate: Int = 32000,
+        temperature: Float = 0.7f,
+        topP: Float = 0.7f,
+        chunkLength: Int = 300,
+        latency: String = "balanced",
+        normalize: Boolean = true,
+        language: String = ""
+    ) = FishRequestParams(
+        model = model,
+        referenceId = refId,
+        format = format,
+        opusBitrate = opusBitrate,
+        mp3Bitrate = 128,
+        temperature = temperature,
+        topP = topP,
+        chunkLength = chunkLength,
+        normalize = normalize,
+        language = language,
+        latency = latency,
+        maxNewTokens = 1024,
+        repetitionPenalty = 1.2f,
+        minChunkLength = 50,
+        conditionOnPreviousChunks = true,
+        earlyStopThreshold = 1.0f
+    )
+
+    @Test
+    fun s3OmitsManagedTuningFieldsWhileS2SendsThemAndFreeOmitsLatency() {
+        val freeReq = FishApiProtocol.buildTtsRequest(
+            "Hello world.",
+            sampleParams(model = FishApiModelOption.S3_PRO_FREE, temperature = 0.9f, topP = 0.9f, chunkLength = 200, latency = "low")
+        )
+        val freeJson = wireJson.encodeToString(freeReq)
+        assertFalse(freeJson.contains("\"temperature\""))
+        assertFalse(freeJson.contains("\"top_p\""))
+        assertFalse(freeJson.contains("\"chunk_length\""))
+        assertFalse(freeJson.contains("\"latency\""))
+
+        val s3PaidReq = FishApiProtocol.buildTtsRequest(
+            "Hello world.",
+            sampleParams(model = FishApiModelOption.S3_PRO, temperature = 0.9f, topP = 0.9f, chunkLength = 200, latency = "normal")
+        )
+        val s3PaidJson = wireJson.encodeToString(s3PaidReq)
+        assertFalse(s3PaidJson.contains("\"temperature\""))
+        assertFalse(s3PaidJson.contains("\"top_p\""))
+        assertFalse(s3PaidJson.contains("\"chunk_length\""))
+        assertTrue(s3PaidJson.contains("\"latency\":\"normal\""))
+
+        val s2Req = FishApiProtocol.buildTtsRequest(
+            "Hello world.",
+            sampleParams(model = FishApiModelOption.S2_PRO, temperature = 0.8f, topP = 0.85f, chunkLength = 250, latency = "low")
+        )
+        val s2Json = wireJson.encodeToString(s2Req)
+        assertTrue(s2Json.contains("\"temperature\""))
+        assertTrue(s2Json.contains("\"top_p\""))
+        assertTrue(s2Json.contains("\"chunk_length\":250"))
+        assertTrue(s2Json.contains("\"latency\":\"low\""))
+    }
+
+    @Test
+    fun protocolValidatesModelsApi26OpusFallbackVoiceStatesAndContainers() {
+        assertEquals(FishApiModelOption.S3_PRO_FREE, FishApiModelOption.DEFAULT)
+        for (badModel in listOf("", "s1", "s2.1-pro-free", "unknown-model")) {
+            try {
+                FishApiProtocol.requireAllowedModel(badModel)
+                fail("Expected rejection for model '$badModel'")
+            } catch (_: FishApiException) {
+                // expected
+            }
+        }
+
+        // API 26-28 forces MP3; API 29+ allows Opus
+        assertFalse(FishApiProtocol.isOpusSupported(26))
+        assertFalse(FishApiProtocol.isOpusSupported(28))
+        assertTrue(FishApiProtocol.isOpusSupported(29))
+        assertEquals("mp3", FishApiProtocol.resolveEffectiveFormat("opus", sdkInt = 28))
+        assertEquals("opus", FishApiProtocol.resolveEffectiveFormat("opus", sdkInt = 29))
+        assertEquals("mp3", FishApiProtocol.resolveEffectiveFormat("mp3", sdkInt = 34))
+
+        // Non-trained workspace voices must not be selectable; manual IDs and trained voices are
+        assertTrue(FishApiProtocol.isVoiceSelectable(FishApiVoiceRecord("id1", "Ready", state = "trained", isManual = false)))
+        assertFalse(FishApiProtocol.isVoiceSelectable(FishApiVoiceRecord("id2", "Pending", state = "training", isManual = false)))
+        assertFalse(FishApiProtocol.isVoiceSelectable(FishApiVoiceRecord("id3", "Broken", state = "failed", isManual = false)))
+        assertFalse(FishApiProtocol.isVoiceSelectable(FishApiVoiceRecord("id4", "New", state = "created", isManual = false)))
+        assertTrue(FishApiProtocol.isVoiceSelectable(FishApiVoiceRecord("id5", "Public", state = "manual", isManual = true)))
+
+        assertTrue(FishApiProtocol.isValidContainer(fakeOggBytes(), "opus"))
+        assertFalse(FishApiProtocol.isValidContainer(fakeMp3Bytes(), "opus"))
+        assertTrue(FishApiProtocol.isValidContainer(fakeMp3Bytes(), "mp3"))
+        assertEquals(1000L, FishApiProtocol.computePcmDurationMs(48_000, 48_000, 1))
+    }
+
+    @Test
+    fun errorMappingUsesStatusAndReasonNeverMessage() {
+        assertTrue(FishApiProtocol.mapHttpError(401, null).contains("API key", ignoreCase = true))
+        val err402 = FishApiProtocol.mapHttpError(402, "insufficient_balance")
+        assertTrue(err402.contains("credit", ignoreCase = true))
+        assertTrue(err402.contains("insufficient_balance"))
+        assertTrue(FishApiProtocol.mapHttpError(429, null).contains("rate limit", ignoreCase = true))
+        assertTrue(FishApiProtocol.mapHttpError(503, null).contains("503"))
+    }
+
+    @Test
+    fun cacheKeySeparatesModalVsFishAndNormalizesS3ManagedTuning() {
+        val texts = listOf("The river was frozen.")
+        val fishS2 = TtsFishApiDiskCache.buildChunkCacheKey(sampleParams(model = FishApiModelOption.S2_PRO), texts)
+        val modalKey = TtsModalDiskCache.buildWindowCacheKey(
+            ttsUrl = "https://api.fish.audio",
+            voice = "6436c3cc61bb42b893b851b724e18a1e",
+            bitrateKbps = 32,
+            temperature = 0.7f,
+            topP = 0.7f,
+            maxNewTokens = 1024,
+            chunkTexts = texts
+        )
+        assertNotEquals(modalKey, fishS2)
+
+        // S2 invalidates on temperature/top_p/chunk_length
+        assertNotEquals(fishS2, TtsFishApiDiskCache.buildChunkCacheKey(sampleParams(model = FishApiModelOption.S2_PRO, temperature = 0.9f), texts))
+        assertNotEquals(fishS2, TtsFishApiDiskCache.buildChunkCacheKey(sampleParams(model = FishApiModelOption.S2_PRO, chunkLength = 200), texts))
+
+        // S3 ignores temperature/top_p/chunk_length in cache key so slider noise never causes regeneration
+        val s3A = TtsFishApiDiskCache.buildChunkCacheKey(
+            sampleParams(model = FishApiModelOption.S3_PRO, temperature = 0.2f, topP = 0.3f, chunkLength = 150),
+            texts
+        )
+        val s3B = TtsFishApiDiskCache.buildChunkCacheKey(
+            sampleParams(model = FishApiModelOption.S3_PRO, temperature = 0.95f, topP = 0.95f, chunkLength = 300),
+            texts
+        )
+        assertEquals(s3A, s3B)
+
+        // S3 paid STILL invalidates on latency, while s3-pro-free normalizes latency
+        assertNotEquals(
+            s3A,
+            TtsFishApiDiskCache.buildChunkCacheKey(sampleParams(model = FishApiModelOption.S3_PRO, latency = "low"), texts)
+        )
+        val s3FreeLow = TtsFishApiDiskCache.buildChunkCacheKey(sampleParams(model = FishApiModelOption.S3_PRO_FREE, latency = "low"), texts)
+        val s3FreeNorm = TtsFishApiDiskCache.buildChunkCacheKey(sampleParams(model = FishApiModelOption.S3_PRO_FREE, latency = "normal"), texts)
+        assertEquals(s3FreeLow, s3FreeNorm)
+    }
+
+    @Test
+    fun initialPrefetchRangeAndDiskCacheCoverFullLookaheadConfirmationRule() {
+        assertEquals(0..4, FishApiChunkPlanner.initialPrefetchRange(startPlanIdx = 0, totalChunks = 12, lookaheadChunks = 4))
+        assertEquals(2..4, FishApiChunkPlanner.initialPrefetchRange(startPlanIdx = 2, totalChunks = 5, lookaheadChunks = 4))
+        assertEquals(0..0, FishApiChunkPlanner.initialPrefetchRange(startPlanIdx = 0, totalChunks = 1, lookaheadChunks = 4))
+
+        val dir = Files.createTempDirectory("fish_api_cache_range_test").toFile()
+        try {
+            val cache = TtsFishApiDiskCache(dir, maxBytes = 10_000L)
+            val params = sampleParams()
+            val keys = (0..4).map { i ->
+                TtsFishApiDiskCache.buildChunkCacheKey(params, listOf("Chunk $i."))
+            }
+
+            // Cache only chunk 0 -> full range 0..4 is NOT cached (confirmation MUST trigger)
+            cache.put(keys[0], FishCachedChunk("opus", 2000L, fakeOggBytes("0")))
+            val rangeAllCachedPartial = keys.all { cache.peekMeta(it, "opus") != null }
+            assertFalse(rangeAllCachedPartial)
+
+            // Cache remaining 1..4 -> full range 0..4 IS cached (instant start allowed)
+            for (i in 1..4) {
+                cache.put(keys[i], FishCachedChunk("opus", 2000L, fakeOggBytes("$i")))
+            }
+            assertTrue(keys.all { cache.peekMeta(it, "opus") != null })
+            assertArrayEquals(fakeOggBytes("2"), cache.get(keys[2], "opus")!!.audioBytes)
+            assertFalse(dir.listFiles().orEmpty().any { it.name.endsWith(".tmp") })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+}

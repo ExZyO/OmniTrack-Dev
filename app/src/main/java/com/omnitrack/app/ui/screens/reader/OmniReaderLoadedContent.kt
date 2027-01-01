@@ -370,13 +370,14 @@ internal fun BoxScope.OmniReaderLoadedContent(
                     data.liveReaderSettings.ttsConfirmBeforeSpeak -> {
                         ui.showTtsConfirmDialog = true
                     }
-                    data.liveReaderSettings.ttsEngine == "MODAL" -> {
+                    data.liveReaderSettings.ttsEngine == "MODAL" ||
+                        data.liveReaderSettings.ttsEngine == "FISH_API" -> {
                         if (modalStartCheckInFlight) return
                         modalStartCheckInFlight = true
-                        // Cached Modal start is instant; uncached would wake GPU, so confirm first.
+                        // Cached external start is instant; uncached generation confirms first.
                         data.scope.launch {
                             try {
-                            val cached = deps.ttsController.isModalStartCached(
+                            val cached = deps.ttsController.isExternalTtsStartCached(
                                 blocks = startBlocks,
                                 startBlockIndex = startBlock,
                                 initialSettings = data.liveReaderSettings,
@@ -1114,7 +1115,8 @@ private fun OmniReaderLoadedOverlaysArea(
                 } else (canvas.listState.firstVisibleItemIndex - canvas.continuousLeadingOffset).coerceIn(0, (blocks.size - 1).coerceAtLeast(0)),
                 initialSettings = data.liveReaderSettings,
                 replaceRules = data.compiledReplaceRules,
-                ttsFilters = data.compiledTtsFilters
+                ttsFilters = data.compiledTtsFilters,
+                fishGenerationConfirmed = true
             )
         },
         previewVoiceShortName = deps.ttsState.previewVoiceShortName,

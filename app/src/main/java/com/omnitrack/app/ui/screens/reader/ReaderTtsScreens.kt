@@ -190,11 +190,12 @@ fun ReaderTtsVoicePickerScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(
                     "EDGE" to "Edge-TTS",
+                    "FISH_API" to "Fish API",
                     "MODAL" to "Modal Fish",
                     "SYSTEM" to "System TTS"
                 ).forEach { (key, label) ->
@@ -209,7 +210,7 @@ fun ReaderTtsVoicePickerScreen(
                         Text(
                             text = label,
                             color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -235,6 +236,18 @@ fun ReaderTtsVoicePickerScreen(
                         .padding(16.dp)
                 ) {
                     ModalTtsConfigPanel(
+                        settings = settings,
+                        onUpdateSettings = onUpdateSettings
+                    )
+                }
+            } else if (settings.ttsEngine == "FISH_API") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp)
+                ) {
+                    FishApiConfigPanel(
                         settings = settings,
                         onUpdateSettings = onUpdateSettings
                     )
@@ -576,6 +589,10 @@ fun ReaderTtsOptionsScreen(
                         Text(
                             text = when (settings.ttsEngine) {
                                 "SYSTEM" -> "Android System TTS"
+                                "FISH_API" -> {
+                                    val voice = settings.ttsFishApiVoiceDisplay.ifBlank { settings.ttsFishApiVoiceId.ifBlank { "Default Voice" } }
+                                    "Fish API (${settings.ttsFishApiModel}) · $voice"
+                                }
                                 "MODAL" -> "Modal Fish TTS · ${settings.ttsModalVoiceName.ifBlank { "Not configured" }}"
                                 else -> "Built-in Edge-TTS · ${settings.ttsEdgeVoiceDisplay}"
                             },
@@ -684,7 +701,7 @@ fun ReaderTtsOptionsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("TTS Character Filters", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         Text(
-                            text = if (ttsFilterCount == 0) "No active rules (applies to both engines)" else "$ttsFilterCount active rules (applies to both engines)",
+                            text = if (ttsFilterCount == 0) "No active rules (applies to all engines)" else "$ttsFilterCount active rules (applies to all engines)",
                             color = Color.White.copy(alpha = 0.72f),
                             fontSize = 12.sp
                         )

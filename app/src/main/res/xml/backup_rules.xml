@@ -5,4 +5,6 @@
     <exclude domain="file" path="omnitrack_diagnostics.log" />
     <exclude domain="sharedpref" path="omnitrack_modal_tts_prefs.xml" />
     <exclude domain="sharedpref" path="omnitrack_modal_tts_secure_prefs.xml" />
+    <exclude domain="sharedpref" path="omnitrack_fish_api_prefs.xml" />
+    <exclude domain="sharedpref" path="omnitrack_fish_api_secure_prefs.xml" />
 </full-backup-content>
