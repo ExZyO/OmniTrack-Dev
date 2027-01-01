@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.StatFs
 import android.provider.OpenableColumns
 import android.widget.Toast
 import com.omnitrack.app.OmniTrackApplication
@@ -20,7 +21,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.UUID
 
 enum class BackupTaskMode {
     IDLE,
@@ -99,64 +105,94 @@ object BackupTaskManager {
             progress = 0.02f
         )
         activeJob = scope.launch {
+            var tempExportFile: File? = null
             try {
-                val stream = appCtx.contentResolver.openOutputStream(destinationUri)
-                if (stream == null) {
-                    finishError(appCtx, "Could not open selected destination for writing")
+                val freeBytes = runCatching { StatFs(appCtx.cacheDir.path).availableBytes }.getOrDefault(Long.MAX_VALUE)
+                if (freeBytes < MIN_EXPORT_TEMP_FREE_BYTES) {
+                    finishError(appCtx, "Not enough free device storage to stage backup. Free up space and try again.")
                     return@launch
                 }
+                val stagedFile = File(appCtx.cacheDir, "omnitrack_export_stage_${UUID.randomUUID()}.omnibk")
+                tempExportFile = stagedFile
                 val exportStartedAtMs = System.currentTimeMillis()
-                val result = stream.use { out ->
-                    OmniBackupManager.createBackup(
+                val result = FileOutputStream(stagedFile).use { fos ->
+                    val res = OmniBackupManager.createBackup(
                         context = appCtx,
                         database = app.database,
                         coverCache = app.coverCache,
-                        outputStream = out,
+                        outputStream = fos,
                         options = options,
                         credentialsPassword = credentialsPassword,
                         onProgress = { label, prog ->
-                            _state.update { cur ->
-                                cur.copy(statusMessage = label, progress = prog)
-                            }
-                            GlobalSyncStatusManager.update(
-                                id = SYNC_TASK_ID,
-                                label = label,
-                                progress = prog
-                            )
+                            val scaled = prog?.let { it * 0.80f }
+                            _state.update { cur -> cur.copy(statusMessage = label, progress = scaled) }
+                            GlobalSyncStatusManager.update(id = SYNC_TASK_ID, label = label, progress = scaled)
                         }
                     )
+                    runCatching { fos.flush(); fos.fd.sync() }
+                    res
                 }
-                if (result.success) {
-                    _state.update { cur ->
-                        cur.copy(statusMessage = "Verifying backup file…", progress = 0.98f)
-                    }
-                    GlobalSyncStatusManager.update(
-                        id = SYNC_TASK_ID,
-                        label = "Verifying backup file…",
-                        progress = 0.98f
-                    )
-                    val verification = verifyExportedBackup(
-                        context = appCtx,
-                        destinationUri = destinationUri,
-                        options = options,
-                        exportStartedAtMs = exportStartedAtMs
-                    )
-                    if (verification.errorMessage != null) {
-                        finishError(appCtx, verification.errorMessage)
-                    } else {
-                        val summary = buildCreateSummary(
-                            options = options,
-                            mediaCount = result.mediaCount,
-                            displayName = verification.displayName
-                        )
-                        finishSuccess(appCtx, summary, mode = BackupTaskMode.BACKUP)
-                    }
-                } else {
+                if (!result.success) {
                     finishError(appCtx, result.errorMessage ?: "Failed to export backup")
+                    return@launch
+                }
+                // 1. Full-verify temp archive before publishing to SAF.
+                _state.update { cur -> cur.copy(statusMessage = "Verifying backup archive…", progress = 0.84f) }
+                GlobalSyncStatusManager.update(id = SYNC_TASK_ID, label = "Verifying backup archive…", progress = 0.84f)
+                val localCheck = OmniBackupArchiveVerifier.verifyFileFull(stagedFile, stagedFile.name)
+                if (!localCheck.valid) {
+                    finishError(appCtx, "Backup export failed: ${localCheck.errorMessage ?: "archive verification failed"}")
+                    return@launch
+                }
+                // 2. Publish verified temp archive to SAF destination.
+                _state.update { cur -> cur.copy(statusMessage = "Saving backup to destination…", progress = 0.90f) }
+                GlobalSyncStatusManager.update(id = SYNC_TASK_ID, label = "Saving backup to destination…", progress = 0.90f)
+                val expectedSize = stagedFile.length()
+                val outStream = runCatching { appCtx.contentResolver.openOutputStream(destinationUri, "wt") }.getOrNull()
+                    ?: runCatching { appCtx.contentResolver.openOutputStream(destinationUri, "w") }.getOrNull()
+                    ?: appCtx.contentResolver.openOutputStream(destinationUri)
+                if (outStream == null) {
+                    finishError(appCtx, "Could not open selected destination for writing")
+                    return@launch
+                }
+                outStream.use { rawOut ->
+                    val bos = BufferedOutputStream(rawOut, 64 * 1024)
+                    val buf = ByteArray(64 * 1024)
+                    BufferedInputStream(FileInputStream(stagedFile), 64 * 1024).use { inp ->
+                        while (true) {
+                            val r = inp.read(buf)
+                            if (r <= 0) break
+                            bos.write(buf, 0, r)
+                        }
+                    }
+                    bos.flush()
+                    if (rawOut is FileOutputStream) runCatching { rawOut.fd.sync() }
+                }
+                // 3. Reopen SAF destination and run full-archive verification.
+                _state.update { cur -> cur.copy(statusMessage = "Verifying saved file…", progress = 0.96f) }
+                GlobalSyncStatusManager.update(id = SYNC_TASK_ID, label = "Verifying saved file…", progress = 0.96f)
+                val verification = verifyExportedBackup(
+                    context = appCtx,
+                    destinationUri = destinationUri,
+                    options = options,
+                    exportStartedAtMs = exportStartedAtMs,
+                    expectedSizeBytes = expectedSize
+                )
+                if (verification.errorMessage != null) {
+                    finishError(appCtx, verification.errorMessage)
+                } else {
+                    val summary = buildCreateSummary(
+                        options = options,
+                        mediaCount = result.mediaCount,
+                        displayName = verification.displayName
+                    )
+                    finishSuccess(appCtx, summary, mode = BackupTaskMode.BACKUP)
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 finishError(appCtx, e.message ?: "Failed to export backup")
+            } finally {
+                runCatching { tempExportFile?.delete() }
             }
         }
     }
@@ -344,7 +380,8 @@ object BackupTaskManager {
         context: Context,
         destinationUri: Uri,
         options: BackupModuleOptions,
-        exportStartedAtMs: Long
+        exportStartedAtMs: Long,
+        expectedSizeBytes: Long? = null
     ): ExportVerification = withContext(Dispatchers.IO) {
         val fallbackName = destinationUri.lastPathSegment
             ?.substringAfterLast('/')
@@ -354,6 +391,7 @@ object BackupTaskManager {
             options = options,
             exportStartedAtMs = exportStartedAtMs,
             fallbackName = fallbackName,
+            expectedSizeBytes = expectedSizeBytes,
             queryMeta = {
                 try {
                     context.contentResolver.query(
@@ -377,14 +415,14 @@ object BackupTaskManager {
             inspectStream = { resolvedName, sizeBytes ->
                 try {
                     context.contentResolver.openInputStream(destinationUri)?.use { input ->
-                        val insp = OmniBackupManager.inspectBackup(input, resolvedName, sizeBytes)
+                        val full = OmniBackupManager.verifyBackupArchive(input, resolvedName, sizeBytes)
                         ExportInspectSummary(
-                            valid = insp.valid,
-                            errorMessage = insp.errorMessage,
-                            hasDatabase = insp.hasDatabase,
-                            hasSettings = insp.hasSettings,
-                            hasCredentials = insp.hasCredentials,
-                            createdAtEpochMs = insp.createdAt.takeIf { it > 0L }
+                            valid = full.valid,
+                            errorMessage = full.errorMessage,
+                            hasDatabase = full.hasDatabase,
+                            hasSettings = full.hasSettings,
+                            hasCredentials = full.hasCredentials,
+                            createdAtEpochMs = full.manifest?.createdAt?.takeIf { it > 0L }
                         )
                     }
                 } catch (e: CancellationException) {
@@ -429,8 +467,21 @@ object BackupTaskManager {
             if (result.restoredCredentials) add("keys")
             if (result.restoredArtworkCount > 0) add("${result.restoredArtworkCount} artwork")
         }
-        return if (parts.isEmpty()) "Selected backup modules restored" else "Restored ${parts.joinToString(", ")}"
+        val base = if (parts.isEmpty()) "Selected backup modules restored" else "Restored ${parts.joinToString(", ")}"
+        val skippedTotal = result.totalSkippedCorruptArtworkCount
+        if (skippedTotal <= 0) return base
+        val detail = when {
+            result.skippedCorruptCustomArtworkCount > 0 && result.skippedCorruptCachedArtworkCount > 0 ->
+                "${result.skippedCorruptCustomArtworkCount} custom and ${result.skippedCorruptCachedArtworkCount} cached artwork files were corrupt and skipped — cached covers will re-download."
+            result.skippedCorruptCustomArtworkCount > 0 ->
+                "${result.skippedCorruptCustomArtworkCount} custom artwork ${if (result.skippedCorruptCustomArtworkCount == 1) "file was" else "files were"} corrupt and skipped."
+            else ->
+                "${result.skippedCorruptCachedArtworkCount} cached artwork ${if (result.skippedCorruptCachedArtworkCount == 1) "file was" else "files were"} corrupt and skipped — covers will re-download."
+        }
+        return "$base. $detail"
     }
+
+    private const val MIN_EXPORT_TEMP_FREE_BYTES = 32L * 1024L * 1024L
 }
 
 internal data class ExportDocMeta(
@@ -458,7 +509,8 @@ internal suspend fun verifyExportedBackupWith(
     fallbackName: String?,
     queryMeta: suspend () -> ExportDocMeta?,
     inspectStream: suspend (resolvedName: String?, sizeBytes: Long?) -> ExportInspectSummary?,
-    retryDelayMs: Long = 150L
+    retryDelayMs: Long = 150L,
+    expectedSizeBytes: Long? = null
 ): ExportVerification {
     var meta = queryMeta()
     // Some SAF/Downloads providers report size=0 briefly right after OutputStream.close().
@@ -470,9 +522,16 @@ internal suspend fun verifyExportedBackupWith(
     val resolvedName = meta?.displayName?.takeIf { it.isNotBlank() } ?: fallbackName
     val sizeBytes = meta?.sizeBytes?.takeIf { it > 0L }
 
-    // Stream reopen + inspectBackup is the hard gate; queryMeta() is best-effort
+    if (expectedSizeBytes != null && expectedSizeBytes > 0L && sizeBytes != null && sizeBytes != expectedSizeBytes) {
+        return ExportVerification(
+            displayName = resolvedName,
+            errorMessage = "Backup export failed: saved file size ($sizeBytes bytes) does not match exported archive ($expectedSizeBytes bytes). Try a different folder."
+        )
+    }
+
+    // Stream reopen + full-archive verification is the hard gate; queryMeta() is best-effort
     // so provider cursor quirks never reject a real file, while missing/0-byte files still fail.
-    val inspection = inspectStream(resolvedName, sizeBytes)
+    val inspection = inspectStream(resolvedName, sizeBytes ?: expectedSizeBytes)
         ?: return ExportVerification(
             displayName = resolvedName,
             errorMessage = "Backup export failed: saved file could not be reopened for verification. Try again and choose a different folder."

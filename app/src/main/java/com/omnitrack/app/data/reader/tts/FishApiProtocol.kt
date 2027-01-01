@@ -140,6 +140,8 @@ class FishApiException(
     val userMessage: String,
     val httpCode: Int? = null,
     val reason: String? = null,
+    val errorCode: String? = null,
+    val retryAfterMs: Long? = null,
     cause: Throwable? = null
 ) : Exception(userMessage, cause)
 
@@ -338,10 +340,6 @@ object FishApiProtocol {
     }
 
     /**
-     * Splits a queued chunk timeline entry across its constituent segments proportionally by
-     * character weights when multiple short segments were merged into one Fish API call.
-     */
-    /**
      * Actual speech-onset offsets (frames from chunk start) for merged segments.
      * Fish returns no timings, and char-proportional splits drift badly on dramatic
      * pauses (e.g. 279 chars / 23.6s). Near each expected boundary, snap to the end
@@ -358,14 +356,10 @@ object FishApiProtocol {
         if (segmentCharWeights.size <= 1) {
             return listOf(0L)
         }
-        // Too few frames to give every segment at least one frame: signal the
-        // caller to fall back to proportional splits instead of crashing.
         if (totalFrames <= segmentCharWeights.size.toLong() || sampleRate <= 0) {
             return emptyList()
         }
         val weights = segmentCharWeights.map { it.coerceAtLeast(1).toLong() }
-        // Suffix weight sums for dynamically re-anchoring each expected boundary
-        // from the audio remaining after the previous segment's actual onset.
         val suffixWeights = LongArray(weights.size + 1)
         for (i in weights.indices.reversed()) suffixWeights[i] = suffixWeights[i + 1] + weights[i]
         val windowFrames = (sampleRate / 50).coerceAtLeast(1) // 20ms
@@ -390,8 +384,6 @@ object FishApiProtocol {
         val offsets = LongArray(weights.size)
         offsets[0] = 0L
         for (i in 1 until weights.size) {
-            // Re-anchor from remaining frames/weights so an early dramatic pause
-            // shifting offsets[i - 1] cannot collapse this segment to one frame.
             val remainingFrames = totalFrames - offsets[i - 1]
             val exp = offsets[i - 1] + remainingFrames * weights[i - 1] / suffixWeights[i - 1]
             val prevSegFrames = (exp - offsets[i - 1]).coerceAtLeast(1L)
@@ -399,7 +391,6 @@ object FishApiProtocol {
                 exp + (totalFrames - exp) * weights[i] / suffixWeights[i]
             } else totalFrames
             val nextSegFrames = (nextEnd - exp).coerceAtLeast(1L)
-            // Reserve at least one frame for every remaining segment.
             val cap = totalFrames - (weights.size - i).toLong()
             val radius = minOf(
                 (minOf(prevSegFrames, nextSegFrames) * 45L) / 100L,
@@ -417,7 +408,6 @@ object FishApiProtocol {
                     while (runStart > 0 && peaks[runStart - 1] < silenceThreshold) runStart--
                     var runEnd = w
                     while (runEnd + 1 < windowCount && peaks[runEnd + 1] < silenceThreshold) runEnd++
-                    // Only snap to silence followed by real speech (never mid-pause or trailing end silence).
                     if (runEnd + 1 < windowCount && runEnd - runStart + 1 >= minPauseWindows) {
                         val onset = (runEnd + 1).toLong() * windowFrames
                         if (onset in searchStart..searchEnd) {
@@ -442,8 +432,7 @@ object FishApiProtocol {
 
     /**
      * Frame to start queueing from when playback/seek targets a segment inside a merged
-     * chunk. Without this, seeking to sentence N replays the whole chunk from sentence 1.
-     * Uses detected speech onsets, else char-proportional; backs off 80ms so the first
+     * chunk. Uses detected speech onsets, else char-proportional; backs off 80ms so the first
      * phoneme is not clipped, never crossing the previous segment onset.
      */
     fun resolveSegmentSliceFrame(
@@ -466,7 +455,6 @@ object FishApiProtocol {
         val onset = if (useOffsets) segmentStartOffsets[pos] else proportional(pos)
         val prevOnset = if (useOffsets) segmentStartOffsets[pos - 1] else proportional(pos - 1)
         val backoff = (sampleRate.coerceAtLeast(1) * 80L) / 1000L
-        // Keep at least 250ms of audio so a bad onset cannot skip the sentence entirely.
         val cap = (totalFrames - (sampleRate.coerceAtLeast(1) / 4L)).coerceAtLeast(0L)
         return (onset - backoff).coerceIn(prevOnset + 1L, maxOf(prevOnset + 1L, cap))
             .coerceAtMost((totalFrames - 1L).coerceAtLeast(0L))

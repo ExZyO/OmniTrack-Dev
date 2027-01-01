@@ -1,6 +1,20 @@
 package com.omnitrack.app.data.reader.tts
 
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -104,7 +118,6 @@ class FishApiIntegrationTest {
             }
         }
 
-        // API 26-28 forces MP3; API 29+ allows Opus
         assertFalse(FishApiProtocol.isOpusSupported(26))
         assertFalse(FishApiProtocol.isOpusSupported(28))
         assertTrue(FishApiProtocol.isOpusSupported(29))
@@ -112,7 +125,6 @@ class FishApiIntegrationTest {
         assertEquals("opus", FishApiProtocol.resolveEffectiveFormat("opus", sdkInt = 29))
         assertEquals("mp3", FishApiProtocol.resolveEffectiveFormat("mp3", sdkInt = 34))
 
-        // Non-trained workspace voices must not be selectable; manual IDs and trained voices are
         assertTrue(FishApiProtocol.isVoiceSelectable(FishApiVoiceRecord("id1", "Ready", state = "trained", isManual = false)))
         assertFalse(FishApiProtocol.isVoiceSelectable(FishApiVoiceRecord("id2", "Pending", state = "training", isManual = false)))
         assertFalse(FishApiProtocol.isVoiceSelectable(FishApiVoiceRecord("id3", "Broken", state = "failed", isManual = false)))
@@ -150,11 +162,9 @@ class FishApiIntegrationTest {
         )
         assertNotEquals(modalKey, fishS2)
 
-        // S2 invalidates on temperature/top_p/chunk_length
         assertNotEquals(fishS2, TtsFishApiDiskCache.buildChunkCacheKey(sampleParams(model = FishApiModelOption.S2_PRO, temperature = 0.9f), texts))
         assertNotEquals(fishS2, TtsFishApiDiskCache.buildChunkCacheKey(sampleParams(model = FishApiModelOption.S2_PRO, chunkLength = 200), texts))
 
-        // S3 ignores temperature/top_p/chunk_length in cache key so slider noise never causes regeneration
         val s3A = TtsFishApiDiskCache.buildChunkCacheKey(
             sampleParams(model = FishApiModelOption.S3_PRO, temperature = 0.2f, topP = 0.3f, chunkLength = 150),
             texts
@@ -165,7 +175,6 @@ class FishApiIntegrationTest {
         )
         assertEquals(s3A, s3B)
 
-        // S3 paid STILL invalidates on latency, while s3-pro-free normalizes latency
         assertNotEquals(
             s3A,
             TtsFishApiDiskCache.buildChunkCacheKey(sampleParams(model = FishApiModelOption.S3_PRO, latency = "low"), texts)
@@ -188,13 +197,9 @@ class FishApiIntegrationTest {
             val keys = (0..4).map { i ->
                 TtsFishApiDiskCache.buildChunkCacheKey(params, listOf("Chunk $i."))
             }
-
-            // Cache only chunk 0 -> full range 0..4 is NOT cached (confirmation MUST trigger)
             cache.put(keys[0], FishCachedChunk("opus", 2000L, fakeOggBytes("0")))
-            val rangeAllCachedPartial = keys.all { cache.peekMeta(it, "opus") != null }
-            assertFalse(rangeAllCachedPartial)
+            assertFalse(keys.all { cache.peekMeta(it, "opus") != null })
 
-            // Cache remaining 1..4 -> full range 0..4 IS cached (instant start allowed)
             for (i in 1..4) {
                 cache.put(keys[i], FishCachedChunk("opus", 2000L, fakeOggBytes("$i")))
             }
@@ -222,8 +227,6 @@ class FishApiIntegrationTest {
     @Test
     fun segmentOffsetsSnapToActualPauseOnsetNotCharProportion() {
         val sr = 48_000
-        // 4s chunk, equal char weights => proportional boundary at 2s, but actual
-        // speech: seg1 ends 1.2s, pause until 1.8s, seg2 onset 1.8s.
         val samples = ShortArray(sr * 4) { i ->
             val t = i.toFloat() / sr
             if (t < 1.2f || t >= 1.8f) 8_000 else 0
@@ -231,7 +234,6 @@ class FishApiIntegrationTest {
         val offsets = FishApiProtocol.detectSegmentStartOffsets(samples, sr, 1, listOf(100, 100))
         assertEquals(2, offsets.size)
         assertEquals(0L, offsets[0])
-        // Onset within one 20ms window of 1.8s, well before proportional 2.0s.
         assertTrue(kotlin.math.abs(offsets[1] - (sr * 18L / 10L)) <= sr / 50L)
         val base = QueuedTtsTimelineEntry(10, 1_000L, 1_000L + sr * 4L, 1_000L + sr * 4L, sr, 0L, emptyList())
         val entries = FishApiProtocol.buildSegmentTimelineEntries(base, listOf(10, 11), listOf(100, 100), offsets)
@@ -241,7 +243,6 @@ class FishApiIntegrationTest {
 
     @Test
     fun segmentOffsetsTinyPcmFallsBackWithoutCrash() {
-        // Fewer frames than segments: empty offsets => proportional fallback.
         val offsets = FishApiProtocol.detectSegmentStartOffsets(
             ShortArray(2) { 8_000 }, 48_000, 1, listOf(10, 10, 10)
         )
@@ -254,9 +255,6 @@ class FishApiIntegrationTest {
     @Test
     fun segmentOffsetsThreeSegmentsEarlyPauseDoesNotCollapseMiddle() {
         val sr = 48_000
-        // 9s, 3 equal segments. Speech 0-1s, dramatic pause 1-3.5s, then speech.
-        // Segment 1 onset snaps to ~3.5s; segment 2 must re-anchor from the
-        // remaining audio (~6.25s), not collapse to one frame after segment 1.
         val samples = ShortArray(sr * 9) { i ->
             val t = i.toFloat() / sr
             if (t < 1.0f || t >= 3.5f) 8_000 else 0
@@ -272,9 +270,6 @@ class FishApiIntegrationTest {
     @Test
     fun segmentOffsetsHandlesPauseSpanningBoundaryAndIgnoresTrailingSilence() {
         val sr = 48_000
-        // 4s, equal weights => expected 2.0s, radius 0.9s => searchStart=1.1s, searchEnd=2.9s.
-        // Real 160ms pause starts at 1.02s (before searchStart) and ends at 1.18s (inside window);
-        // trailing silence 2.6s..4.0s must not be mistaken for a speech onset.
         val samples = ShortArray(sr * 4) { i ->
             val t = i.toFloat() / sr
             when {
@@ -292,8 +287,6 @@ class FishApiIntegrationTest {
     @Test
     fun seekSliceStartsAtTargetSentenceInsideMergedChunk() {
         val sr = 48_000
-        // 6s chunk, 3 sentences, onsets at 0s/2s/4s. Seeking to sentence 3
-        // must slice near 4s (minus 80ms backoff), never replay from 0.
         val slice = FishApiProtocol.resolveSegmentSliceFrame(
             segmentStartOffsets = listOf(0L, sr * 2L, sr * 4L),
             segmentCharWeights = listOf(100, 100, 100),
@@ -302,7 +295,6 @@ class FishApiIntegrationTest {
             sampleRate = sr
         )
         assertEquals(sr * 4L - sr * 80L / 1000L, slice)
-        // First sentence: no slice. Missing offsets: proportional fallback.
         assertEquals(
             0L,
             FishApiProtocol.resolveSegmentSliceFrame(
@@ -313,7 +305,6 @@ class FishApiIntegrationTest {
             emptyList(), listOf(100, 100), sr * 4L, 1, sr
         )
         assertEquals(sr * 2L - sr * 80L / 1000L, proportional)
-        // Short final sentence (<250ms): preserves at least 250ms tail without crossing prevOnset.
         val tailSlice = FishApiProtocol.resolveSegmentSliceFrame(
             segmentStartOffsets = listOf(0L, sr * 4L - sr / 10L),
             segmentCharWeights = listOf(300, 10),
@@ -322,10 +313,208 @@ class FishApiIntegrationTest {
             sampleRate = sr
         )
         assertEquals(sr * 4L - sr / 4L, tailSlice)
-        // Ultra-short chunk never throws or exceeds totalFrames - 1.
         val tinySlice = FishApiProtocol.resolveSegmentSliceFrame(
             emptyList(), listOf(10, 10), 2L, 1, sr
         )
         assertEquals(1L, tinySlice)
+    }
+
+    @Test
+    fun headerParsingHandlesPresentAbsentMalformedAnd429ErrorCode() {
+        val present = FishApiClient.parseRateLimitHeaders("5", "2", "concurrency_exceeded", "7")
+        assertEquals(5, present.limit)
+        assertEquals(2, present.current)
+        assertEquals("concurrency_exceeded", present.errorCode)
+        assertEquals(7_000L, present.retryAfterMs)
+
+        val absent = FishApiClient.parseRateLimitHeaders(null, null, null, null)
+        assertNull(absent.limit)
+        assertNull(absent.current)
+        assertNull(absent.errorCode)
+        assertNull(absent.retryAfterMs)
+
+        val malformed = FishApiClient.parseRateLimitHeaders("abc", "-3", "  ", "-5")
+        assertNull(malformed.limit)
+        assertNull(malformed.current)
+        assertNull(malformed.errorCode)
+        assertNull(malformed.retryAfterMs)
+
+        val zeroLimit = FishApiClient.parseRateLimitHeaders("0", "0", null, "120")
+        assertNull(zeroLimit.limit)
+        assertEquals(0, zeroLimit.current)
+        assertEquals(60_000L, zeroLimit.retryAfterMs) // clamped to 60s max
+
+        val ex = FishApiException(
+            userMessage = FishApiProtocol.mapHttpError(429, "concurrency_exceeded"),
+            httpCode = 429,
+            reason = "concurrency_exceeded",
+            errorCode = "concurrency_exceeded",
+            retryAfterMs = 5_000L
+        )
+        assertEquals(429, ex.httpCode)
+        assertEquals("concurrency_exceeded", ex.errorCode)
+        assertEquals(5_000L, ex.retryAfterMs)
+    }
+
+    @Test
+    fun adaptiveGateCapsFromHeaderDropsOn429StepsUpAfter6CleanAndOrdersPriority() = runBlocking {
+        val clock = AtomicLong(10_000L)
+        val gate = FishAdaptiveConcurrencyGate(
+            initialLimit = 3,
+            hardCap = 4,
+            stepUpCleanTarget = 6,
+            clockMs = { clock.get() },
+            delayFn = { ms -> clock.addAndGet(ms) },
+            jitterFraction = { 0.0 }
+        )
+        assertEquals(3, gate.currentConcurrencyLimit())
+
+        // Header says 5 -> cap = min(4, 5-1) = 4
+        gate.recordSuccess(rateLimitLimit = 5, rateLimitCurrent = 1)
+        assertEquals(4, gate.maxConcurrencyCap())
+        assertEquals(4, gate.currentConcurrencyLimit())
+
+        // Header says 20 -> still hard-capped at 4
+        gate.recordSuccess(rateLimitLimit = 20, rateLimitCurrent = 1)
+        assertEquals(4, gate.maxConcurrencyCap())
+
+        // Header says 3 -> cap = min(4, 3-1) = 2
+        gate.recordSuccess(rateLimitLimit = 3, rateLimitCurrent = 1)
+        assertEquals(2, gate.maxConcurrencyCap())
+        assertEquals(2, gate.currentConcurrencyLimit())
+
+        // Restore header limit = 5 -> cap = 4
+        gate.recordSuccess(rateLimitLimit = 5, rateLimitCurrent = 1)
+        assertEquals(4, gate.currentConcurrencyLimit())
+
+        // 429 drops concurrency 4 -> 3 with 5s cooldown, then 3 -> 2 with 15s cooldown
+        val c1 = gate.recordRateLimit429("concurrency_exceeded", null)
+        assertEquals(5_000L, c1)
+        assertEquals(3, gate.currentConcurrencyLimit())
+        assertEquals(5_000L, gate.remainingCooldownMs())
+
+        clock.addAndGet(5_000L)
+        val c2 = gate.recordRateLimit429("concurrency_exceeded", null)
+        assertEquals(15_000L, c2)
+        assertEquals(2, gate.currentConcurrencyLimit())
+
+        // 5 clean completions stay at 2; 6th clean completion steps up 2 -> 3
+        clock.addAndGet(15_000L)
+        repeat(5) { gate.recordSuccess(5, 1) }
+        assertEquals(2, gate.currentConcurrencyLimit())
+        gate.recordSuccess(5, 1)
+        assertEquals(3, gate.currentConcurrencyLimit())
+
+        // 6 more clean completions step up 3 -> 4
+        repeat(6) { gate.recordSuccess(5, 1) }
+        assertEquals(4, gate.currentConcurrencyLimit())
+
+        // Priority ordering: hold the single slot, queue PREGEN, LIVE_LOOKAHEAD, LIVE_PLAYHEAD
+        val prioGate = FishAdaptiveConcurrencyGate(
+            initialLimit = 1,
+            hardCap = 1,
+            clockMs = { clock.get() },
+            delayFn = { ms -> clock.addAndGet(ms) },
+            jitterFraction = { 0.0 }
+        )
+        val holderEntered = CompletableDeferred<Unit>()
+        val releaseHolder = CompletableDeferred<Unit>()
+        val order = CopyOnWriteArrayList<String>()
+
+        val holderJob = launch(Dispatchers.Default) {
+            prioGate.withPermit(FishFetchPriority.LIVE_PLAYHEAD) {
+                holderEntered.complete(Unit)
+                releaseHolder.await()
+            }
+        }
+        holderEntered.await()
+
+        val pregenJob = launch(Dispatchers.Default) {
+            prioGate.withPermit(FishFetchPriority.PREGEN) { order.add("PREGEN") }
+        }
+        delay(25L)
+        val lookaheadJob = launch(Dispatchers.Default) {
+            prioGate.withPermit(FishFetchPriority.LIVE_LOOKAHEAD) { order.add("LIVE_LOOKAHEAD") }
+        }
+        delay(25L)
+        val playheadJob = launch(Dispatchers.Default) {
+            prioGate.withPermit(FishFetchPriority.LIVE_PLAYHEAD) { order.add("LIVE_PLAYHEAD") }
+        }
+        delay(25L)
+
+        releaseHolder.complete(Unit)
+        holderJob.join()
+        playheadJob.join()
+        lookaheadJob.join()
+        pregenJob.join()
+
+        assertEquals(listOf("LIVE_PLAYHEAD", "LIVE_LOOKAHEAD", "PREGEN"), order)
+    }
+
+    @Test
+    fun singleFlightDeduplicatesConcurrentCallersAndSurvivesSingleWaiterCancel() = runBlocking {
+        val fetcherScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val sf = SharedSingleFlightMap<String, String>(fetcherScope, Dispatchers.Default)
+            val networkCalls = AtomicInteger(0)
+            val entered = CompletableDeferred<Unit>()
+            val releaseWork = CompletableDeferred<Unit>()
+            val sharedCancelled = AtomicBoolean(false)
+
+            val callerA = async(Dispatchers.Default) {
+                sf.awaitOrStart("chunk_k1") {
+                    networkCalls.incrementAndGet()
+                    entered.complete(Unit)
+                    try {
+                        releaseWork.await()
+                        "audio_ok"
+                    } catch (ce: CancellationException) {
+                        sharedCancelled.set(true)
+                        throw ce
+                    }
+                }
+            }
+            entered.await()
+
+            val callerB = async(Dispatchers.Default) {
+                sf.awaitOrStart("chunk_k1") {
+                    networkCalls.incrementAndGet()
+                    "duplicate_must_not_run"
+                }
+            }
+            delay(25L)
+
+            // Cancelling callerA must NOT cancel the shared fetch while callerB is still awaiting it
+            callerA.cancel()
+            delay(25L)
+            assertFalse("Shared fetch must stay alive for callerB", sharedCancelled.get())
+
+            releaseWork.complete(Unit)
+            assertEquals("audio_ok", callerB.await())
+            assertEquals(1, networkCalls.get())
+            assertEquals(0, sf.activeCount())
+
+            // Solo waiter cancelling DOES cancel the shared fetch cleanly
+            val soloEntered = CompletableDeferred<Unit>()
+            val soloCancelled = CompletableDeferred<Unit>()
+            val soloCaller = launch(Dispatchers.Default) {
+                sf.awaitOrStart("chunk_solo") {
+                    soloEntered.complete(Unit)
+                    try {
+                        CompletableDeferred<Unit>().await()
+                        "never"
+                    } catch (ce: CancellationException) {
+                        soloCancelled.complete(Unit)
+                        throw ce
+                    }
+                }
+            }
+            soloEntered.await()
+            soloCaller.cancel()
+            soloCancelled.await()
+            assertEquals(0, sf.activeCount())
+        } finally {
+            fetcherScope.cancel()
+        }
     }
 }

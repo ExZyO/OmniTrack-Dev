@@ -27,6 +27,50 @@ enum class TtsCacheProvider(
 }
 
 /**
+ * Shared crash-safe file move between ephemeral (`cacheDir`) and pinned (`filesDir/tts_pinned`).
+ * Tries atomic rename first, falling back to temp-copy + fsync + rename + delete.
+ * On any failure, leaves [src] untouched and returns false.
+ */
+internal object TtsCacheTierFileOps {
+    fun moveFileSafely(src: File, dst: File): Boolean {
+        if (!src.exists() || !src.isFile) return dst.exists() && dst.isFile
+        if (src.absolutePath == dst.absolutePath) return true
+        val expectedLen = src.length()
+        return runCatching {
+            dst.parentFile?.mkdirs()
+            if (dst.exists()) dst.delete()
+            if (src.renameTo(dst) && dst.exists() && dst.length() == expectedLen) {
+                return@runCatching true
+            }
+            val tmp = File(dst.parentFile, "${dst.name}.move.tmp")
+            try {
+                FileInputStream(src).use { input ->
+                    FileOutputStream(tmp).use { output ->
+                        input.copyTo(output, bufferSize = 32 * 1024)
+                        output.flush()
+                        runCatching { output.fd.sync() }
+                    }
+                }
+                if (tmp.length() != expectedLen) {
+                    tmp.delete()
+                    return@runCatching false
+                }
+                if (dst.exists()) dst.delete()
+                if (!tmp.renameTo(dst) || !dst.exists() || dst.length() != expectedLen) {
+                    tmp.delete()
+                    return@runCatching false
+                }
+                runCatching { src.delete() }
+                true
+            } catch (t: Throwable) {
+                runCatching { tmp.delete() }
+                throw t
+            }
+        }.getOrDefault(false)
+    }
+}
+
+/**
  * Explicit book/chapter identity passed from the reader when starting or advancing Read Aloud.
  * Never inferred from text hashes; when absent, cache rows fall back to `Unknown / Legacy`.
  */
@@ -60,7 +104,6 @@ data class TtsPlaybackContext(
             val resolvedBookTitle = mediaTitle?.trim()?.takeIf { it.isNotEmpty() }
                 ?: sessionTitle.trim()
             val safeIdx = chapterIndex.coerceAtLeast(0)
-            // index+href: repeated hrefs/spine entries stay distinct chapters.
             val stableChapterId = chapterHref?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { "idx:$safeIdx:$it" } ?: "idx:$safeIdx"
             val resolvedChapterTitle = chapterTitle?.trim()?.takeIf { it.isNotEmpty() }
@@ -97,7 +140,8 @@ data class TtsCacheEntryRecord(
     val createdAtMs: Long = 0L,
     val lastUsedAtMs: Long = 0L,
     val pinned: Boolean = false,
-    val isLegacy: Boolean = false
+    val isLegacy: Boolean = false,
+    val storageTier: String = TtsCacheMetadataIndex.STORAGE_TIER_EPHEMERAL
 ) {
     val entryId: String
         get() = TtsCacheMetadataIndex.entryId(provider, cacheKey)
@@ -109,11 +153,6 @@ private data class TtsCacheIndexEnvelope(
     val entries: List<TtsCacheEntryRecord> = emptyList()
 )
 
-/**
- * Process-wide registry of cache keys currently being played, queued in AudioTrack,
- * or actively fetched/decoded so neither LRU eviction nor Cache Manager deletion
- * can remove in-use audio.
- */
 object TtsActivePlaybackRegistry {
     private val activeByOwner = ConcurrentHashMap<String, Set<String>>()
 
@@ -153,13 +192,13 @@ object TtsActivePlaybackRegistry {
 /**
  * Durable, atomic local metadata index for Modal, Fish API, and Edge TTS disk caches.
  *
- * Stored in `cacheRootDir/tts_cache_index_v1.json` (excluded from Android Auto Backup and
- * reader exports). Contains NO API keys, NO server URLs, and NO chapter text.
- * Recovers automatically from corruption by rescanning provider cache directories into
- * `Unknown / Legacy` records without guessing book/chapter titles.
+ * When [pinnedRootDir] (`filesDir/tts_pinned`) is configured, the index JSON lives inside
+ * [pinnedRootDir] (excluded from Android Auto Backup and D2D transfer) so OS `cacheDir` sweeps
+ * never erase titles or metadata for pinned audio. Reconciles both ephemeral and pinned dirs.
  */
 class TtsCacheMetadataIndex(
     private val cacheRootDir: File,
+    private val pinnedRootDir: File? = null,
     private val activeKeyChecker: (TtsCacheProvider, String) -> Boolean = TtsActivePlaybackRegistry::isKeyActive,
     private val clockMs: () -> Long = System::currentTimeMillis
 ) {
@@ -173,8 +212,10 @@ class TtsCacheMetadataIndex(
     private var dirty = false
     private var lastPersistMs = 0L
 
-    private val indexFile: File get() = File(cacheRootDir, INDEX_FILE_NAME)
-    private val indexTmpFile: File get() = File(cacheRootDir, "$INDEX_FILE_NAME.tmp")
+    private val indexDir: File get() = pinnedRootDir ?: cacheRootDir
+    private val indexFile: File get() = File(indexDir, INDEX_FILE_NAME)
+    private val legacyCacheIndexFile: File get() = File(cacheRootDir, INDEX_FILE_NAME)
+    private val indexTmpFile: File get() = File(indexDir, "$INDEX_FILE_NAME.tmp")
 
     fun recordWrite(
         provider: TtsCacheProvider,
@@ -187,13 +228,17 @@ class TtsCacheMetadataIndex(
         bytes: Long,
         durationMs: Long,
         partIndex: Int,
-        totalParts: Int
+        totalParts: Int,
+        pinned: Boolean? = null,
+        storageTier: String? = null
     ) = synchronized(lock) {
         ensureLoadedLocked()
         val id = entryId(provider.key, cacheKey)
         val now = clockMs()
         val existing = records[id]
         val known = playbackContext != null && playbackContext.isKnown
+        val effectivePinned = pinned ?: (existing?.pinned ?: false)
+        val effectiveTier = storageTier ?: existing?.storageTier ?: STORAGE_TIER_EPHEMERAL
         val rec = TtsCacheEntryRecord(
             provider = provider.key,
             cacheKey = cacheKey,
@@ -213,18 +258,14 @@ class TtsCacheMetadataIndex(
             totalParts = if (totalParts > 0) totalParts else (existing?.totalParts ?: 0),
             createdAtMs = existing?.createdAtMs?.takeIf { it > 0L } ?: now,
             lastUsedAtMs = now,
-            pinned = existing?.pinned ?: false,
-            isLegacy = !(known || (existing != null && !existing.isLegacy && existing.bookId.isNotBlank()))
+            pinned = effectivePinned,
+            isLegacy = !(known || (existing != null && !existing.isLegacy && existing.bookId.isNotBlank())),
+            storageTier = effectiveTier
         )
         records[id] = rec
         persistLocked()
     }
 
-    /**
-     * Records a cache hit, updating `lastUsedAtMs`. If the hit was previously a `Legacy` orphan
-     * and we now have verified `playbackContext` matching the exact SHA-256 cache key, upgrades
-     * its metadata cleanly without guessing.
-     */
     fun recordRead(
         provider: TtsCacheProvider,
         cacheKey: String,
@@ -246,7 +287,9 @@ class TtsCacheMetadataIndex(
         var upgraded = false
         val updated = if (existing == null) {
             upgraded = true
-            val file = File(File(cacheRootDir, provider.dirName), "$cacheKey${provider.extension}")
+            val pinnedFile = pinnedRootDir?.let { File(File(it, provider.dirName), "$cacheKey${provider.extension}") }
+            val inPinned = pinnedFile != null && pinnedFile.exists()
+            val file = if (inPinned) pinnedFile!! else File(File(cacheRootDir, provider.dirName), "$cacheKey${provider.extension}")
             TtsCacheEntryRecord(
                 provider = provider.key,
                 cacheKey = cacheKey,
@@ -266,8 +309,9 @@ class TtsCacheMetadataIndex(
                 totalParts = totalParts,
                 createdAtMs = if (file.exists() && file.lastModified() > 0L) file.lastModified() else now,
                 lastUsedAtMs = now,
-                pinned = false,
-                isLegacy = !known
+                pinned = inPinned,
+                isLegacy = !known,
+                storageTier = if (inPinned) STORAGE_TIER_PINNED else STORAGE_TIER_EPHEMERAL
             )
         } else {
             val shouldUpgradeLegacy = existing.isLegacy && known
@@ -299,10 +343,7 @@ class TtsCacheMetadataIndex(
 
     fun isProtectedFromEviction(provider: TtsCacheProvider, cacheKey: String): Boolean {
         if (activeKeyChecker(provider, cacheKey)) return true
-        return synchronized(lock) {
-            ensureLoadedLocked()
-            records[entryId(provider.key, cacheKey)]?.pinned == true
-        }
+        return isPinned(provider, cacheKey)
     }
 
     fun isPinned(provider: TtsCacheProvider, cacheKey: String): Boolean = synchronized(lock) {
@@ -322,6 +363,20 @@ class TtsCacheMetadataIndex(
         }
         if (changed > 0) persistLocked()
         changed
+    }
+
+    fun updateStorageTiers(tierByEntryId: Map<String, String>) = synchronized(lock) {
+        if (tierByEntryId.isEmpty()) return@synchronized
+        ensureLoadedLocked()
+        var changed = false
+        for ((id, tier) in tierByEntryId) {
+            val existing = records[id] ?: continue
+            if (existing.storageTier != tier) {
+                records[id] = existing.copy(storageTier = tier)
+                changed = true
+            }
+        }
+        if (changed) persistLocked()
     }
 
     fun removeEvicted(provider: TtsCacheProvider, cacheKey: String) = synchronized(lock) {
@@ -356,25 +411,21 @@ class TtsCacheMetadataIndex(
     }
 
     /**
-     * Reconciles the metadata index against actual files in all provider cache directories:
-     * - Removes index rows whose backing files no longer exist.
-     * - Refreshes byte sizes when disk size differs.
-     * - Adds unindexed/orphan files as `Unknown / Legacy` records without guessing titles.
-     * - Cleans up abandoned `.tmp` files.
+     * Reconciles metadata against actual files in both ephemeral (`cacheRootDir`) and pinned
+     * (`pinnedRootDir`) directories. Removes missing entries, updates byte counts/tiers, and adds
+     * unindexed files as `Unknown / Legacy` without guessing titles.
      */
     fun reconcile(): List<TtsCacheEntryRecord> = synchronized(lock) {
         ensureLoadedLocked()
         var changed = false
         val seenIds = HashSet<String>()
 
-        for (provider in TtsCacheProvider.entries) {
-            val dir = File(cacheRootDir, provider.dirName)
-            if (!dir.exists()) continue
-            val files = dir.listFiles() ?: continue
+        fun scanDir(provider: TtsCacheProvider, dir: File, tier: String) {
+            if (!dir.exists()) return
+            val files = dir.listFiles() ?: return
             for (file in files) {
                 if (!file.isFile) continue
                 if (file.name.endsWith(".tmp")) {
-                    // Clean abandoned temp files older than 2 minutes so active writes aren't disturbed.
                     if (clockMs() - file.lastModified() > 120_000L) {
                         runCatching { file.delete() }
                     }
@@ -384,6 +435,11 @@ class TtsCacheMetadataIndex(
                 val key = file.name.removeSuffix(provider.extension)
                 if (key.isBlank()) continue
                 val id = entryId(provider.key, key)
+                if (id in seenIds) {
+                    // Already found in pinned tier; clean duplicate ephemeral copy if present.
+                    if (tier == STORAGE_TIER_EPHEMERAL) runCatching { file.delete() }
+                    continue
+                }
                 seenIds.add(id)
                 val fileSize = file.length()
                 val existing = records[id]
@@ -409,15 +465,36 @@ class TtsCacheMetadataIndex(
                         totalParts = 0,
                         createdAtMs = mtime,
                         lastUsedAtMs = mtime,
-                        pinned = false,
-                        isLegacy = true
+                        pinned = tier == STORAGE_TIER_PINNED,
+                        isLegacy = true,
+                        storageTier = tier
                     )
                     changed = true
-                } else if (existing.bytes != fileSize || existing.fileName != file.name) {
-                    records[id] = existing.copy(bytes = fileSize, fileName = file.name)
-                    changed = true
+                } else {
+                    val effectivePinned = existing.pinned || tier == STORAGE_TIER_PINNED
+                    if (existing.bytes != fileSize ||
+                        existing.fileName != file.name ||
+                        existing.storageTier != tier ||
+                        existing.pinned != effectivePinned
+                    ) {
+                        records[id] = existing.copy(
+                            bytes = fileSize,
+                            fileName = file.name,
+                            pinned = effectivePinned,
+                            storageTier = tier
+                        )
+                        changed = true
+                    }
                 }
             }
+        }
+
+        for (provider in TtsCacheProvider.entries) {
+            // Scan pinned tier FIRST so pinned files take precedence over any stale ephemeral duplicate.
+            pinnedRootDir?.let { pRoot ->
+                scanDir(provider, File(pRoot, provider.dirName), STORAGE_TIER_PINNED)
+            }
+            scanDir(provider, File(cacheRootDir, provider.dirName), STORAGE_TIER_EPHEMERAL)
         }
 
         val staleIds = records.keys.filterNot { it in seenIds }
@@ -436,14 +513,19 @@ class TtsCacheMetadataIndex(
         if (loaded) return
         loaded = true
         records.clear()
-        val file = indexFile
-        if (!file.exists()) return
+
+        // One-time migration: if pinnedRootDir is configured and index only exists in cacheRootDir,
+        // read from cacheRootDir and persist into pinnedRootDir.
+        val sourceFile = when {
+            indexFile.exists() -> indexFile
+            pinnedRootDir != null && legacyCacheIndexFile.exists() -> legacyCacheIndexFile
+            else -> return
+        }
         val parsed = runCatching {
-            val raw = file.readText(Charsets.UTF_8)
+            val raw = sourceFile.readText(Charsets.UTF_8)
             json.decodeFromString<TtsCacheIndexEnvelope>(raw)
         }.onFailure {
-            // Corrupt index file: delete and allow reconcile() to rebuild from disk files.
-            runCatching { file.delete() }
+            runCatching { sourceFile.delete() }
         }.getOrNull() ?: return
 
         if (parsed.version != INDEX_VERSION) return
@@ -452,11 +534,15 @@ class TtsCacheMetadataIndex(
                 records[entryId(rec.provider, rec.cacheKey)] = rec
             }
         }
+        if (sourceFile == legacyCacheIndexFile && indexFile != legacyCacheIndexFile) {
+            persistLocked()
+            if (indexFile.exists()) runCatching { legacyCacheIndexFile.delete() }
+        }
     }
 
     private fun persistLocked() {
         runCatching {
-            cacheRootDir.mkdirs()
+            indexDir.mkdirs()
             val envelope = TtsCacheIndexEnvelope(
                 version = INDEX_VERSION,
                 entries = records.values.toList()
@@ -486,10 +572,6 @@ class TtsCacheMetadataIndex(
         }
     }
 
-    /**
-     * Reads only binary headers for legacy `.mcache` / `.fcache` files to recover duration
-     * without allocating full audio payloads. For `.tcache` (48 kbps MP3), uses size estimate.
-     */
     private fun peekDurationSafe(provider: TtsCacheProvider, file: File): Long = runCatching {
         when (provider) {
             TtsCacheProvider.MODAL -> {
@@ -514,14 +596,11 @@ class TtsCacheMetadataIndex(
                     val magic = din.readInt()
                     val version = din.readInt()
                     if (magic != 0x46544348 || version != 1) return@runCatching 0L
-                    din.readUTF() // format
+                    din.readUTF()
                     din.readLong().coerceAtLeast(0L)
                 }
             }
-            TtsCacheProvider.EDGE -> {
-                // 48 kbps MP3 ~= 6,000 bytes/sec
-                ((file.length() * 1000L) / 6_000L).coerceAtLeast(0L)
-            }
+            TtsCacheProvider.EDGE -> ((file.length() * 1000L) / 6_000L).coerceAtLeast(0L)
         }
     }.getOrDefault(0L)
 
@@ -529,9 +608,8 @@ class TtsCacheMetadataIndex(
         var remaining = bytes
         while (remaining > 0L) {
             val skipped = din.skip(remaining)
-            if (skipped > 0L) {
-                remaining -= skipped
-            } else {
+            if (skipped > 0L) remaining -= skipped
+            else {
                 if (din.read() == -1) break
                 remaining -= 1L
             }
@@ -542,6 +620,8 @@ class TtsCacheMetadataIndex(
         const val INDEX_FILE_NAME = "tts_cache_index_v1.json"
         const val LEGACY_BOOK_ID = "__legacy__"
         const val LEGACY_BOOK_TITLE = "Unknown / Legacy"
+        const val STORAGE_TIER_EPHEMERAL = "EPHEMERAL"
+        const val STORAGE_TIER_PINNED = "PINNED"
         private const val INDEX_VERSION = 1
         private const val READ_FLUSH_INTERVAL_MS = 5_000L
 

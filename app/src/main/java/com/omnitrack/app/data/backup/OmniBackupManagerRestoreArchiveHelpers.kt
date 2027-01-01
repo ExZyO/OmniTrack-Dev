@@ -1,5 +1,4 @@
 package com.omnitrack.app.data.backup
-
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -20,6 +19,7 @@ import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
@@ -27,10 +27,19 @@ import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.Locale
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
+import java.util.zip.ZipException
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
-
+private class Crc32ValidatingInputStream(private val delegate: InputStream, private val expectedCrc: Long, private val entryName: String) : InputStream() {
+    private val crc = CRC32(); private var verified = false
+    private fun verifyAtEof() { if (verified) return; verified = true; if (expectedCrc >= 0L && crc.value != expectedCrc) throw ZipException("CRC mismatch for $entryName") }
+    override fun read(): Int { val b = delegate.read(); if (b >= 0) crc.update(b) else verifyAtEof(); return b }
+    override fun read(b: ByteArray, off: Int, len: Int): Int { val n = delegate.read(b, off, len); if (n > 0) crc.update(b, off, n) else if (n < 0) verifyAtEof(); return n }
+    override fun close() = delegate.close()
+}
 internal data class RestoreArchiveContents(
     val manifestBytes: ByteArray?,
     val prefsBytes: ByteArray?,
@@ -42,9 +51,10 @@ internal data class RestoreArchiveContents(
     val epubCoverDir: File,
     val audiobookCoverDir: File,
     val readerNoteImagesDir: File,
-    val cacheDir: File
+    val cacheDir: File,
+    val skippedCorruptCustomArtworkCount: Int = 0,
+    val skippedCorruptCachedArtworkCount: Int = 0
 )
-
 internal fun OmniBackupManager.restoreReadArchiveImpl(
     context: Context,
     inputStream: InputStream,
@@ -60,13 +70,16 @@ internal fun OmniBackupManager.restoreReadArchiveImpl(
     var prefsBytes: ByteArray? = null
     var tokensBytes: ByteArray? = null
     var stagedArtworkCount = 0
+    var stagedCustomArtworkCount = 0
+    var stagedCachedArtworkCount = 0
+    var skippedCorruptCustomArtworkCount = 0
+    var skippedCorruptCachedArtworkCount = 0
     val customDir = coverCache.customCoverDir
     val epubCoverDir = File(context.filesDir, "covers/epub")
     val audiobookCoverDir = File(context.filesDir, "covers/audiobooks")
     val readerNoteImagesDir = File(context.filesDir, "reader_note_images")
     val cacheDir = coverCache.cacheDir
-    // Stage extracted artwork and sidecars inside a temporary directory first so a
-    // wrong password, bad checksum, or aborted restore never mutates live app files.
+    // Stage artwork first so aborted restore never mutates live files.
     val stagingDir = File(context.cacheDir, "omnitrack_restore_stage_${UUID.randomUUID()}")
     val stagedCustomDir = File(stagingDir, "custom")
     val stagedEpubDir = File(stagingDir, "epub")
@@ -74,121 +87,268 @@ internal fun OmniBackupManager.restoreReadArchiveImpl(
     val stagedNoteImagesDir = File(stagingDir, "note_images")
     val stagedCacheDir = File(stagingDir, "cache")
     val stagedSidecarsDir = File(stagingDir, "sidecars")
-
-    try {
-    ZipInputStream(BufferedInputStream(inputStream)).use { zipIn ->
-        val copyBuf = ByteArray(16384)
-        fun writeStreamToFile(target: File) {
-            target.parentFile?.mkdirs()
+    // Temp archive copy for ZipFile salvage; deleted in finally (credentials).
+    val tempArchiveFile = File(context.cacheDir, "omnitrack_restore_archive_${UUID.randomUUID()}.omnibk")
+    val copyBuf = ByteArray(64 * 1024)
+    fun writeStreamToFile(src: InputStream, target: File) {
+        target.parentFile?.mkdirs()
+        try {
             FileOutputStream(target).use { fos ->
-                while (true) {
-                    val r = zipIn.read(copyBuf)
-                    if (r <= 0) break
-                    fos.write(copyBuf, 0, r)
-                }
+                while (true) { val r = src.read(copyBuf); if (r <= 0) break; fos.write(copyBuf, 0, r) }
             }
+        } catch (t: Throwable) { runCatching { target.delete() }; throw t }
+    }
+    fun writeDbStream(src: InputStream) {
+        val dbFile = File(context.cacheDir, "omnitrack_restore_dump_${UUID.randomUUID()}.json")
+        tempRestoreDbFile = dbFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        DigestOutputStream(BufferedOutputStream(FileOutputStream(dbFile), 32 * 1024), digest).use { dos ->
+            while (true) {
+                val r = src.read(copyBuf)
+                if (r <= 0) break
+                dos.write(copyBuf, 0, r)
+            }
+            dos.flush()
         }
-        var entry: ZipEntry? = zipIn.nextEntry
-        while (entry != null) {
-            val name = normalizeZipEntryName(entry.name)
-            when {
-                name == "manifest.json" || (manifestBytes == null && name.endsWith("/manifest.json")) ->
-                    manifestBytes = zipIn.readBytes()
-                name == "database_dump.json" || (tempRestoreDbFile == null && name.endsWith("/database_dump.json")) ->
-                    if (options.includeLibrary || options.includeSubEntries) {
-                        val dbFile = File(context.cacheDir, "omnitrack_restore_dump_${UUID.randomUUID()}.json")
-                        tempRestoreDbFile = dbFile
-                        val digest = MessageDigest.getInstance("SHA-256")
-                        DigestOutputStream(BufferedOutputStream(FileOutputStream(dbFile), 32 * 1024), digest).use { dos ->
-                            while (true) {
-                                val r = zipIn.read(copyBuf)
-                                if (r <= 0) break
-                                dos.write(copyBuf, 0, r)
-                            }
-                            dos.flush()
-                        }
-                        restoreDbSha256 = digest.digest().joinToString("") { "%02x".format(it) }
-                    }
-                name == "preferences.json" || (prefsBytes == null && name.endsWith("/preferences.json")) ->
-                    if (options.includeSettings || options.includeCredentials) {
-                        prefsBytes = zipIn.readBytes()
-                    }
-                name == "tracker_tokens.json" || (tokensBytes == null && name.endsWith("/tracker_tokens.json")) ->
-                    if (options.includeCredentials) {
-                        tokensBytes = zipIn.readBytes()
-                        // Fail fast BEFORE unpacking potentially thousands of artwork entries if the
-                        // credentials password is missing or wrong.
-                        prevalidateRestoredCredentialsImpl(
-                            options = options,
-                            tokensBytes = tokensBytes,
-                            credentialsPassword = credentialsPassword
-                        )
-                    }
-                name.contains("artwork/custom/") && !entry.isDirectory -> {
-                    if (options.includeCustomArtwork) {
-                        val fileName = File(name.substringAfter("artwork/custom/")).name
-                        if (fileName.isNotBlank()) {
-                            writeStreamToFile(File(stagedCustomDir, fileName))
-                            stagedArtworkCount++
-                        }
-                    }
+        restoreDbSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+    }
+    fun stageNonCriticalEntry(name: String, src: InputStream) {
+        when {
+            name.contains("artwork/custom/") -> if (options.includeCustomArtwork) {
+                val fileName = File(name.substringAfter("artwork/custom/")).name
+                if (fileName.isNotBlank()) {
+                    writeStreamToFile(src, File(stagedCustomDir, fileName))
+                    stagedArtworkCount++
+                    stagedCustomArtworkCount++
                 }
-                name.contains("artwork/epub/") && !entry.isDirectory -> {
-                    if (options.includeCustomArtwork) {
-                        val fileName = File(name.substringAfter("artwork/epub/")).name
-                        if (fileName.isNotBlank()) {
-                            writeStreamToFile(File(stagedEpubDir, fileName))
-                            stagedArtworkCount++
-                        }
-                    }
+            }
+            name.contains("artwork/epub/") -> if (options.includeCustomArtwork) {
+                val fileName = File(name.substringAfter("artwork/epub/")).name
+                if (fileName.isNotBlank()) {
+                    writeStreamToFile(src, File(stagedEpubDir, fileName))
+                    stagedArtworkCount++
+                    stagedCustomArtworkCount++
                 }
-                name.contains("artwork/audiobooks/") && !entry.isDirectory -> {
-                    if (options.includeCustomArtwork) {
-                        val fileName = File(name.substringAfter("artwork/audiobooks/")).name
-                        if (fileName.isNotBlank()) {
-                            writeStreamToFile(File(stagedAudiobookDir, fileName))
-                            stagedArtworkCount++
-                        }
-                    }
+            }
+            name.contains("artwork/audiobooks/") -> if (options.includeCustomArtwork) {
+                val fileName = File(name.substringAfter("artwork/audiobooks/")).name
+                if (fileName.isNotBlank()) {
+                    writeStreamToFile(src, File(stagedAudiobookDir, fileName))
+                    stagedArtworkCount++
+                    stagedCustomArtworkCount++
                 }
-                name.contains("reader_note_images/") && !entry.isDirectory -> {
-                    if (options.includeSubEntries || options.includeCustomArtwork) {
-                        val fileName = File(name.substringAfter("reader_note_images/")).name
-                        if (fileName.isNotBlank()) {
-                            writeStreamToFile(File(stagedNoteImagesDir, fileName))
-                            stagedArtworkCount++
-                        }
-                    }
+            }
+            name.contains("reader_note_images/") -> if (options.includeSubEntries || options.includeCustomArtwork) {
+                val fileName = File(name.substringAfter("reader_note_images/")).name
+                if (fileName.isNotBlank()) {
+                    writeStreamToFile(src, File(stagedNoteImagesDir, fileName))
+                    stagedArtworkCount++
+                    stagedCustomArtworkCount++
                 }
-                name.contains("artwork/cache/") && !entry.isDirectory -> {
-                    if (options.includeCachedCovers) {
-                        val fileName = File(name.substringAfter("artwork/cache/")).name
-                        if (fileName.isNotBlank()) {
-                            writeStreamToFile(File(stagedCacheDir, fileName))
-                            stagedArtworkCount++
-                            if (stagedArtworkCount % 128 == 0) {
-                                onProgress?.invoke("Staging artwork ($stagedArtworkCount)…", 0.35f)
-                            }
-                        }
-                    }
-                }
-                name.contains("sidecars/") && !entry.isDirectory -> {
-                    if (options.includeSettings) {
-                        val fileName = File(name.substringAfter("sidecars/")).name
-                        if (fileName == "chimanew_duplicates_cache.json" || fileName == "moon_shelf_books.json") {
-                            runCatching { writeStreamToFile(File(stagedSidecarsDir, fileName)) }
-                        }
+            }
+            name.contains("artwork/cache/") -> if (options.includeCachedCovers) {
+                val fileName = File(name.substringAfter("artwork/cache/")).name
+                if (fileName.isNotBlank()) {
+                    writeStreamToFile(src, File(stagedCacheDir, fileName))
+                    stagedArtworkCount++
+                    stagedCachedArtworkCount++
+                    if (stagedArtworkCount % 128 == 0) {
+                        onProgress?.invoke("Staging artwork ($stagedArtworkCount)…", 0.35f)
                     }
                 }
             }
-            zipIn.closeEntry()
-            entry = zipIn.nextEntry
+            name.contains("sidecars/") -> if (options.includeSettings) {
+                val fileName = File(name.substringAfter("sidecars/")).name
+                if (fileName == "chimanew_duplicates_cache.json" || fileName == "moon_shelf_books.json") {
+                    runCatching { writeStreamToFile(src, File(stagedSidecarsDir, fileName)) }
+                }
+            }
         }
     }
+    try {
+        FileOutputStream(tempArchiveFile).use { fos ->
+            val bos = BufferedOutputStream(fos, 64 * 1024)
+            while (true) {
+                val r = inputStream.read(copyBuf)
+                if (r <= 0) break
+                bos.write(copyBuf, 0, r)
+            }
+            bos.flush()
+        }
+        if (tempArchiveFile.length() == 0L) {
+            throw BackupArchiveCorruptException("Selected backup file is empty.")
+        }
+        val magic = ByteArray(2)
+        val magicRead = FileInputStream(tempArchiveFile).use { it.read(magic) }
+        if (magicRead < 2 || magic[0] != 0x50.toByte() || magic[1] != 0x4B.toByte()) {
+            throw BackupArchiveCorruptException("Selected file is not a valid .omnibk ZIP archive.")
+        }
+        val openedZipFile = runCatching { ZipFile(tempArchiveFile) }.getOrNull()
+        if (openedZipFile != null) {
+            // Path A: Central directory intact -> random access allows skipping individual CRC-corrupt artwork.
+            openedZipFile.use { zipFile ->
+                val allEntries = zipFile.entries().asSequence().toList()
+                val totalEntries = allEntries.size
+                fun findEntry(exact: String): ZipEntry? = allEntries.firstOrNull {
+                    val n = normalizeZipEntryName(it.name)
+                    n == exact || n.endsWith("/$exact")
+                }
+                fun checkedStream(entry: ZipEntry): InputStream = Crc32ValidatingInputStream(zipFile.getInputStream(entry), entry.crc, entry.name)
+                val manifestEntry = findEntry("manifest.json")
+                if (manifestEntry != null) {
+                    try {
+                        manifestBytes = checkedStream(manifestEntry).use { it.readBytes() }
+                    } catch (e: Exception) {
+                        throw BackupArchiveCorruptException(
+                            OmniBackupArchiveVerifier.formatFriendlyArchiveError(e, "manifest.json", 1, totalEntries),
+                            "manifest.json", e
+                        )
+                    }
+                }
+                val tokensEntry = findEntry("tracker_tokens.json")
+                if (options.includeCredentials && tokensEntry != null) {
+                    try {
+                        tokensBytes = checkedStream(tokensEntry).use { it.readBytes() }
+                    } catch (e: Exception) {
+                        throw BackupArchiveCorruptException(
+                            OmniBackupArchiveVerifier.formatFriendlyArchiveError(e, "tracker_tokens.json", 2, totalEntries),
+                            "tracker_tokens.json", e
+                        )
+                    }
+                    prevalidateRestoredCredentialsImpl(options, tokensBytes, credentialsPassword)
+                }
+                val dbEntry = findEntry("database_dump.json")
+                if ((options.includeLibrary || options.includeSubEntries) && dbEntry != null) {
+                    try {
+                        checkedStream(dbEntry).use { writeDbStream(it) }
+                    } catch (e: Exception) {
+                        throw BackupArchiveCorruptException(
+                            OmniBackupArchiveVerifier.formatFriendlyArchiveError(e, "database_dump.json", 3, totalEntries),
+                            "database_dump.json", e
+                        )
+                    }
+                }
+                val prefsEntry = findEntry("preferences.json")
+                if ((options.includeSettings || options.includeCredentials) && prefsEntry != null) {
+                    try {
+                        prefsBytes = checkedStream(prefsEntry).use { it.readBytes() }
+                    } catch (e: Exception) {
+                        throw BackupArchiveCorruptException(
+                            OmniBackupArchiveVerifier.formatFriendlyArchiveError(e, "preferences.json", 4, totalEntries),
+                            "preferences.json", e
+                        )
+                    }
+                }
+                for (zEntry in allEntries) {
+                    if (zEntry.isDirectory) continue
+                    val name = normalizeZipEntryName(zEntry.name)
+                    val entryClass = OmniBackupArchiveVerifier.classifyEntry(name)
+                    if (entryClass == BackupEntryClass.CRITICAL) continue
+                    try {
+                        checkedStream(zEntry).use { stageNonCriticalEntry(name, it) }
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        when (entryClass) {
+                            BackupEntryClass.CUSTOM_ARTWORK -> {
+                                skippedCorruptCustomArtworkCount++
+                                AppLogger.w("BackupManager", "Skipped corrupt custom artwork entry=$name")
+                            }
+                            BackupEntryClass.CACHED_ARTWORK -> {
+                                skippedCorruptCachedArtworkCount++
+                                AppLogger.w("BackupManager", "Skipped corrupt cached artwork entry=$name")
+                            }
+                            else -> AppLogger.w("BackupManager", "Skipped corrupt non-critical entry=$name")
+                        }
+                    }
+                }
+            }
+        } else {
+            // Path B: Archive truncated before Central Directory -> sequential ZipInputStream salvage.
+            var parsedManifest: OmniBackupManifest? = null
+            var entryIndex = 0
+            var currentEntryName: String? = null
+            var currentEntryClass = BackupEntryClass.OTHER
+            var truncatedException: Exception? = null
+            try {
+                ZipInputStream(BufferedInputStream(FileInputStream(tempArchiveFile), 64 * 1024)).use { zipIn ->
+                    var entry: ZipEntry? = zipIn.nextEntry
+                    while (entry != null) {
+                        entryIndex++
+                        val name = normalizeZipEntryName(entry.name)
+                        currentEntryName = name
+                        currentEntryClass = OmniBackupArchiveVerifier.classifyEntry(name)
+                        when {
+                            name == "manifest.json" || (manifestBytes == null && name.endsWith("/manifest.json")) -> {
+                                manifestBytes = zipIn.readBytes()
+                                parsedManifest = runCatching {
+                                    json.decodeFromString<OmniBackupManifest>(String(manifestBytes!!, StandardCharsets.UTF_8))
+                                }.getOrNull()
+                            }
+                            name == "database_dump.json" || (tempRestoreDbFile == null && name.endsWith("/database_dump.json")) ->
+                                if (options.includeLibrary || options.includeSubEntries) writeDbStream(zipIn)
+                            name == "preferences.json" || (prefsBytes == null && name.endsWith("/preferences.json")) ->
+                                if (options.includeSettings || options.includeCredentials) prefsBytes = zipIn.readBytes()
+                            name == "tracker_tokens.json" || (tokensBytes == null && name.endsWith("/tracker_tokens.json")) ->
+                                if (options.includeCredentials) {
+                                    tokensBytes = zipIn.readBytes()
+                                    prevalidateRestoredCredentialsImpl(options, tokensBytes, credentialsPassword)
+                                }
+                            !entry.isDirectory -> stageNonCriticalEntry(name, zipIn)
+                        }
+                        zipIn.closeEntry()
+                        currentEntryName = null
+                        entry = zipIn.nextEntry
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is IllegalArgumentException || e is kotlinx.coroutines.CancellationException) throw e
+                truncatedException = e
+            }
+            val needsDb = options.includeLibrary || options.includeSubEntries
+            val hasAllCritical = manifestBytes != null &&
+                (!needsDb || (tempRestoreDbFile != null && restoreDbSha256 != null)) &&
+                (!options.includeSettings || prefsBytes != null || parsedManifest?.includedModules?.includeSettings == false) &&
+                (!options.includeCredentials || tokensBytes != null || parsedManifest?.includedModules?.includeCredentials == false)
+            if (truncatedException != null) {
+                val failedInArtwork = currentEntryClass == BackupEntryClass.CUSTOM_ARTWORK ||
+                    currentEntryClass == BackupEntryClass.CACHED_ARTWORK ||
+                    (currentEntryName == null && hasAllCritical)
+                if (!hasAllCritical || !failedInArtwork) {
+                    throw BackupArchiveCorruptException(
+                        OmniBackupArchiveVerifier.formatFriendlyArchiveError(
+                            throwable = truncatedException,
+                            entryName = currentEntryName,
+                            entryIndex = entryIndex,
+                            estimatedTotalEntries = OmniBackupArchiveVerifier.estimateTotalEntries(parsedManifest)
+                        ),
+                        currentEntryName,
+                        truncatedException
+                    )
+                }
+                val expectedCustom = if (options.includeCustomArtwork) (parsedManifest?.customArtworkCount ?: 0) else 0
+                val expectedCached = if (options.includeCachedCovers) (parsedManifest?.cachedArtworkCount ?: 0) else 0
+                skippedCorruptCustomArtworkCount = (expectedCustom - stagedCustomArtworkCount).coerceAtLeast(
+                    if (currentEntryClass == BackupEntryClass.CUSTOM_ARTWORK) 1 else 0
+                )
+                skippedCorruptCachedArtworkCount = (expectedCached - stagedCachedArtworkCount).coerceAtLeast(
+                    if (currentEntryClass == BackupEntryClass.CACHED_ARTWORK) 1 else 0
+                )
+                AppLogger.w("BackupManager", "Salvaged truncated archive at entry=${currentEntryName.orEmpty()} skippedCustom=$skippedCorruptCustomArtworkCount skippedCached=$skippedCorruptCachedArtworkCount")
+            } else {
+                if (!hasAllCritical) throw BackupArchiveCorruptException("Backup file is truncated before required data could be read. Re-export the backup and try again.", currentEntryName)
+                val expectedCustom = if (options.includeCustomArtwork) (parsedManifest?.customArtworkCount ?: 0) else 0
+                val expectedCached = if (options.includeCachedCovers) (parsedManifest?.cachedArtworkCount ?: 0) else 0
+                skippedCorruptCustomArtworkCount = (expectedCustom - stagedCustomArtworkCount).coerceAtLeast(0)
+                skippedCorruptCachedArtworkCount = (expectedCached - stagedCachedArtworkCount).coerceAtLeast(0)
+                if (skippedCorruptCustomArtworkCount > 0 || skippedCorruptCachedArtworkCount > 0) AppLogger.w("BackupManager", "Salvaged archive missing central directory skippedCustom=$skippedCorruptCustomArtworkCount skippedCached=$skippedCorruptCachedArtworkCount")
+            }
+        }
     } catch (t: Throwable) {
         runCatching { tempRestoreDbFile?.delete() }
         runCatching { stagingDir.deleteRecursively() }
         throw t
+    } finally {
+        runCatching { tempArchiveFile.delete() }
     }
     return RestoreArchiveContents(
         manifestBytes = manifestBytes,
@@ -201,10 +361,11 @@ internal fun OmniBackupManager.restoreReadArchiveImpl(
         epubCoverDir = epubCoverDir,
         audiobookCoverDir = audiobookCoverDir,
         readerNoteImagesDir = readerNoteImagesDir,
-        cacheDir = cacheDir
+        cacheDir = cacheDir,
+        skippedCorruptCustomArtworkCount = skippedCorruptCustomArtworkCount,
+        skippedCorruptCachedArtworkCount = skippedCorruptCachedArtworkCount
     )
 }
-
 internal fun OmniBackupManager.restoreEpubPathKeyImpl(epub: LocalEpubFileEntity): String {
     val rawFolder = epub.readablePath?.substringBeforeLast('/', "")?.takeIf { it.isNotBlank() } ?: epub.folderId
     val decoded = android.net.Uri.decode(rawFolder.replace('\\', '/')).trim().lowercase(Locale.ROOT)
@@ -220,11 +381,9 @@ internal fun OmniBackupManager.restoreEpubPathKeyImpl(epub: LocalEpubFileEntity)
         .joinToString("/")
     return "$relativeFolder/${android.net.Uri.decode(epub.fileName.substringAfterLast('/')).trim().lowercase(Locale.ROOT)}"
 }
-
 internal fun OmniBackupManager.restoreCanReadUriImpl(context: Context, rawUri: String): Boolean = runCatching {
     context.contentResolver.openAssetFileDescriptor(android.net.Uri.parse(rawUri), "r")?.use { true } ?: false
 }.getOrDefault(false)
-
 internal fun OmniBackupManager.restoreResolveReadableEpubInGrantedTreesImpl(
     context: Context,
     source: LocalEpubFileEntity,
@@ -243,9 +402,6 @@ internal fun OmniBackupManager.restoreResolveReadableEpubInGrantedTreesImpl(
     val bareFileName = source.fileName.substringAfterLast('/')
     val normalizedBare = com.omnitrack.app.data.reader.ReaderBackupLineParsers
         .normalizeFileNameKey(bareFileName)
-    // A bare filename is only safe when it is unique on both sides; with
-    // duplicates (e.g. two RI.epub copies) stage as pending:// instead of
-    // binding annotations to whichever copy is readable first.
     val bareCandidates = if (
         normalizedBare.isNotBlank() &&
         normalizedBare !in duplicateTargetFileNames &&
@@ -257,8 +413,6 @@ internal fun OmniBackupManager.restoreResolveReadableEpubInGrantedTreesImpl(
     }
     val permissions = runCatching { context.contentResolver.persistedUriPermissions }.getOrDefault(emptyList())
         .filter { it.isReadPermission && android.provider.DocumentsContract.isTreeUri(it.uri) }
-    // Exact relative paths in every granted tree win over a bare filename
-    // at the root of an earlier tree.
     for (candidates in listOf(exactCandidates.toList(), bareCandidates)) {
         for (rawPath in candidates) {
             for (permission in permissions) {
@@ -300,8 +454,6 @@ internal fun OmniBackupManager.restoreMappedReaderUriImpl(
         ?: android.net.Uri.decode(uri).substringAfterLast('/').substringAfterLast(':')
     val pendingKey = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(fileName)
     if (pendingKey.isNotBlank()) return "pending://$pendingKey"
-    // Never leave rows under a dead cross-install URI: a pending key at
-    // least stays visible/countable and claimable if the book appears.
     AppLogger.w("BackupManager", "Reader data staged under fallback pending key for unmapped uri=$uri")
     return "pending://unmatched-${uri.hashCode().toUInt().toString(16)}"
 }
@@ -424,10 +576,6 @@ internal suspend fun OmniBackupManager.restorePendingRelinkImpl(
     if (pendingRelinks.isNotEmpty()) {
         AppLogger.i("BackupManager", "Saved ${pendingRelinks.size} pending EPUB relink(s) for next folder sync")
     }
-    // Attach reader data staged as pending:// during the merge to scanned
-    // books immediately (filename/title/stem), instead of waiting for a
-    // rescan, reader open, or the next app-start heal pass. Ambiguous
-    // duplicate matches stay staged until the right copy is opened.
     runCatching {
         MediaRepository(
             mediaDao = database.mediaDao(),

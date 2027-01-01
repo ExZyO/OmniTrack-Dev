@@ -147,5 +147,10 @@ data class RestoreResult(
     val comicIssueCount: Int = 0,
     val restoredSettings: Boolean = false,
     val restoredCredentials: Boolean = false,
-    val restoredArtworkCount: Int = 0
-)
+    val restoredArtworkCount: Int = 0,
+    val skippedCorruptCustomArtworkCount: Int = 0,
+    val skippedCorruptCachedArtworkCount: Int = 0
+) {
+    val totalSkippedCorruptArtworkCount: Int
+        get() = skippedCorruptCustomArtworkCount + skippedCorruptCachedArtworkCount
+}

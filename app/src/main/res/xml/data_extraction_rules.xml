@@ -8,6 +8,7 @@
         <exclude domain="sharedpref" path="omnitrack_modal_tts_secure_prefs.xml" />
         <exclude domain="sharedpref" path="omnitrack_fish_api_prefs.xml" />
         <exclude domain="sharedpref" path="omnitrack_fish_api_secure_prefs.xml" />
+        <exclude domain="file" path="tts_pinned" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="datastore/omnitrack_settings.preferences_pb" />
@@ -17,5 +18,6 @@
         <exclude domain="sharedpref" path="omnitrack_modal_tts_secure_prefs.xml" />
         <exclude domain="sharedpref" path="omnitrack_fish_api_prefs.xml" />
         <exclude domain="sharedpref" path="omnitrack_fish_api_secure_prefs.xml" />
+        <exclude domain="file" path="tts_pinned" />
     </device-transfer>
 </data-extraction-rules>

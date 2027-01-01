@@ -527,4 +527,107 @@ class OmniBackupRestoreIntegrationTest {
         assertTrue("Expected empty valid REPLACE backup to succeed, got: ${res.errorMessage}", res.success)
         assertEquals(0, db.mediaDao().getAllMediaOnce().size)
     }
+
+    private fun buildBackupZipWithArtwork(
+        dumpJson: String,
+        cachedArtwork: List<Pair<String, ByteArray>>
+    ): ByteArray {
+        val dumpBytes = dumpJson.toByteArray(StandardCharsets.UTF_8)
+        val parsed = json.decodeFromString<OmniDatabaseDump>(dumpJson)
+        val manifest = OmniBackupManifest(
+            version = 2,
+            appVersion = "1.2.4",
+            versionCode = 650,
+            device = "Robolectric",
+            mediaCount = parsed.mediaItems.size,
+            categoryCount = parsed.categories.size,
+            libraryGroupCount = parsed.libraryGroups.size,
+            databaseChecksumSha256 = sha256(dumpBytes),
+            cachedArtworkCount = cachedArtwork.size,
+            includedModules = BackupModuleOptions(
+                includeLibrary = true,
+                includeSubEntries = true,
+                includeSettings = false,
+                includeCredentials = false,
+                includeCustomArtwork = false,
+                includeCachedCovers = true
+            )
+        )
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zos ->
+            zos.putNextEntry(ZipEntry("manifest.json"))
+            zos.write(json.encodeToString(manifest).toByteArray(StandardCharsets.UTF_8))
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("database_dump.json"))
+            zos.write(dumpBytes)
+            zos.closeEntry()
+            for ((name, bytes) in cachedArtwork) {
+                zos.putNextEntry(ZipEntry("artwork/cache/$name"))
+                zos.write(bytes)
+                zos.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun restoreBackup_salvagesDbWhenTruncatedMidArtwork() = runBlocking {
+        val fullZip = buildBackupZipWithArtwork(
+            dumpJson = json.encodeToString(sampleFullDump()),
+            cachedArtwork = listOf(
+                "ok.jpg" to ByteArray(4096) { 0x11 },
+                "cut.jpg" to kotlin.random.Random(7).nextBytes(16_384)
+            )
+        )
+        val truncated = fullZip.copyOf(fullZip.size - 1500)
+        val opts = BackupModuleOptions(
+            includeLibrary = true, includeSubEntries = true, includeSettings = false,
+            includeCredentials = false, includeCustomArtwork = false, includeCachedCovers = true
+        )
+        val res = OmniBackupManager.restoreBackup(context, db, coverCache, ByteArrayInputStream(truncated), opts, BackupRestoreMode.REPLACE)
+        assertTrue("Expected salvage restore to succeed, got: ${res.errorMessage}", res.success)
+        assertEquals(2, db.mediaDao().getAllMediaOnce().size)
+        assertTrue("Expected at least 1 skipped cached artwork", res.skippedCorruptCachedArtworkCount >= 1)
+    }
+
+    @Test
+    fun restoreBackup_abortsWithFriendlyErrorWhenTruncatedMidDatabaseDump() = runBlocking {
+        db.mediaDao().insertMedia(
+            MediaItemEntity(id = 9L, title = "Existing Survivor", coverUrl = "", mediaType = MediaType.BOOK, status = TrackingStatus.IN_PROGRESS)
+        )
+        val fullZip = buildBackupZip(json.encodeToString(sampleFullDump()))
+        val truncated = fullZip.copyOf(fullZip.size / 2)
+        val opts = BackupModuleOptions(includeLibrary = true, includeSubEntries = true, includeSettings = false, includeCredentials = false, includeCustomArtwork = false)
+        val res = OmniBackupManager.restoreBackup(context, db, coverCache, ByteArrayInputStream(truncated), opts, BackupRestoreMode.REPLACE)
+        assertFalse("Truncated database_dump.json must abort", res.success)
+        assertNotNull(res.errorMessage)
+        assertTrue("Error should name database_dump.json: ${res.errorMessage}", res.errorMessage!!.contains("database_dump.json"))
+        assertFalse("Must not leak raw ZLIB message", res.errorMessage!!.contains("ZLIB", ignoreCase = true))
+        assertEquals("Existing DB must remain untouched", 1, db.mediaDao().getAllMediaOnce().size)
+        assertEquals("Existing Survivor", db.mediaDao().getAllMediaOnce().single().title)
+    }
+
+    @Test
+    fun restoreBackup_skipsCrcCorruptArtworkAndRestoresRest() = runBlocking {
+        val payload = kotlin.random.Random(11).nextBytes(4096)
+        val zip = buildBackupZipWithArtwork(
+            dumpJson = json.encodeToString(sampleFullDump()),
+            cachedArtwork = listOf("bad_crc.jpg" to payload)
+        )
+        val marker = "artwork/cache/bad_crc.jpg".toByteArray(StandardCharsets.UTF_8)
+        var pos = -1
+        for (i in 0..(zip.size - marker.size)) {
+            if ((marker.indices).all { zip[i + it] == marker[it] }) { pos = i + marker.size + 40; break }
+        }
+        assertTrue(pos in zip.indices)
+        zip[pos] = (zip[pos].toInt() xor 0xFF).toByte()
+        val opts = BackupModuleOptions(
+            includeLibrary = true, includeSubEntries = true, includeSettings = false,
+            includeCredentials = false, includeCustomArtwork = false, includeCachedCovers = true
+        )
+        val res = OmniBackupManager.restoreBackup(context, db, coverCache, ByteArrayInputStream(zip), opts, BackupRestoreMode.REPLACE)
+        assertTrue("CRC-corrupt artwork should be skipped, got: ${res.errorMessage}", res.success)
+        assertEquals(2, db.mediaDao().getAllMediaOnce().size)
+        assertEquals(1, res.skippedCorruptCachedArtworkCount)
+    }
 }

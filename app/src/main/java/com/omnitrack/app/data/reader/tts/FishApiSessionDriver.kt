@@ -1,38 +1,22 @@
 package com.omnitrack.app.data.reader.tts
 
 import android.content.Context
-import android.os.Build
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.CompiledReplaceRule
 import com.omnitrack.app.data.reader.EpubBlock
 import com.omnitrack.app.util.AppLogger
-import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 
-/**
- * Orchestrates Fish Audio hosted API playback with strict spend-safety guards:
- * - Confirmation check verifies start chunk + full initial lookahead range (`LOOKAHEAD_CHUNKS`).
- * - Setup-generation guard (`activePlayGen` + `sessionStateLock`): Stop or a newer start during
- *   IO config loading/planning never mutates session state or starts timeline/prefetch/audio.
- * - Failed prefetch errors are remembered per cache key for the session; reaching a failed chunk
- *   surfaces fallback actions immediately without auto-retrying POST until explicit Play.
- * - Play-head-first fetch + bounded rolling lookahead (4 chunks ahead, max 2 concurrent).
- * - API 26–28 automatically resolves Opus to MP3.
- */
 internal class FishApiSessionDriver(
     appContext: Context,
     private val scope: CoroutineScope,
@@ -46,15 +30,15 @@ internal class FishApiSessionDriver(
 ) {
     private val configStore = FishApiConfigStore(appContext)
     private val cacheManager by lazy { TtsCacheManager.getInstance(appContext) }
-    private val diskCache: TtsFishApiDiskCache get() = cacheManager.fishApiCache
+    private val chunkFetcher by lazy { FishApiChunkFetcher.getInstance(appContext) }
     private val activeOwnerId = "fish_${System.identityHashCode(this)}"
 
     private val memoryBuffer = FishChunkMemoryBuffer(maxChunks = MAX_MEMORY_CHUNKS)
-    private val inFlightChunks = SingleFlightMap<String, FishCachedChunk>()
     private val durationsByKey = ConcurrentHashMap<String, Long>()
     // Remembers failed lookahead chunk keys for this session so playback never auto-retries paid POST.
     private val failedChunkErrors = ConcurrentHashMap<String, FishApiException>()
-    private val concurrencySemaphore = Semaphore(MAX_CONCURRENT_REQUESTS)
+    // Session-local lookahead waiter jobs; cancelling them drops only this session's waiters.
+    private val lookaheadWaiters = ConcurrentHashMap<String, Job>()
     private val prefetchHaltedOnError = AtomicBoolean(false)
 
     private val sessionStateLock = Any()
@@ -71,12 +55,9 @@ internal class FishApiSessionDriver(
 
     private val cacheDeletionListener = TtsCacheDeletionListener { provider, deletedKeys ->
         if (provider != TtsCacheProvider.FISH_API) return@TtsCacheDeletionListener
-        // Purge regardless of current chapter; active-session keys are blocked
-        // from deletion, so cancelling matching in-flight fetches only stops a
-        // completing fetch from re-caching a just-deleted key.
         memoryBuffer.clear()
-        inFlightChunks.cancelKeys(deletedKeys)
         deletedKeys.forEach { k ->
+            lookaheadWaiters.remove(k)?.cancel()
             durationsByKey.remove(k)
             failedChunkErrors.remove(k)
         }
@@ -110,12 +91,12 @@ internal class FishApiSessionDriver(
             elapsedTickerJob = null
             prefetchJob?.cancel()
             prefetchJob = null
+            cancelSessionLookaheadWaiters()
             playbackJob?.cancel()
             playbackJob = null
             timelineJob?.cancel()
             timelineJob = null
             if (clearMemory) {
-                inFlightChunks.cancelAndClear()
                 memoryBuffer.clear()
                 durationsByKey.clear()
                 failedChunkErrors.clear()
@@ -126,17 +107,18 @@ internal class FishApiSessionDriver(
         }
     }
 
+    private fun cancelSessionLookaheadWaiters() {
+        val snapshot = lookaheadWaiters.values.toList()
+        lookaheadWaiters.clear()
+        snapshot.forEach { it.cancel() }
+    }
+
     fun applyLiveSpeedPitch(settings: ReaderThemeSettings) {
         val speed = (settings.ttsSpeed.coerceIn(5, 35) / 10f).coerceIn(0.5f, 2.5f)
         val pitch = (0.5f + (settings.ttsPitch.coerceIn(0, 20) / 20f)).coerceIn(0.5f, 1.5f)
         pcmPlayer.setPlaybackSpeedPitch(speed, pitch)
     }
 
-    /**
-     * True ONLY when the start chunk AND its full initial lookahead range (or until chapter end)
-     * are already cached in RAM/disk, so starting playback triggers zero Fish API calls.
-     * Call on Dispatchers.IO.
-     */
     fun isInitialRangeCached(
         blocks: List<EpubBlock>,
         startBlockIndex: Int,
@@ -145,7 +127,7 @@ internal class FishApiSessionDriver(
         ttsFilters: List<CompiledReplaceRule>
     ): Boolean {
         val serverConfig = configStore.load()
-        val params = buildParamsOrNull(settings) ?: return false
+        val params = FishApiChunkFetcher.buildParamsOrNull(settings) ?: return false
         if (validateRuntimeConfig(serverConfig, params) != null) return false
         val segments = ReaderTtsSegmenter.buildSegments(
             blocks,
@@ -158,10 +140,6 @@ internal class FishApiSessionDriver(
         return isPlannedRangeCachedLockedFree(segments, startSegIdx, params)
     }
 
-    /**
-     * Same start + initial lookahead range check for active-session voice/model/tuning/divide-mode
-     * and paid next-chapter transitions. Call on Dispatchers.IO.
-     */
     fun isSegmentRangeCachedForCurrentPlan(
         segments: List<TtsSegment>,
         segmentIndex: Int,
@@ -169,7 +147,7 @@ internal class FishApiSessionDriver(
     ): Boolean {
         if (segments.isEmpty()) return true
         val serverConfig = configStore.load()
-        val params = buildParamsOrNull(settings) ?: return false
+        val params = FishApiChunkFetcher.buildParamsOrNull(settings) ?: return false
         if (validateRuntimeConfig(serverConfig, params) != null) return false
         return isPlannedRangeCachedLockedFree(segments, segmentIndex, params)
     }
@@ -186,7 +164,7 @@ internal class FishApiSessionDriver(
         for (idx in range) {
             val chunk = planned[idx]
             val key = TtsFishApiDiskCache.buildChunkCacheKey(params, listOf(chunk.text))
-            val hit = memoryBuffer.get(key) != null || diskCache.peekMeta(key, params.format) != null
+            val hit = memoryBuffer.get(key) != null || chunkFetcher.peekDiskMeta(key, params.format) != null
             if (!hit) return false
         }
         return true
@@ -230,7 +208,7 @@ internal class FishApiSessionDriver(
                 val serverConfig = configStore.load()
                 if (!isGenCurrent(playGen, currentPlayGen)) return@launch
 
-                val params = buildParamsOrNull(settings)
+                val params = FishApiChunkFetcher.buildParamsOrNull(settings)
                     ?: throw FishApiException("Unsupported Fish Audio model selected. Choose a model in Fish API settings.")
                 validateRuntimeConfig(serverConfig, params)?.let { throw FishApiException(it) }
 
@@ -267,7 +245,7 @@ internal class FishApiSessionDriver(
                         sessionChanged = memoryBuffer.syncSessionFingerprint(sessionFingerprint) ||
                             sessionFingerprint != activeSessionFingerprint
                         if (sessionChanged) {
-                            inFlightChunks.cancelAndClear()
+                            cancelSessionLookaheadWaiters()
                             durationsByKey.clear()
                             failedChunkErrors.clear()
                             activeSessionFingerprint = sessionFingerprint
@@ -277,7 +255,6 @@ internal class FishApiSessionDriver(
                             failedChunkErrors.clear()
                         }
                         currentPlanCursor = startPlanIdx
-                        // Protect whole session (lookahead/prefetch/in-flight too).
                         TtsActivePlaybackRegistry.setActiveKeys(activeOwnerId, TtsCacheProvider.FISH_API, chunkCacheKeys)
                         timelineJob = launchTimelineTracker(segments, playGen, currentPlayGen)
                         true
@@ -285,20 +262,20 @@ internal class FishApiSessionDriver(
                 }
                 if (!committed) return@launch
 
-                // 4. If user seeked to an uncached chunk not already in flight, cancel unrelated prefetch calls.
+                // 4. If user seeked to an uncached chunk not already in flight, drop unrelated lookahead waiters.
                 var planCursor = startPlanIdx
                 if (!sessionChanged) {
                     val startKey = chunkCacheKeys[planCursor]
                     val startReadyOrInFlight = memoryBuffer.get(startKey) != null ||
-                        inFlightChunks.containsKey(startKey) ||
-                        diskCache.peekMeta(startKey, params.format) != null
+                        chunkFetcher.isInFlight(startKey) ||
+                        chunkFetcher.peekDiskMeta(startKey, params.format) != null
                     if (!startReadyOrInFlight) {
                         synchronized(sessionStateLock) {
                             if (!isGenCurrent(playGen, currentPlayGen)) return@launch
                             prefetchJob?.cancel()
                             prefetchJob = null
+                            cancelSessionLookaheadWaiters()
                         }
-                        inFlightChunks.cancelAndClear()
                     }
                 }
 
@@ -311,9 +288,8 @@ internal class FishApiSessionDriver(
                     val generationAllowed = generationConfirmed || params.model.isFreeTier
                     if (!generationAllowed &&
                         memoryBuffer.get(cacheKey) == null &&
-                        diskCache.peekMeta(cacheKey, params.format) == null
+                        chunkFetcher.peekDiskMeta(cacheKey, params.format) == null
                     ) {
-                        // Paid gate: cached range may play, but first uncached chunk needs explicit Play.
                         val tail = lastQueuedEntry
                         if (tail != null) {
                             while (isActive && isGenCurrent(playGen, currentPlayGen)) {
@@ -350,13 +326,15 @@ internal class FishApiSessionDriver(
 
                     // Start bounded rolling lookahead ONLY after play-head chunk succeeds,
                     // and only when generation is confirmed or the model is free.
-                    if (generationConfirmed || params.model.isFreeTier) ensureLookaheadPrefetchRunning(
-                        apiKey = serverConfig.apiKey,
-                        params = params,
-                        sessionFingerprint = sessionFingerprint,
-                        playGen = playGen,
-                        currentPlayGen = currentPlayGen
-                    )
+                    if (generationConfirmed || params.model.isFreeTier) {
+                        ensureLookaheadPrefetchRunning(
+                            apiKey = serverConfig.apiKey,
+                            params = params,
+                            sessionFingerprint = sessionFingerprint,
+                            playGen = playGen,
+                            currentPlayGen = currentPlayGen
+                        )
+                    }
 
                     val decoded = PcmAudioPipeline.decodeAudioToPcm(cachedChunk.audioBytes, cachedChunk.format)
                         ?: throw FishApiException(
@@ -375,9 +353,6 @@ internal class FishApiSessionDriver(
                         channelCount = decoded.channelCount,
                         segmentCharWeights = plannedItem.segmentCharWeights
                     )
-                    // Seek/skip inside a merged chunk: queue only from the target
-                    // sentence onset, not from the chunk start (which replayed
-                    // sentences the user had already passed).
                     val targetPos = if (planCursor == startPlanIdx) {
                         plannedItem.segmentIndices.indexOf(startSegmentIndex).coerceAtLeast(0)
                     } else 0
@@ -493,8 +468,8 @@ internal class FishApiSessionDriver(
                 synchronized(sessionStateLock) {
                     prefetchJob?.cancel()
                     prefetchJob = null
+                    cancelSessionLookaheadWaiters()
                 }
-                inFlightChunks.cancelAndClear()
                 val msg = (err as? FishApiException)?.userMessage
                     ?: "Fish Audio generation failed. Tap Play to try again or switch engine."
                 AppLogger.w("FishApiTTS", "Playback error: ${err.javaClass.simpleName}: $msg")
@@ -581,8 +556,6 @@ internal class FishApiSessionDriver(
         currentPlayGen: () -> Int,
         showUiProgress: Boolean
     ): FishCachedChunk {
-        // Spend-safety: if lookahead already failed this exact chunk, surface the remembered error
-        // immediately instead of auto-retrying a paid POST. Only explicit Play clears failedChunkErrors.
         failedChunkErrors[cacheKey]?.let { priorErr ->
             throw priorErr
         }
@@ -590,22 +563,16 @@ internal class FishApiSessionDriver(
             durationsByKey[cacheKey] = hit.durationMs
             return hit
         }
-        diskCache.get(cacheKey, params.format)?.let { hit ->
+        chunkFetcher.readDiskChunk(
+            cacheKey = cacheKey,
+            params = params,
+            playbackContext = currentPlaybackContext,
+            voiceDisplay = currentVoiceDisplay,
+            partIndex = planItem.planIndex,
+            totalParts = plannedChunks.size
+        )?.let { hit ->
             AppLogger.d("FishApiTTS", "Chunk #${planItem.planIndex} DISK HIT (${hit.audioBytes.size}B, ${hit.durationMs}ms)")
             durationsByKey[cacheKey] = hit.durationMs
-            cacheManager.index.recordRead(
-                provider = TtsCacheProvider.FISH_API,
-                cacheKey = cacheKey,
-                playbackContext = currentPlaybackContext,
-                voice = currentVoiceDisplay,
-                model = params.model.id,
-                settingsFingerprint = fishSettingsFingerprint(params),
-                settingsSummary = fishSettingsSummary(params),
-                bytes = hit.audioBytes.size.toLong(),
-                durationMs = hit.durationMs,
-                partIndex = planItem.planIndex,
-                totalParts = plannedChunks.size
-            )
             if (activeSessionFingerprint == sessionFingerprint) {
                 memoryBuffer.put(cacheKey, planItem.planIndex, hit, currentPlanCursor)
             }
@@ -615,7 +582,23 @@ internal class FishApiSessionDriver(
             startElapsedBufferingTicker(params.model, playGen, currentPlayGen)
         }
         return try {
-            fetchChunkSingleFlight(planItem, cacheKey, apiKey, params, sessionFingerprint).await()
+            val loaded = chunkFetcher.fetchOrLoadChunk(
+                cacheKey = cacheKey,
+                text = planItem.text,
+                apiKey = apiKey,
+                params = params,
+                playbackContext = currentPlaybackContext,
+                voiceDisplay = currentVoiceDisplay,
+                partIndex = planItem.planIndex,
+                totalParts = plannedChunks.size,
+                priority = FishFetchPriority.LIVE_PLAYHEAD,
+                pinOnWrite = false
+            )
+            durationsByKey[cacheKey] = loaded.durationMs
+            if (activeSessionFingerprint == sessionFingerprint) {
+                memoryBuffer.put(cacheKey, planItem.planIndex, loaded, currentPlanCursor)
+            }
+            loaded
         } catch (ce: CancellationException) {
             throw ce
         } catch (err: Throwable) {
@@ -635,11 +618,6 @@ internal class FishApiSessionDriver(
         }
     }
 
-    /**
-     * Bounded rolling lookahead (4 chunks ahead, max 2 concurrent requests).
-     * Halts immediately on any error and records the failed chunk key so playback
-     * will not blindly re-POST when reaching it.
-     */
     private fun ensureLookaheadPrefetchRunning(
         apiKey: String,
         params: FishRequestParams,
@@ -658,6 +636,7 @@ internal class FishApiSessionDriver(
                 ) {
                     val baseIdx = currentPlanCursor
                     val range = FishApiChunkPlanner.initialPrefetchRange(baseIdx, plannedChunks.size, LOOKAHEAD_CHUNKS)
+                    val targetConcurrency = chunkFetcher.currentConcurrencyLimit()
                     var launchedAny = false
 
                     for (idx in (baseIdx + 1)..range.last) {
@@ -672,20 +651,35 @@ internal class FishApiSessionDriver(
                             return@launch
                         }
                         if (memoryBuffer.get(key) != null) continue
-                        val diskMeta = diskCache.peekMeta(key, params.format)
+                        val diskMeta = chunkFetcher.peekDiskMeta(key, params.format)
                         if (diskMeta != null) {
                             durationsByKey[key] = diskMeta.durationMs
                             updateBufferedTelemetry(currentPlanCursor)
                             continue
                         }
-                        if (inFlightChunks.containsKey(key)) continue
-                        if (inFlightChunks.size() >= MAX_CONCURRENT_REQUESTS) break
+                        if (lookaheadWaiters.containsKey(key) || chunkFetcher.isInFlight(key)) continue
+                        if (lookaheadWaiters.size >= targetConcurrency) break
 
                         launchedAny = true
-                        val deferred = fetchChunkSingleFlight(item, key, apiKey, params, sessionFingerprint)
-                        launch {
+                        val waiterJob = launch(start = CoroutineStart.LAZY) {
+                            val self = coroutineContext[Job]
                             try {
-                                deferred.await()
+                                val fetched = chunkFetcher.fetchOrLoadChunk(
+                                    cacheKey = key,
+                                    text = item.text,
+                                    apiKey = apiKey,
+                                    params = params,
+                                    playbackContext = currentPlaybackContext,
+                                    voiceDisplay = currentVoiceDisplay,
+                                    partIndex = item.planIndex,
+                                    totalParts = plannedChunks.size,
+                                    priority = FishFetchPriority.LIVE_LOOKAHEAD,
+                                    pinOnWrite = false
+                                )
+                                durationsByKey[key] = fetched.durationMs
+                                if (activeSessionFingerprint == sessionFingerprint) {
+                                    memoryBuffer.put(key, item.planIndex, fetched, currentPlanCursor)
+                                }
                                 updateBufferedTelemetry(currentPlanCursor)
                             } catch (ce: CancellationException) {
                                 throw ce
@@ -700,94 +694,17 @@ internal class FishApiSessionDriver(
                                 }
                                 prefetchHaltedOnError.set(true)
                                 AppLogger.w("FishApiTTS", "Lookahead halted at chunk #$idx: ${fishErr.userMessage}")
+                            } finally {
+                                if (self != null) lookaheadWaiters.remove(key, self)
                             }
                         }
+                        lookaheadWaiters[key] = waiterJob
+                        waiterJob.start()
                     }
                     delay(if (launchedAny) 150L else 350L)
                 }
             }
         }
-    }
-
-    private fun fetchChunkSingleFlight(
-        planItem: FishPlannedChunk,
-        cacheKey: String,
-        apiKey: String,
-        params: FishRequestParams,
-        sessionFingerprint: String
-    ): Deferred<FishCachedChunk> {
-        memoryBuffer.get(cacheKey)?.let { return CompletableDeferred(it) }
-        return inFlightChunks.getOrStart(cacheKey, scope) {
-            concurrencySemaphore.withPermit {
-                diskCache.get(cacheKey, params.format)?.let { hit ->
-                    durationsByKey[cacheKey] = hit.durationMs
-                    if (activeSessionFingerprint == sessionFingerprint) {
-                        memoryBuffer.put(cacheKey, planItem.planIndex, hit, currentPlanCursor)
-                    }
-                    return@withPermit hit
-                }
-                val audioBytes = FishApiClient.synthesizeChunk(
-                    apiKey = apiKey,
-                    text = planItem.text,
-                    params = params
-                )
-                val decoded = PcmAudioPipeline.decodeAudioToPcm(audioBytes, params.format)
-                    ?: throw FishApiException(
-                        if (params.format == "opus") {
-                            "Could not decode Opus audio on this device. Switch format to MP3 in Fish API settings or switch engine."
-                        } else {
-                            "Could not decode Fish Audio response."
-                        }
-                    )
-                val durationMs = FishApiProtocol.computePcmDurationMs(
-                    sampleCount = decoded.samples.size,
-                    sampleRate = decoded.sampleRate,
-                    channelCount = decoded.channelCount
-                )
-                if (durationMs <= 0L) {
-                    throw FishApiException("Fish Audio returned empty audio duration.")
-                }
-                val entry = FishCachedChunk(
-                    format = params.format,
-                    durationMs = durationMs,
-                    audioBytes = audioBytes
-                )
-                val writtenBytes = diskCache.put(cacheKey, entry)
-                cacheManager.index.recordWrite(
-                    provider = TtsCacheProvider.FISH_API,
-                    cacheKey = cacheKey,
-                    playbackContext = currentPlaybackContext,
-                    voice = currentVoiceDisplay,
-                    model = params.model.id,
-                    settingsFingerprint = fishSettingsFingerprint(params),
-                    settingsSummary = fishSettingsSummary(params),
-                    bytes = writtenBytes.takeIf { it > 0L } ?: audioBytes.size.toLong(),
-                    durationMs = durationMs,
-                    partIndex = planItem.planIndex,
-                    totalParts = plannedChunks.size
-                )
-                durationsByKey[cacheKey] = durationMs
-                if (activeSessionFingerprint == sessionFingerprint) {
-                    memoryBuffer.put(cacheKey, planItem.planIndex, entry, currentPlanCursor)
-                }
-                entry
-            }
-        }
-    }
-
-    private fun fishSettingsFingerprint(params: FishRequestParams): String =
-        listOf(
-            params.format, params.effectiveBitrate.toString(), params.effectiveLatency,
-            params.effectiveTemperatureKey, params.effectiveTopPKey, params.effectiveChunkLengthKey,
-            params.normalize.toString(), params.language, params.maxNewTokens.toString(),
-            params.repetitionPenalty.toString(), params.minChunkLength.toString(),
-            params.conditionOnPreviousChunks.toString(), params.earlyStopThreshold.toString()
-        ).joinToString("|")
-
-    private fun fishSettingsSummary(params: FishRequestParams): String {
-        val br = if (params.format == "mp3") "${params.effectiveBitrate}k"
-        else if (params.effectiveBitrate > 0) "${params.effectiveBitrate / 1000}k" else "auto"
-        return "${params.format.uppercase()} $br"
     }
 
     private fun startElapsedBufferingTicker(
@@ -843,32 +760,6 @@ internal class FishApiSessionDriver(
         }
     }
 
-    private fun buildParamsOrNull(settings: ReaderThemeSettings): FishRequestParams? {
-        val model = FishApiModelOption.fromIdOrNull(settings.ttsFishApiModel) ?: return null
-        val effectiveFormat = FishApiProtocol.resolveEffectiveFormat(
-            settings.ttsFishApiFormat,
-            Build.VERSION.SDK_INT
-        )
-        return FishRequestParams(
-            model = model,
-            referenceId = settings.ttsFishApiVoiceId.trim(),
-            format = effectiveFormat,
-            opusBitrate = FishApiProtocol.normalizeOpusBitrate(settings.ttsFishApiOpusBitrate),
-            mp3Bitrate = FishApiProtocol.normalizeMp3Bitrate(settings.ttsFishApiMp3Bitrate),
-            temperature = settings.ttsFishApiTemperature.coerceIn(0f, 1f),
-            topP = settings.ttsFishApiTopP.coerceIn(0f, 1f),
-            chunkLength = settings.ttsFishApiChunkLength.coerceIn(100, 300),
-            normalize = settings.ttsFishApiNormalize,
-            language = FishApiProtocol.normalizeLanguage(settings.ttsFishApiLanguage),
-            latency = FishApiProtocol.normalizeLatency(settings.ttsFishApiLatency),
-            maxNewTokens = settings.ttsFishApiMaxNewTokens.coerceIn(128, 2048),
-            repetitionPenalty = settings.ttsFishApiRepetitionPenalty.coerceIn(0.5f, 2.0f),
-            minChunkLength = settings.ttsFishApiMinChunkLength.coerceIn(0, 100),
-            conditionOnPreviousChunks = settings.ttsFishApiConditionOnPreviousChunks,
-            earlyStopThreshold = settings.ttsFishApiEarlyStopThreshold.coerceIn(0f, 1f)
-        )
-    }
-
     private fun buildSessionFingerprint(params: FishRequestParams, keys: List<String>): String {
         return buildString {
             append(params.model.id).append('|')
@@ -896,7 +787,6 @@ internal class FishApiSessionDriver(
     }
 
     companion object {
-        const val MAX_CONCURRENT_REQUESTS = 2
         const val LOOKAHEAD_CHUNKS = 4
         const val MAX_MEMORY_CHUNKS = 8
     }

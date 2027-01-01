@@ -113,9 +113,6 @@ fun interface TtsCacheDeletionListener {
     fun onCacheKeysDeleted(provider: TtsCacheProvider, deletedCacheKeys: Set<String>)
 }
 
-/**
- * Pure JVM-testable grouping, filtering, sorting, and formatting helpers for TTS Cache Manager.
- */
 object TtsCacheSnapshotBuilder {
 
     fun build(
@@ -323,14 +320,16 @@ object TtsCacheSnapshotBuilder {
 }
 
 /**
- * Shared coordinator owning the single live `TtsCacheMetadataIndex` and the three provider disk
- * caches (`modalCache`, `fishApiCache`, `edgeCache`) for a given cache root directory.
+ * Shared coordinator owning [TtsCacheMetadataIndex] and all three two-tier provider disk caches.
  *
- * Enforces strict one-way locking (never calls a disk cache while holding the index lock) so
- * deletions, pins, and LRU evictions are deadlock-free and immediately sync with live drivers.
+ * - Ephemeral audio lives under [cacheRootDir] (`cacheDir/<provider>/`).
+ * - Pinned audio lives under [pinnedRootDir] (`filesDir/tts_pinned/<provider>/`) when configured,
+ *   migrating pre-existing pinned entries on first load/reconcile without losing data on failure.
+ * - Strict one-way locking: disk cache methods are never called while holding `index.lock`.
  */
 class TtsCacheManager internal constructor(
     cacheRootDir: File,
+    private val pinnedRootDir: File? = null,
     private val activeKeyChecker: (TtsCacheProvider, String) -> Boolean = TtsActivePlaybackRegistry::isKeyActive,
     private val activeIdsProvider: () -> Set<String> = TtsActivePlaybackRegistry::activeEntryIdsSnapshot,
     modalMaxBytes: Long = TtsModalDiskCache.DEFAULT_MAX_BYTES,
@@ -340,6 +339,7 @@ class TtsCacheManager internal constructor(
 ) {
     val index = TtsCacheMetadataIndex(
         cacheRootDir = cacheRootDir,
+        pinnedRootDir = pinnedRootDir,
         activeKeyChecker = activeKeyChecker,
         clockMs = clockMs
     )
@@ -347,6 +347,8 @@ class TtsCacheManager internal constructor(
     val modalCache = TtsModalDiskCache(
         cacheDir = File(cacheRootDir, TtsCacheProvider.MODAL.dirName),
         maxBytes = modalMaxBytes,
+        pinnedDir = pinnedRootDir?.let { File(it, TtsCacheProvider.MODAL.dirName) },
+        isPinnedKey = { key -> index.isPinned(TtsCacheProvider.MODAL, key) },
         isProtectedKey = { key -> index.isProtectedFromEviction(TtsCacheProvider.MODAL, key) },
         onEntryEvicted = { key -> index.removeEvicted(TtsCacheProvider.MODAL, key) }
     )
@@ -354,6 +356,8 @@ class TtsCacheManager internal constructor(
     val fishApiCache = TtsFishApiDiskCache(
         cacheDir = File(cacheRootDir, TtsCacheProvider.FISH_API.dirName),
         maxBytes = fishMaxBytes,
+        pinnedDir = pinnedRootDir?.let { File(it, TtsCacheProvider.FISH_API.dirName) },
+        isPinnedKey = { key -> index.isPinned(TtsCacheProvider.FISH_API, key) },
         isProtectedKey = { key -> index.isProtectedFromEviction(TtsCacheProvider.FISH_API, key) },
         onEntryEvicted = { key -> index.removeEvicted(TtsCacheProvider.FISH_API, key) }
     )
@@ -361,6 +365,8 @@ class TtsCacheManager internal constructor(
     val edgeCache = TtsEdgeDiskCache(
         cacheDir = File(cacheRootDir, TtsCacheProvider.EDGE.dirName),
         maxBytes = edgeMaxBytes,
+        pinnedDir = pinnedRootDir?.let { File(it, TtsCacheProvider.EDGE.dirName) },
+        isPinnedKey = { key -> index.isPinned(TtsCacheProvider.EDGE, key) },
         isProtectedKey = { key -> index.isProtectedFromEviction(TtsCacheProvider.EDGE, key) },
         onEntryEvicted = { key -> index.removeEvicted(TtsCacheProvider.EDGE, key) }
     )
@@ -375,13 +381,12 @@ class TtsCacheManager internal constructor(
         deletionListeners.remove(listener)
     }
 
-    /** Reconciles disk files vs metadata index on caller's IO thread and builds a UI snapshot. */
     fun loadSnapshot(
         filterProvider: TtsCacheProvider? = null,
         searchQuery: String = "",
         sortMode: TtsCacheSortMode = TtsCacheSortMode.LAST_USED
     ): TtsCacheSnapshot {
-        val reconciled = index.reconcile()
+        val reconciled = reconcileAndMigratePinned()
         return TtsCacheSnapshotBuilder.build(
             records = reconciled,
             activeEntryIds = activeIdsProvider(),
@@ -391,15 +396,66 @@ class TtsCacheManager internal constructor(
         )
     }
 
-    fun setPinned(entryIds: Collection<String>, pinned: Boolean): Int {
-        return index.setPinned(entryIds, pinned)
+    /**
+     * Reconciles both dirs and migrates any pre-existing pinned entries still in `cacheDir`
+     * into `filesDir/tts_pinned/<provider>/`. Failed moves leave the file and index intact.
+     */
+    fun reconcileAndMigratePinned(): List<TtsCacheEntryRecord> {
+        val initial = index.reconcile()
+        if (pinnedRootDir == null) return initial
+        val toMigrate = initial.filter {
+            it.pinned && it.storageTier != TtsCacheMetadataIndex.STORAGE_TIER_PINNED
+        }
+        if (toMigrate.isEmpty()) return initial
+        val migratedTiers = HashMap<String, String>()
+        for (rec in toMigrate) {
+            val prov = TtsCacheProvider.fromKey(rec.provider) ?: continue
+            if (moveProviderFile(prov, rec.cacheKey, toPinned = true)) {
+                migratedTiers[rec.entryId] = TtsCacheMetadataIndex.STORAGE_TIER_PINNED
+            }
+        }
+        if (migratedTiers.isNotEmpty()) {
+            index.updateStorageTiers(migratedTiers)
+            return index.snapshotRecords()
+        }
+        return initial
     }
 
     /**
-     * Deletes the requested entry IDs, NEVER deleting any entry currently active in playback.
-     * When `respectPinned` is true (used by Clear Engine / Clear All unless user opts in),
-     * pinned entries are also preserved.
+     * Pins or unpins the given entries and moves their backing files between `cacheDir` and
+     * `filesDir/tts_pinned/<provider>/`. A failed file move keeps the file safely in place.
      */
+    fun setPinned(entryIds: Collection<String>, pinned: Boolean): Int {
+        if (entryIds.isEmpty()) return 0
+        val distinctIds = entryIds.distinct()
+        val changed = index.setPinned(distinctIds, pinned)
+        if (pinnedRootDir != null) {
+            val targets = index.getRecordsByIds(distinctIds)
+            val updatedTiers = HashMap<String, String>()
+            for (rec in targets) {
+                val prov = TtsCacheProvider.fromKey(rec.provider) ?: continue
+                if (moveProviderFile(prov, rec.cacheKey, toPinned = pinned)) {
+                    updatedTiers[rec.entryId] = if (pinned) {
+                        TtsCacheMetadataIndex.STORAGE_TIER_PINNED
+                    } else {
+                        TtsCacheMetadataIndex.STORAGE_TIER_EPHEMERAL
+                    }
+                }
+            }
+            if (updatedTiers.isNotEmpty()) {
+                index.updateStorageTiers(updatedTiers)
+            }
+        }
+        return changed
+    }
+
+    private fun moveProviderFile(provider: TtsCacheProvider, cacheKey: String, toPinned: Boolean): Boolean =
+        when (provider) {
+            TtsCacheProvider.MODAL -> modalCache.moveTier(cacheKey, toPinned)
+            TtsCacheProvider.FISH_API -> fishApiCache.moveTier(cacheKey, toPinned)
+            TtsCacheProvider.EDGE -> edgeCache.moveTier(cacheKey, toPinned)
+        }
+
     fun deleteEntries(
         entryIds: Collection<String>,
         respectPinned: Boolean = false
@@ -467,12 +523,18 @@ class TtsCacheManager internal constructor(
     }
 
     companion object {
+        const val PINNED_ROOT_DIR_NAME = "tts_pinned"
+
         @Volatile
         private var instance: TtsCacheManager? = null
 
         fun getInstance(context: Context): TtsCacheManager {
             return instance ?: synchronized(this) {
-                instance ?: TtsCacheManager(context.applicationContext.cacheDir).also { instance = it }
+                val app = context.applicationContext
+                instance ?: TtsCacheManager(
+                    cacheRootDir = app.cacheDir,
+                    pinnedRootDir = File(app.filesDir, PINNED_ROOT_DIR_NAME)
+                ).also { instance = it }
             }
         }
     }

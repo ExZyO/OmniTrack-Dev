@@ -194,7 +194,7 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
 
         AppLogger.i(
             "BackupManager",
-            "restoreBackup completed: items=${summary.mediaCount} cats=${summary.categoryCount} eps=${summary.episodeCount} comics=${summary.comicCount} settings=$restoredSettings creds=$restoredCredentials art=$restoredArtworkCount"
+            "restoreBackup completed: items=${summary.mediaCount} cats=${summary.categoryCount} eps=${summary.episodeCount} comics=${summary.comicCount} settings=$restoredSettings creds=$restoredCredentials art=$restoredArtworkCount skippedCustomArt=${archive.skippedCorruptCustomArtworkCount} skippedCachedArt=${archive.skippedCorruptCachedArtworkCount}"
         )
         RestoreResult(
             success = true,
@@ -204,14 +204,19 @@ internal suspend fun OmniBackupManager.restoreBackupImpl(
             comicIssueCount = summary.comicCount,
             restoredSettings = restoredSettings,
             restoredCredentials = restoredCredentials,
-            restoredArtworkCount = restoredArtworkCount
+            restoredArtworkCount = restoredArtworkCount,
+            skippedCorruptCustomArtworkCount = archive.skippedCorruptCustomArtworkCount,
+            skippedCorruptCachedArtworkCount = archive.skippedCorruptCachedArtworkCount
         )
     } catch (e: Exception) {
         if (e is CancellationException) throw e
-        AppLogger.e("BackupManager", "restoreBackup failed: ${e.message}", e)
+        val userMsg = (e as? BackupArchiveCorruptException)?.userMessage
+            ?: e.message
+            ?: "Failed to restore .omnibk backup"
+        AppLogger.e("BackupManager", "restoreBackup failed: ${e.javaClass.simpleName}")
         RestoreResult(
             success = false,
-            errorMessage = e.message ?: "Failed to restore .omnibk backup"
+            errorMessage = userMsg
         )
     } finally {
         BackgroundWorkGate.isBackupActive = false

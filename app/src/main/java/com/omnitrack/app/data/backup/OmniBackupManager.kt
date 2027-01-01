@@ -141,6 +141,18 @@ object OmniBackupManager {
         fileSizeBytes = fileSizeBytes
     )
 
+    suspend fun verifyBackupArchive(
+        inputStream: InputStream,
+        sourceName: String? = null,
+        fileSizeBytes: Long? = null,
+        onProgress: ((label: String, progress: Float?) -> Unit)? = null
+    ): BackupArchiveIntegrityResult = OmniBackupArchiveVerifier.verifyStreamFull(
+        inputStream = inputStream,
+        sourceName = sourceName,
+        fileSizeBytes = fileSizeBytes,
+        onProgress = onProgress
+    )
+
     suspend fun restoreBackup(
         context: Context,
         database: OmniTrackDatabase,

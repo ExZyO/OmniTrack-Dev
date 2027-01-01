@@ -8,6 +8,9 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -28,6 +31,24 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
+data class FishSynthesisResponse(
+    val audioBytes: ByteArray,
+    val rateLimitLimit: Int? = null,
+    val rateLimitCurrent: Int? = null
+)
+
+internal data class FishRateLimitHeaders(
+    val limit: Int? = null,
+    val current: Int? = null,
+    val errorCode: String? = null,
+    val retryAfterMs: Long? = null
+)
+
+private data class FishHttpRawResult(
+    val body: ByteArray,
+    val headers: FishRateLimitHeaders
+)
+
 /**
  * OkHttp client for Fish Audio hosted API (`https://api.fish.audio`).
  *
@@ -36,11 +57,14 @@ import okhttp3.Response
  * - `ttsClient` disables automatic OkHttp retries (`retryOnConnectionFailure(false)`) so a dropped
  *   POST that may have already been billed is never blindly re-sent.
  * - Immediately cancels the underlying OkHttp `Call` when the coroutine is cancelled.
+ * - Exposes `ratelimit-limit-concurrency`, `ratelimit-current-concurrency`, `x-fish-error-code`,
+ *   and `Retry-After` headers for adaptive concurrency control.
  * - Never logs API keys or Authorization headers.
  */
 object FishApiClient {
 
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    private const val MAX_RETRY_AFTER_MS = 60_000L
 
     @OptIn(ExperimentalSerializationApi::class)
     private val json = Json {
@@ -81,6 +105,46 @@ object FishApiClient {
             .build()
     }
 
+    internal fun parseRateLimitHeaders(
+        limitHeader: String?,
+        currentHeader: String?,
+        errorCodeHeader: String?,
+        retryAfterHeader: String?,
+        nowMs: Long = System.currentTimeMillis()
+    ): FishRateLimitHeaders {
+        return FishRateLimitHeaders(
+            limit = parsePositiveInt(limitHeader),
+            current = parseNonNegativeInt(currentHeader),
+            errorCode = errorCodeHeader?.trim()?.takeIf { it.isNotEmpty() }?.take(64),
+            retryAfterMs = parseRetryAfterMs(retryAfterHeader, nowMs)
+        )
+    }
+
+    private fun parsePositiveInt(raw: String?): Int? {
+        val v = raw?.trim()?.toIntOrNull() ?: return null
+        return v.takeIf { it > 0 }
+    }
+
+    private fun parseNonNegativeInt(raw: String?): Int? {
+        val v = raw?.trim()?.toIntOrNull() ?: return null
+        return v.takeIf { it >= 0 }
+    }
+
+    private fun parseRetryAfterMs(raw: String?, nowMs: Long): Long? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        trimmed.toDoubleOrNull()?.let { sec ->
+            if (!sec.isFinite() || sec <= 0.0) return null
+            return (sec * 1000.0).toLong().coerceIn(1L, MAX_RETRY_AFTER_MS)
+        }
+        val parsedDateMs = runCatching {
+            SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("GMT")
+            }.parse(trimmed)?.time
+        }.getOrNull() ?: return null
+        val delta = parsedDateMs - nowMs
+        return delta.takeIf { it > 0L }?.coerceAtMost(MAX_RETRY_AFTER_MS)
+    }
+
     suspend fun listWorkspaceVoices(apiKey: String): List<FishApiVoiceRecord> = withContext(Dispatchers.IO) {
         val cleanKey = validateKey(apiKey)
         val req = Request.Builder()
@@ -90,8 +154,8 @@ object FishApiClient {
             .header("Accept", "application/json")
             .build()
 
-        val bytes = executeCancellable(voicesClient, req, "listWorkspaceVoices")
-        val bodyStr = String(bytes, Charsets.UTF_8)
+        val result = executeCancellable(voicesClient, req, "listWorkspaceVoices")
+        val bodyStr = String(result.body, Charsets.UTF_8)
         val parsed = runCatching { json.decodeFromString<FishApiModelListResponse>(bodyStr) }.getOrElse {
             throw FishApiException("Unexpected voice list response from Fish Audio.", cause = it)
         }
@@ -162,9 +226,9 @@ object FishApiClient {
             .header("Authorization", "Bearer $cleanKey")
             .header("Accept", "application/json")
             .build()
-        val bytes = executeCancellable(managementClient, req, "createVoice")
+        val result = executeCancellable(managementClient, req, "createVoice")
         val dto = runCatching {
-            json.decodeFromString<FishApiModelEntityDto>(String(bytes, Charsets.UTF_8))
+            json.decodeFromString<FishApiModelEntityDto>(String(result.body, Charsets.UTF_8))
         }.getOrElse { throw FishApiException("Unexpected response after creating voice.", cause = it) }
         if (dto.id.isBlank()) throw FishApiException("Fish Audio did not return a voice ID.")
         dto.toRecord()
@@ -256,14 +320,14 @@ object FishApiClient {
     }
 
     /**
-     * Synthesizes one text chunk via `POST /v1/tts` and validates the returned audio container.
-     * Caller is responsible for decoding and measuring exact PCM duration before caching.
+     * Synthesizes one text chunk via `POST /v1/tts`, validates the returned audio container,
+     * and returns audio bytes alongside Fish's concurrency rate-limit headers.
      */
     suspend fun synthesizeChunk(
         apiKey: String,
         text: String,
         params: FishRequestParams
-    ): ByteArray = withContext(Dispatchers.IO) {
+    ): FishSynthesisResponse = withContext(Dispatchers.IO) {
         val cleanKey = validateKey(apiKey)
         val validatedModel = FishApiProtocol.requireAllowedModel(params.model.id)
         val normalizedParams = params.copy(
@@ -282,7 +346,8 @@ object FishApiClient {
             .build()
 
         val t0 = System.currentTimeMillis()
-        val audioBytes = executeCancellable(ttsClient, req, "tts(${validatedModel.id})")
+        val result = executeCancellable(ttsClient, req, "tts(${validatedModel.id})")
+        val audioBytes = result.body
         if (!FishApiProtocol.isValidContainer(audioBytes, normalizedParams.format)) {
             throw FishApiException(
                 "Fish Audio returned an unexpected or incomplete ${normalizedParams.format.uppercase()} audio stream."
@@ -290,9 +355,15 @@ object FishApiClient {
         }
         AppLogger.d(
             "FishApiTTS",
-            "chunk OK model=${validatedModel.id} fmt=${normalizedParams.format} chars=${text.length} bytes=${audioBytes.size} wallMs=${System.currentTimeMillis() - t0}"
+            "chunk OK model=${validatedModel.id} fmt=${normalizedParams.format} chars=${text.length} " +
+                "bytes=${audioBytes.size} rl=${result.headers.current}/${result.headers.limit} " +
+                "wallMs=${System.currentTimeMillis() - t0}"
         )
-        audioBytes
+        FishSynthesisResponse(
+            audioBytes = audioBytes,
+            rateLimitLimit = result.headers.limit,
+            rateLimitCurrent = result.headers.current
+        )
     }
 
     private fun validateKey(rawKey: String): String {
@@ -305,7 +376,7 @@ object FishApiClient {
         client: OkHttpClient,
         request: Request,
         opName: String
-    ): ByteArray = suspendCancellableCoroutine { cont ->
+    ): FishHttpRawResult = suspendCancellableCoroutine { cont ->
         val call = client.newCall(request)
         cont.invokeOnCancellation {
             runCatching { call.cancel() }
@@ -330,18 +401,30 @@ object FishApiClient {
             override fun onResponse(call: Call, response: Response) {
                 response.use { resp ->
                     if (!cont.isActive) return
+                    val headers = parseRateLimitHeaders(
+                        limitHeader = resp.header("ratelimit-limit-concurrency"),
+                        currentHeader = resp.header("ratelimit-current-concurrency"),
+                        errorCodeHeader = resp.header("x-fish-error-code"),
+                        retryAfterHeader = resp.header("Retry-After")
+                    )
                     val rawBytes = runCatching { resp.body?.bytes() ?: ByteArray(0) }.getOrDefault(ByteArray(0))
                     if (!resp.isSuccessful) {
                         val bodyStr = String(rawBytes, Charsets.UTF_8)
                         val parsedErr = runCatching {
                             json.decodeFromString<FishApiErrorBody>(bodyStr)
                         }.getOrNull()
-                        AppLogger.w("FishApiTTS", "$opName HTTP ${resp.code} reason=${parsedErr?.reason}")
+                        val effectiveReason = parsedErr?.reason?.takeIf { it.isNotBlank() } ?: headers.errorCode
+                        AppLogger.w(
+                            "FishApiTTS",
+                            "$opName HTTP ${resp.code} reason=$effectiveReason code=${headers.errorCode} retryAfterMs=${headers.retryAfterMs}"
+                        )
                         cont.resumeWithException(
                             FishApiException(
-                                userMessage = FishApiProtocol.mapHttpError(resp.code, parsedErr?.reason),
+                                userMessage = FishApiProtocol.mapHttpError(resp.code, effectiveReason),
                                 httpCode = resp.code,
-                                reason = parsedErr?.reason
+                                reason = effectiveReason,
+                                errorCode = headers.errorCode,
+                                retryAfterMs = headers.retryAfterMs
                             )
                         )
                         return
@@ -351,16 +434,19 @@ object FishApiClient {
                         val parsedErr = runCatching {
                             json.decodeFromString<FishApiErrorBody>(String(rawBytes, Charsets.UTF_8))
                         }.getOrNull()
+                        val effectiveReason = parsedErr?.reason?.takeIf { it.isNotBlank() } ?: headers.errorCode
                         cont.resumeWithException(
                             FishApiException(
-                                userMessage = FishApiProtocol.mapHttpError(parsedErr?.status ?: 500, parsedErr?.reason),
+                                userMessage = FishApiProtocol.mapHttpError(parsedErr?.status ?: 500, effectiveReason),
                                 httpCode = parsedErr?.status,
-                                reason = parsedErr?.reason
+                                reason = effectiveReason,
+                                errorCode = headers.errorCode,
+                                retryAfterMs = headers.retryAfterMs
                             )
                         )
                         return
                     }
-                    cont.resume(rawBytes)
+                    cont.resume(FishHttpRawResult(body = rawBytes, headers = headers))
                 }
             }
         })

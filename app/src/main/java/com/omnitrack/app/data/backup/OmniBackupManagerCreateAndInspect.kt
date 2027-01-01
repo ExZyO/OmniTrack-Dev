@@ -494,6 +494,9 @@ internal suspend fun OmniBackupManager.inspectBackupImpl(
     sourceName: String? = null,
     fileSizeBytes: Long? = null
 ): BackupInspectionResult = withContext(Dispatchers.IO) {
+    var entryCount = 0
+    var currentEntryName: String? = null
+    var parsedManifest: OmniBackupManifest? = null
     try {
         var manifestBytes: ByteArray? = null
         var hasDbEntry = false
@@ -501,16 +504,15 @@ internal suspend fun OmniBackupManager.inspectBackupImpl(
         var tokensBytes: ByteArray? = null
         var customCount = 0
         var cachedCount = 0
-        var entryCount = 0
         var isApk = false
         var fastManifestExit = false
 
-        var parsedManifest: OmniBackupManifest? = null
         ZipInputStream(BufferedInputStream(inputStream)).use { zipIn ->
             var entry: ZipEntry? = zipIn.nextEntry
             while (entry != null) {
                 entryCount++
                 val name = normalizeZipEntryName(entry.name)
+                currentEntryName = name
                 if (name == "AndroidManifest.xml" || name == "classes.dex") {
                     isApk = true
                 }
@@ -550,6 +552,7 @@ internal suspend fun OmniBackupManager.inspectBackupImpl(
                     name.startsWith("artwork/cache/") && !entry.isDirectory -> cachedCount++
                 }
                 zipIn.closeEntry()
+                currentEntryName = null
                 entry = zipIn.nextEntry
             }
         }
@@ -645,7 +648,13 @@ internal suspend fun OmniBackupManager.inspectBackupImpl(
         AppLogger.e("BackupManager", "inspectBackup failed: ${e.javaClass.simpleName}")
         BackupInspectionResult(
             valid = false,
-            errorMessage = e.message ?: "Unable to read .omnibk archive"
+            errorMessage = OmniBackupArchiveVerifier.formatFriendlyArchiveError(
+                throwable = e,
+                entryName = currentEntryName,
+                entryIndex = entryCount,
+                estimatedTotalEntries = OmniBackupArchiveVerifier.estimateTotalEntries(parsedManifest),
+                sourceName = sourceName
+            )
         )
     }
 }
