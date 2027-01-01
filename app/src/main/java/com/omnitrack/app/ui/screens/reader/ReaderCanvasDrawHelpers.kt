@@ -65,6 +65,20 @@ internal fun resolveRenderHighlightColorArgb(
     return if (alpha == 0) (0xFF shl 24) or (r shl 16) or (g shl 8) or b else rawColorArgb
 }
 
+/**
+ * Resolves the fill alpha for a saved highlight:
+ * - Legacy/default opaque colours (`alpha == 255` or `0`) preserve [defaultAlpha] (`0.44f`/`0.42f`/`0.30f`).
+ * - Custom-transparency colours (`alpha in 1..254`) honour the user's chosen opacity directly.
+ */
+internal fun resolveHighlightFillAlpha(resolvedColorArgb: Int, defaultAlpha: Float): Float {
+    val alphaByte = (resolvedColorArgb ushr 24) and 0xFF
+    return if (alphaByte in 1..254) {
+        (alphaByte / 255f).coerceIn(0.10f, 0.95f)
+    } else {
+        defaultAlpha
+    }
+}
+
 internal data class HighlightFillLayer(
     val start: Int,
     val end: Int,
@@ -434,31 +448,32 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
         val e = (hl.endOffset + offsetShift).coerceIn(s, textLength)
         if (e <= s) continue
         val hasNote = isNoteHighlight(hl.entity)
-        val hlColor = Color(resolveRenderHighlightColorArgb(hl.entity.colorArgb, hasNote, isDarkCanvas))
+        val hlResolvedArgb = resolveRenderHighlightColorArgb(hl.entity.colorArgb, hasNote, isDarkCanvas)
+        val hlColor = Color(hlResolvedArgb).copy(alpha = 1f)
         val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
         when (style) {
             "NOTE" -> Unit // Pure Note-only annotation: clean warm-gold note underline only, no highlight fill
             "UNDERLINE" -> if (!skipSavedHighlightFills) {
                 if (hasNote) {
-                    drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = 0.30f), cornerRadiusPx, padHPx, padVPx)
+                    drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = resolveHighlightFillAlpha(hlResolvedArgb, 0.30f)), cornerRadiusPx, padHPx, padVPx)
                 } else {
                     drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = false, strokeWidthPx = lineStrokePx)
                 }
             }
             "WAVY" -> {
                 if (!skipSavedHighlightFills && hasNote) {
-                    drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = 0.30f), cornerRadiusPx, padHPx, padVPx)
+                    drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = resolveHighlightFillAlpha(hlResolvedArgb, 0.30f)), cornerRadiusPx, padHPx, padVPx)
                 }
                 if (!hasNote) drawWavyUnderline(layout, s, e, hlColor)
             }
             "STRIKE" -> if (!skipSavedHighlightFills) {
                 if (hasNote) {
-                    drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = 0.30f), cornerRadiusPx, padHPx, padVPx)
+                    drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = resolveHighlightFillAlpha(hlResolvedArgb, 0.30f)), cornerRadiusPx, padHPx, padVPx)
                 }
                 drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = true, strokeWidthPx = lineStrokePx)
             }
             else -> if (!skipSavedHighlightFills) {
-                val fillAlpha = if (hasNote) 0.42f else 0.44f
+                val fillAlpha = resolveHighlightFillAlpha(hlResolvedArgb, if (hasNote) 0.42f else 0.44f)
                 drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = fillAlpha), cornerRadiusPx, padHPx, padVPx)
             }
         }
@@ -1006,7 +1021,7 @@ internal fun buildParagraphAnnotatedString(
             val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
             when (style) {
                 "UNDERLINE" -> if (hasNote) {
-                    fillLayers.add(HighlightFillLayer(s, e, resolvedArgb, 0.30f))
+                    fillLayers.add(HighlightFillLayer(s, e, resolvedArgb, resolveHighlightFillAlpha(resolvedArgb, 0.30f)))
                 } else {
                     addStyle(
                         SpanStyle(textDecoration = TextDecoration.Underline),
@@ -1016,7 +1031,7 @@ internal fun buildParagraphAnnotatedString(
                 }
                 "STRIKE" -> {
                     if (hasNote) {
-                        fillLayers.add(HighlightFillLayer(s, e, resolvedArgb, 0.30f))
+                        fillLayers.add(HighlightFillLayer(s, e, resolvedArgb, resolveHighlightFillAlpha(resolvedArgb, 0.30f)))
                     }
                     addStyle(
                         SpanStyle(textDecoration = TextDecoration.LineThrough),
@@ -1026,10 +1041,10 @@ internal fun buildParagraphAnnotatedString(
                 }
                 "NOTE" -> Unit // Pure Note-only annotation: warm-gold underline only, no background fill
                 "WAVY" -> if (hasNote) {
-                    fillLayers.add(HighlightFillLayer(s, e, resolvedArgb, 0.30f))
+                    fillLayers.add(HighlightFillLayer(s, e, resolvedArgb, resolveHighlightFillAlpha(resolvedArgb, 0.30f)))
                 }
                 else -> {
-                    val fillAlpha = if (hasNote) 0.42f else 0.44f
+                    val fillAlpha = resolveHighlightFillAlpha(resolvedArgb, if (hasNote) 0.42f else 0.44f)
                     fillLayers.add(HighlightFillLayer(s, e, resolvedArgb, fillAlpha))
                 }
             }

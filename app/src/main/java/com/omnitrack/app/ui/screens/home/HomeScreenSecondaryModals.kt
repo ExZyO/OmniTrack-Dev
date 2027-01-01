@@ -55,6 +55,8 @@ internal fun HomeScreenSecondaryModalsHost(
     promptGroupInQueue: Boolean,
     modalState: HomeScreenUiModalState,
     onNavigateToManageCategories: () -> Unit,
+    onOpenLocalBookPicker: () -> Unit,
+    onNavigateToChimanewBridge: () -> Unit,
     onItemClick: (Long) -> Unit
 ) {
     val context = LocalContext.current
@@ -328,6 +330,34 @@ internal fun HomeScreenSecondaryModalsHost(
                 }
             )
         }
+    }
+
+    if (modalState.showLibraryQuickAddSheet) {
+        LibraryQuickAddSheet(
+            onAddCustomEntry = { modalState.showCustomEntrySheet = true },
+            onImportFanfiction = {
+                modalState.fanficImportInitialTab = 0
+                modalState.fanficImportInitialUrl = ""
+                modalState.showFanficImportSheet = true
+            },
+            onImportLocalBooks = onOpenLocalBookPicker,
+            onSyncTrackers = { modalState.showLibraryTrackerAccountsSheet = true },
+            onOpenChimanewBridge = onNavigateToChimanewBridge,
+            onOpenBackupRestore = { modalState.showLibraryBackupRestoreSheet = true },
+            onDismiss = { modalState.showLibraryQuickAddSheet = false }
+        )
+    }
+
+    if (modalState.showLibraryTrackerAccountsSheet) {
+        com.omnitrack.app.ui.components.TrackerAccountsSheet(
+            onDismiss = { modalState.showLibraryTrackerAccountsSheet = false }
+        )
+    }
+
+    if (modalState.showLibraryBackupRestoreSheet) {
+        com.omnitrack.app.ui.components.BackupRestoreSheet(
+            onDismiss = { modalState.showLibraryBackupRestoreSheet = false }
+        )
     }
 
     if (modalState.showFanficImportSheet) {

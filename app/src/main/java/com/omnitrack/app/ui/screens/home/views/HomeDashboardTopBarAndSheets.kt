@@ -169,13 +169,13 @@ internal fun HomeDashboardTopBar(
             HeroHeaderIconButton(
                 icon = Icons.Default.CalendarMonth,
                 contentDescription = "Release Calendar",
-                tint = TextPrimary,
+                tint = AccentGold,
                 onClick = onOpenCalendar
             )
             HeroHeaderIconButton(
                 icon = Icons.Default.Search,
                 contentDescription = "Search",
-                tint = TextPrimary,
+                tint = AccentGold,
                 onClick = onOpenSearch
             )
             HeroHeaderIconButton(

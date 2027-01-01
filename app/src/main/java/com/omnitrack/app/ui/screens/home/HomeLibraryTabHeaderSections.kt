@@ -466,19 +466,13 @@ internal fun LibraryTopActionHeader(
                     .size(38.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable {
-                        if (selectedMediaType == MediaType.FANFICTION) {
-                            modalState.fanficImportInitialTab = 0
-                            modalState.fanficImportInitialUrl = ""
-                            modalState.showFanficImportSheet = true
-                        } else {
-                            modalState.customEntryInitTitle = ""
-                            modalState.customEntryInitType = if (selectedMediaType == MediaType.ALL) MediaType.NOVEL else selectedMediaType
-                            modalState.showCustomEntrySheet = true
-                        }
+                        modalState.customEntryInitTitle = ""
+                        modalState.customEntryInitType = if (selectedMediaType == MediaType.ALL) MediaType.NOVEL else selectedMediaType
+                        modalState.showLibraryQuickAddSheet = true
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(imageVector = Icons.Default.Add, contentDescription = "Add Custom Entry", tint = AccentGold, modifier = Modifier.size(20.dp))
+                Icon(imageVector = Icons.Default.Add, contentDescription = "Add & Sync", tint = AccentGold, modifier = Modifier.size(20.dp))
             }
 
             Box(
@@ -522,7 +516,7 @@ internal fun LibraryTopActionHeader(
                 Icon(
                     imageVector = if (isSearchVisible) Icons.Default.Close else Icons.Default.Search,
                     contentDescription = "Search",
-                    tint = if (isSearchVisible) AccentGold else TextPrimary,
+                    tint = AccentGold,
                     modifier = Modifier.size(20.dp)
                 )
             }

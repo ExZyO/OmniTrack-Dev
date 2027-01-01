@@ -304,7 +304,7 @@ fun HistoryView(
                         Icon(
                             imageVector = Icons.Default.Checklist,
                             contentDescription = "Select Multiple",
-                            tint = TextSecondary,
+                            tint = AccentGold,
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -337,7 +337,7 @@ fun HistoryView(
             Icon(
                 imageVector = Icons.Default.Search,
                 contentDescription = null,
-                tint = TextSecondary,
+                tint = AccentGold,
                 modifier = Modifier.size(17.dp)
             )
             BasicTextField(

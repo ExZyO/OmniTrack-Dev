@@ -508,7 +508,8 @@ internal fun buildOmniTrackDecorationTemplates(isDarkCanvas: Boolean = true): Ht
         val spanLen = (decoration.extras["otLen"] as? Number)?.toInt() ?: 999999
         val isTiny = (decoration.extras["otTiny"] as? Boolean) == true
         val zIndex = (decoration.extras["otZ"] as? Number)?.toInt() ?: 10
-        val customAlpha = (decoration.extras["otAlpha"] as? Number)?.toDouble() ?: 0.44
+        val explicitExtraAlpha = (decoration.extras["otAlpha"] as? Number)?.toDouble()
+        val customAlpha = explicitExtraAlpha ?: resolveHighlightFillAlpha(normalizedTint, 0.44f).toDouble()
         val customBorderBottom = (decoration.extras["otBorderBottom"] as? String).orEmpty()
         val hlId = decoration.id.removePrefix("hl-note-").removePrefix("hl-").substringBefore("-")
         val hasPillFill = otStyle != "NOTE" && (otStyle == "HIGHLIGHT" || otStyle == "SOLID" || hasNote)

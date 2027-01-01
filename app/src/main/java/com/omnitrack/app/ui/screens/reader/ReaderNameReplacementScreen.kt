@@ -1,8 +1,5 @@
 package com.omnitrack.app.ui.screens.reader
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -128,6 +125,36 @@ fun ReaderNameReplacementScreen(
                 }
                 Toast.makeText(context, "Imported ${parsed.size} rules", Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+
+    val exportTxtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val snapshot = draftRows
+            .filter { it.original.isNotEmpty() }
+            .map {
+                ReaderReplaceRuleEntity(
+                    scopeKey = activeScopeKey,
+                    originalText = it.original,
+                    replacementText = it.replacement
+                )
+            }
+        val exported = ReaderTextReplacer.exportHashArrowFormat(snapshot)
+        scope.launch {
+            val wroteOk = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                        writer.write(exported)
+                    } != null
+                }.getOrDefault(false)
+            }
+            Toast.makeText(
+                context,
+                if (wroteOk) "Exported ${snapshot.size} rules to file" else "Could not save replacement rules file",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -422,18 +449,17 @@ fun ReaderNameReplacementScreen(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clickable {
-                                    val exported = ReaderTextReplacer.exportHashArrowFormat(
-                                        draftRows.map {
-                                            ReaderReplaceRuleEntity(
-                                                scopeKey = activeScopeKey,
-                                                originalText = it.original,
-                                                replacementText = it.replacement
-                                            )
+                                    val validCount = draftRows.count { it.original.isNotEmpty() }
+                                    if (validCount == 0) {
+                                        Toast.makeText(context, "No rules to export", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        val suggestedName = if (activeTab == 0 && hasBookScope) {
+                                            "omnitrack_replace_rules_book.txt"
+                                        } else {
+                                            "omnitrack_replace_rules_global.txt"
                                         }
-                                    )
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("Replacement Rules", exported))
-                                    Toast.makeText(context, "Copied rules to clipboard", Toast.LENGTH_SHORT).show()
+                                        exportTxtLauncher.launch(suggestedName)
+                                    }
                                 }
                                 .padding(vertical = 6.dp)
                         )

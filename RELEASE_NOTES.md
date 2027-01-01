@@ -4,6 +4,23 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Background Read Aloud Pre-Generation for Both Fish Audio & Modal Fish:**
+  - Fixed the Fish Audio background pre-generation build issue and expanded the background pre-generation queue so **both Fish Audio and Modal Fish (S2 Pro)** can pre-generate chapters, ranges, or whole books in the background with live progress, Pause, Resume, and Cancel controls in your notification shade and in the **TTS Audio Cache** screen.
+  - Tap **Read Aloud → Pre-generate Audio** inside any book to choose **Fish Audio** or **Modal Fish (S2 Pro)**, pick your chapter range, inspect cached vs. uncached counts, storage/cost or GPU sprint estimates, and pin completed audio for offline listening.
+  - Already-cached chapters pin instantly offline with zero GPU wake and zero API calls; uncached runs always ask for explicit confirmation first, never auto-wake or spend silently after a restart, and respect Wi-Fi only, Charging only, low battery, and low storage limits.
+
+- **Customisable 5-Slot Highlight Colour Picker (Native & Readium):**
+  - Long-press any of the 5 highlight colour pills in the reader selection bar to open a dedicated borderless AMOLED colour picker for that specific slot.
+  - Pick any colour and transparency with the draggable colour wheel, individual Red, Green, Blue, and Transparency sliders, quick presets, an editable HEX code, and a live preview on the left showing how the colour and transparency look before you tap **OK**.
+  - Pressing **OK** saves that colour to the slot for future reuse and immediately updates your currently selected text (with custom transparency supported in both Native and Readium reading modes).
+
+- **Library `+` Quick Actions Hub & App-Wide Theme / Copy Polish:**
+  - **Library `+` Quick Actions:** Tapping **+** in the Library header now opens a clean borderless menu for **Add Custom Entry**, **Import Fanfiction**, **Import Local Books**, **Sync Trackers**, **Chimanew Live Bridge**, and **Backup & Restore** right from the Library instead of hunting through Settings.
+  - **Consistent Theme Colours & Selection Buttons:** Updated the Library search icon, Group search/filter icons, Home search and calendar icons, Discover search and AI buttons (and removed the sparkle icon from Discover's AI button), History select/search icons, and all Home Overview / 90-day Heatmap stats so they follow your active theme colour consistently. Standardized selection toggles to **Select All** / **Select None** across the app.
+  - **Global Name Replacement File Export:** Tapping **Export** in Name Replacement now saves a `.txt` rules file through Android's file picker to match **Import** (instead of only copying to the clipboard).
+  - **Cleaner Reader Menu Presets & RSVP Display:** Filled out the **Minimal** and **Audio Focus** reader menu presets so both span the full 5-button row cleanly with no awkward gaps. While **RSVP Speed Read** is actively running, the WPM / "Tap to Pause" text stays hidden so only the words are shown (and reappears only when paused).
+  - **Cleaner Personal Notes Section:** Removed the redundant "Tap to add a personal note..." line beneath the **Add Note** button on item detail pages.
+
 - **Fixed Edited Title Not Changing Inside the Detail Page:**
   - Editing the title of an entry added from Discover now shows your edited title inside its detail page too, not just in the Library, and it stays after reopening the app.
 
@@ -580,6 +597,26 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Modal Fish Background Pre-Generation & Fish Pregen CI Fix (`FishPregenService`, `FishPregenModels`, `FishPregenCoordinator`, `FishPregenNotifications`, `ModalPregenSupport`, `FishPregenEnqueueSheet`, `FishPregenQueueSection`, `ReaderTtsEngineVoiceChooser`, `ModalPregenTest`):**
+  - Fixed the CI #655 compile error in `FishPregenService.stopServiceCleanly` (`stopSelf(startIdAtCheck)` -> `stopSelfResult(startIdAtCheck)`).
+  - Added `ModalPregenSupport.kt` (`ModalPregenParamsSnapshot`, `ModalPregenEstimator`, `ModalPregenBatchSynthesizer`, `ModalPregenRunner`) and extended `FishPregenJobRecord` (`providerKey`, `modalParams`) and `FishPregenPayloadChunk` (`batchTexts`) with backward-compatible defaults so persisted Fish queues decode unchanged.
+  - Added `FishPregenCoordinator.enqueueModalJob` and `executeSingleModalJob` running sequential 64-chunk batch windows (staying inside Modal's 15s scaledown window while never stacking concurrent GPU calls), pinning directly into `filesDir/tts_pinned/tts_modal/`, recording `TtsCacheProvider.MODAL` metadata, pinning all-cached scopes 100% offline without URL/key checks or GPU wake, and recovering `QUEUED`/`RUNNING` Modal jobs as `PAUSED` after process restart.
+  - Updated `FishPregenEnqueueDialog` with a borderless engine toggle (`Fish Audio` / `Modal Fish`), extracted `prepareFishPregenPlan` and `prepareModalPregenPlan` to keep method size low, updated `ReaderTtsEngineVoiceChooserDialog` to `"Pre-generate Audio"`, and generalized notifications & `FishPregenQueueSection` labels (`engineLabel`, `unitLabel`).
+  - Added JVM unit tests in `ModalPregenTest`.
+
+- **Customisable 5-Slot Reader Highlight Picker & Alpha Rendering (`PreferenceManagerTypesLibraryAndReader`, `ReaderHighlightColorPickerDialog`, `ReaderSelectionHighlightMenu`, `OmniReaderOverlaysSections`, `ReaderCanvasDrawHelpers`, `ReadiumHostHelpers`, `ReaderHighlightColorSlotsTest`):**
+  - Added `highlightSlotColors: List<Int>` to `ReaderThemeSettings` with safe 5-slot normalization (`normalizeHighlightSlotColors` / `withUpdatedHighlightSlotColor`).
+  - Added borderless AMOLED `ReaderHighlightColorPickerDialog` with left checkerboard+sample preview, draggable circular HSV wheel, R/G/B and Transparency sliders, 12 preset swatches, live editable `#AARRGGBB`/`#RRGGBB` HEX input, and slot Reset.
+  - Wired long-press via `combinedClickable` on all 5 highlight pills in `ReaderSelectionToolbar` and atomic `latestSettingsRef` state persistence in `OmniReaderSelectionToolbarHost` so slot edits persist and immediately style the active selection without race clobbering.
+  - Added `resolveHighlightFillAlpha` in `ReaderCanvasDrawHelpers` and wired it into Native (`drawHighlightsSelectionAndTts`, `buildParagraphAnnotatedString`) and Readium (`ReadiumHostHelpers.buildElement`) so custom transparency (`alpha in 1..254`) renders faithfully while legacy opaque `0xFF......` highlights keep default opacity.
+  - Added JVM unit tests in `ReaderHighlightColorSlotsTest`.
+
+- **Library `+` Quick Actions Hub & UI/Theme/Reader Polish (`LibraryQuickAddSheet`, `HomeLibraryTabHeaderSections`, `HomeScreen`, `HomeScreenSecondaryModals`, `LibraryGroupHeaderAndBody`, `HomeDashboardTopBarAndSheets`, `DiscoverSearchHeader`, `HomeDashboardRows`, `ActivityHeatmapSheet`, `HistoryView`, `MultiSelectBatchBar`, `LocalBookPickerSections`, `CustomFontsManagerSheet`, `BackupRestoreTabSections`, `ManageCategoriesScreenMediaTypesAndCategoriesTabs`, `ReaderNameReplacementScreen`, `ReaderMenuLayoutConfig`, `ReaderAutoScrollEngine`, `DetailPersonalNotesSection`, `ReaderMenuLayoutConfigTest`):**
+  - Added pure AMOLED borderless `LibraryQuickAddSheet` wired to Library `+` exposing Custom Entry, Fanfic Import, Local Book Picker, Tracker Accounts, Chimanew Live Bridge, and Backup & Restore.
+  - Applied `AccentGold` consistently to Library/Group/Home/Discover/History search/filter/calendar/select icons, Discover AI button (removed `Icons.Default.AutoAwesome`), Home Overview stats, and 90-day Heatmap metrics; standardized `"Select All"` / `"Select None"` labels across multi-select bars and pickers.
+  - Switched `ReaderNameReplacementScreen` Export from clipboard to SAF `ActivityResultContracts.CreateDocument("text/plain")` UTF-8 file export matching `OpenDocument` Import.
+  - Filled Row 1 of `ReaderMenuLayoutConfig.MINIMAL` and `AUDIO_FOCUS` with 5 gap-free actions (verified by new unit test in `ReaderMenuLayoutConfigTest`), hid running RSVP footer text when `!isPaused` in `ReaderAutoScrollEngine`, and removed the redundant empty-note clickable prompt in `DetailPersonalNotesSection`.
 
 - **Edit Detail Metadata Fix (`MediaItemEntity.hasExternalMetadataIds/isCustomOnlyEntry`, `DetailViewModelAuxPipeline`, `DetailViewModelEnrichment`, `DetailViewModelMangaNovelSeries`, `DetailViewModelRatingStatusAndTrackerActions`, `MediaItemCustomOnlyTest`):**
   - Manual Protection reuses `isCustomEntry`; aux/enrichment/series gates now use `isCustomOnlyEntry()` so protected entries with external IDs keep loading detail sections, with field-scoped guards for protected synopsis/native title/banner/clearart/release year/studio and unchanged total lock.

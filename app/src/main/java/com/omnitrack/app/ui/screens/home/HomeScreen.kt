@@ -204,6 +204,9 @@ internal class HomeScreenUiModalState(private val viewModel: HomeViewModel) {
     var showFanficImportSheet by mutableStateOf(false)
     var fanficImportInitialTab by mutableIntStateOf(0)
     var fanficImportInitialUrl by mutableStateOf("")
+    var showLibraryQuickAddSheet by mutableStateOf(false)
+    var showLibraryTrackerAccountsSheet by mutableStateOf(false)
+    var showLibraryBackupRestoreSheet by mutableStateOf(false)
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -1124,6 +1127,8 @@ fun HomeScreen(
             promptGroupInQueue = promptGroupInQueue,
             modalState = modalState,
             onNavigateToManageCategories = onNavigateToManageCategories,
+            onOpenLocalBookPicker = onOpenLocalBookPicker,
+            onNavigateToChimanewBridge = onNavigateToChimanewBridge,
             onItemClick = onItemClick
         )
         }

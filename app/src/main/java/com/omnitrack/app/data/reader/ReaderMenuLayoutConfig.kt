@@ -81,14 +81,15 @@ data class ReaderMenuLayoutConfig(
             topBarActions = listOf(ReaderMenuAction.SEARCH.key),
             bottomGridSlots = listOf(
                 ReaderMenuAction.FONT.key,
-                ReaderMenuAction.LISTEN.key,
                 ReaderMenuAction.THEME.key,
                 ReaderMenuAction.BOOKMARKS.key,
+                ReaderMenuAction.HIGHLIGHTS.key,
                 ReaderMenuAction.CONTENTS.key,
                 "", "", "", "", ""
             ),
             overflowActions = listOf(
                 ReaderMenuAction.READIUM.key,
+                ReaderMenuAction.LISTEN.key,
                 ReaderMenuAction.REPLACE.key,
                 ReaderMenuAction.ART.key,
                 ReaderMenuAction.AUTO_SCROLL.key,
@@ -99,20 +100,21 @@ data class ReaderMenuLayoutConfig(
         )
 
         val AUDIO_FOCUS = ReaderMenuLayoutConfig(
-            topBarActions = listOf(ReaderMenuAction.SEARCH.key, ReaderMenuAction.BOOK_INFO.key),
+            topBarActions = listOf(ReaderMenuAction.SEARCH.key, ReaderMenuAction.KEEP_AWAKE.key),
             bottomGridSlots = listOf(
-                ReaderMenuAction.LISTEN.key,
-                "",
+                ReaderMenuAction.READ_ALOUD.key,
+                ReaderMenuAction.AUDIOBOOK.key,
                 ReaderMenuAction.FONT.key,
                 ReaderMenuAction.BOOKMARKS.key,
                 ReaderMenuAction.CONTENTS.key,
                 "", "", "", "", ""
             ),
             overflowActions = listOf(
+                ReaderMenuAction.LISTEN.key,
                 ReaderMenuAction.READIUM.key,
                 ReaderMenuAction.THEME.key,
                 ReaderMenuAction.AUTO_SCROLL.key,
-                ReaderMenuAction.KEEP_AWAKE.key,
+                ReaderMenuAction.BOOK_INFO.key,
                 ReaderMenuAction.SETTINGS.key
             )
         )

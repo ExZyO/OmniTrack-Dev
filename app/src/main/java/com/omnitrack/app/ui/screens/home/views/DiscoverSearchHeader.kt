@@ -26,7 +26,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
@@ -218,7 +217,7 @@ internal fun DiscoverSearchHeaderAndFilters(
             Icon(
                 imageVector = Icons.Default.Search,
                 contentDescription = null,
-                tint = if (useAiSearch) AccentGold else TextSecondary,
+                tint = AccentGold,
                 modifier = Modifier.size(20.dp)
             )
             BasicTextField(
@@ -271,7 +270,7 @@ internal fun DiscoverSearchHeaderAndFilters(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (useAiSearch) AccentGold.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.06f))
+                        .background(if (useAiSearch) AccentGold.copy(alpha = 0.22f) else AccentGold.copy(alpha = 0.08f))
                         .combinedClickable(
                             onClick = { onToggleAiSearch(!useAiSearch) },
                             onLongClick = onOpenModelPicker
@@ -280,22 +279,16 @@ internal fun DiscoverSearchHeaderAndFilters(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = "AI Mode",
-                        tint = if (useAiSearch) AccentGold else TextSecondary,
-                        modifier = Modifier.size(14.dp)
-                    )
                     Text(
                         text = if (useAiSearch) "AI \u00B7 $shortModelLabel" else "AI",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (useAiSearch) AccentGold else TextSecondary
+                        color = if (useAiSearch) AccentGold else AccentGold.copy(alpha = 0.85f)
                     )
                     Icon(
                         imageVector = Icons.Default.ExpandMore,
                         contentDescription = "Select AI Model",
-                        tint = if (useAiSearch) AccentGold else TextSecondary,
+                        tint = if (useAiSearch) AccentGold else AccentGold.copy(alpha = 0.85f),
                         modifier = Modifier
                             .size(14.dp)
                             .clip(CircleShape)

@@ -460,7 +460,7 @@ internal fun LibraryGroupTopBar(
                     Icon(
                         imageVector = if (isSearchVisible) Icons.Default.Close else Icons.Default.Search,
                         contentDescription = if (isSearchVisible) "Close Search" else "Search Group",
-                        tint = if (isSearchVisible) AccentGold else TextPrimary,
+                        tint = AccentGold,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -475,7 +475,7 @@ internal fun LibraryGroupTopBar(
                     Icon(
                         imageVector = Icons.Outlined.FilterList,
                         contentDescription = "Group Filter, Sort & Display",
-                        tint = if (hasActiveFilters) com.omnitrack.app.ui.theme.FilterActiveYellow else TextPrimary,
+                        tint = if (hasActiveFilters) com.omnitrack.app.ui.theme.FilterActiveYellow else AccentGold,
                         modifier = Modifier.size(21.dp)
                     )
                 }

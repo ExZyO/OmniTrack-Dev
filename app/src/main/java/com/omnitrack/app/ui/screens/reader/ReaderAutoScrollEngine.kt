@@ -404,12 +404,14 @@ fun ReaderRsvpOverlay(
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(20.dp))
-            Text(
-                text = if (isPaused) "Paused · Tap to Resume" else "$wpm WPM · Tap to Pause",
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = 13.sp
-            )
+            if (isPaused) {
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    text = "Paused \u00B7 $wpm WPM \u00B7 Tap to Resume",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 13.sp
+                )
+            }
         }
     }
 }

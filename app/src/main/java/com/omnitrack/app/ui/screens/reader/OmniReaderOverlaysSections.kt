@@ -49,6 +49,8 @@ internal fun OmniReaderSelectionToolbarHost(
 ) {
     val selectionDismissed = remember(curSel) { mutableStateOf(false) }
     val matchedSourceHl = if (curSel.matchesSourceHighlightBounds()) curSel.sourceHighlight else null
+    val latestSettingsRef = remember { mutableStateOf(liveReaderSettings) }
+    latestSettingsRef.value = liveReaderSettings
 
     fun saveSelectionHighlight(
         startOff: Int,
@@ -80,7 +82,8 @@ internal fun OmniReaderSelectionToolbarHost(
             )
         )
         scope.launch {
-            val updatedSettings = liveReaderSettings.copy(customHighlightColorArgb = colorArgb)
+            val updatedSettings = latestSettingsRef.value.copy(customHighlightColorArgb = colorArgb)
+            latestSettingsRef.value = updatedSettings
             onUpdateLiveSettings(updatedSettings)
             prefManager.setReaderThemeSettings(updatedSettings)
             val savedId = repository.upsertReaderHighlight(resolved.entity)
@@ -108,6 +111,23 @@ internal fun OmniReaderSelectionToolbarHost(
 
     ReaderSelectionToolbar(
         selection = curSel,
+        highlightSlotColors = liveReaderSettings.highlightSlotColors,
+        onUpdateHighlightSlot = { slotIdx, pickedArgb ->
+            val updatedSlots = withUpdatedHighlightSlotColor(
+                stored = latestSettingsRef.value.highlightSlotColors,
+                slotIndex = slotIdx,
+                colorArgb = pickedArgb
+            )
+            val updatedSettings = latestSettingsRef.value.copy(
+                highlightSlotColors = updatedSlots,
+                customHighlightColorArgb = pickedArgb
+            )
+            latestSettingsRef.value = updatedSettings
+            onUpdateLiveSettings(updatedSettings)
+            scope.launch {
+                prefManager.setReaderThemeSettings(updatedSettings)
+            }
+        },
         onStyleColorChange = { newStyle, newColor ->
             saveSelectionHighlight(
                 startOff = curSel.startOffset,
@@ -159,7 +179,8 @@ internal fun OmniReaderSelectionToolbarHost(
                 sliceOverride = slice
             )
             scope.launch {
-                val updatedSettings = liveReaderSettings.copy(customHighlightColorArgb = colorArgb)
+                val updatedSettings = latestSettingsRef.value.copy(customHighlightColorArgb = colorArgb)
+                latestSettingsRef.value = updatedSettings
                 onUpdateLiveSettings(updatedSettings)
                 prefManager.setReaderThemeSettings(updatedSettings)
                 repository.upsertReaderHighlight(

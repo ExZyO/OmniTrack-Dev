@@ -77,7 +77,7 @@ internal object FishPregenNotifications {
 
         if (job == null) {
             return builder
-                .setContentTitle("Preparing Fish Audio generation…")
+                .setContentTitle("Preparing Read Aloud generation\u2026")
                 .setProgress(0, 0, true)
                 .build()
         }
@@ -87,7 +87,7 @@ internal object FishPregenNotifications {
         val pct = job.progressPercent
         val queueSuffix = if (queuedCount > 1) " · +${queuedCount - 1} queued" else ""
         val titlePrefix = if (job.status == FishPregenJobStatus.PAUSING) "Pausing" else "Generating"
-        val subtitle = "$chapterLabel · $safeVoice · ${job.completedChunks}/${job.totalChunks} ($pct%)$queueSuffix"
+        val subtitle = "$chapterLabel · $safeVoice · ${job.completedChunks}/${job.totalChunks} ${job.unitLabel} ($pct%)$queueSuffix"
 
         builder
             .setContentTitle("$titlePrefix · ${job.bookTitle}")
@@ -119,10 +119,10 @@ internal object FishPregenNotifications {
         ensureChannels(context)
         val safeVoice = FishPregenEstimator.sanitizeVoiceDisplay(job.voiceDisplay, job.paramsSnapshot.referenceId)
         val pinnedLabel = if (job.options.pinCompletedAudio) "Pinned for offline playback" else "Cached for playback"
-        val text = "${job.scopeLabel} · $safeVoice · ${job.totalChunks} chunks · $pinnedLabel"
+        val text = "${job.scopeLabel} · $safeVoice · ${job.totalChunks} ${job.unitLabel} · $pinnedLabel"
         val notif = NotificationCompat.Builder(context, CHANNEL_EVENTS)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Fish Audio ready · ${job.bookTitle}")
+            .setContentTitle("${job.engineLabel} ready · ${job.bookTitle}")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)

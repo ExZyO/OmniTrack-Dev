@@ -415,16 +415,6 @@ fun DetailPersonalNotesSection(
                     .clickable { isEditingNote = true }
                     .padding(vertical = 2.dp)
             )
-        } else if (!isEditingNote) {
-            Text(
-                text = "Tap to add a personal note, started/finished date, or favorite...",
-                color = TextSecondary.copy(alpha = 0.6f),
-                fontSize = 12.5.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { isEditingNote = true }
-                    .padding(vertical = 2.dp)
-            )
         }
 
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)

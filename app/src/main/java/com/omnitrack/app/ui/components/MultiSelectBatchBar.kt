@@ -147,7 +147,7 @@ fun MultiSelectTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.SelectAll,
-                        contentDescription = if (allSelected) "Deselect All" else "Select All",
+                        contentDescription = if (allSelected) "Select None" else "Select All",
                         tint = if (allSelected) AccentGold else TextPrimary,
                         modifier = Modifier.size(21.dp)
                     )

@@ -66,7 +66,9 @@ class FishPregenCoordinator internal constructor(
     private val notificationsEnabledProvider: () -> Boolean,
     private val serviceBridge: FishPregenServiceBridge,
     private val clockMs: () -> Long = System::currentTimeMillis,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val modalConfigProvider: () -> ModalTtsServerConfig = { ModalTtsServerConfig() },
+    private val modalBatchSynthesizer: ModalPregenBatchSynthesizer = DefaultModalPregenBatchSynthesizer
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val stateLock = Any()
@@ -78,6 +80,8 @@ class FishPregenCoordinator internal constructor(
     private var activeExecutionJob: Job? = null
     @Volatile
     private var activeJobId: String? = null
+    @Volatile
+    private var activeProvider: TtsCacheProvider = TtsCacheProvider.FISH_API
     private val queueHalted = AtomicBoolean(false)
     private val recoveryCompleted = AtomicBoolean(false)
     private val serviceTimeoutInProgress = AtomicBoolean(false)
@@ -189,6 +193,71 @@ class FishPregenCoordinator internal constructor(
         return Result.success(record)
     }
 
+    fun enqueueModalJob(
+        plan: ModalPregenPreparedPlan,
+        options: FishPregenOptions,
+        confirmedUncachedWindows: Int
+    ): Result<FishPregenJobRecord> {
+        if (plan.payloadChunks.isEmpty()) {
+            return Result.failure(IllegalArgumentException("No readable text batches found in selected chapters."))
+        }
+        if (plan.estimate.uncachedWindows > confirmedUncachedWindows) {
+            return Result.failure(
+                IllegalStateException(
+                    "Selected scope (${plan.estimate.uncachedWindows} uncached batches) exceeds confirmed limit ($confirmedUncachedWindows). Confirm again before generating."
+                )
+            )
+        }
+        val now = clockMs()
+        val jobId = "modal_pg_${UUID.randomUUID().toString().take(12)}"
+        val safeVoice = FishPregenEstimator.sanitizeVoiceDisplay(plan.voiceDisplay, null)
+        val record = FishPregenJobRecord(
+            jobId = jobId,
+            bookId = plan.bookId,
+            bookTitle = plan.bookTitle,
+            epubUri = plan.epubUri,
+            mediaId = plan.mediaId,
+            scopeLabel = plan.scopeLabel,
+            voiceDisplay = safeVoice,
+            modelId = "s2-pro",
+            modelLabel = "Fish S2 Pro",
+            isFreeTier = true,
+            settingsSummary = plan.params.settingsSummary(),
+            paramsSnapshot = FishPregenParamsSnapshot(modelId = "s2-pro"),
+            options = options,
+            status = FishPregenJobStatus.QUEUED,
+            totalChunks = plan.payloadChunks.size,
+            completedChunks = plan.estimate.cachedWindows,
+            skippedCachedChunks = plan.estimate.cachedWindows,
+            confirmedUncachedChunks = confirmedUncachedWindows,
+            confirmedUncachedChars = plan.estimate.uncachedChars,
+            confirmedUncachedUtf8Bytes = 0L,
+            confirmedEstimatedCostUsd = 0.0,
+            currentChapterTitle = plan.chapters.firstOrNull()?.chapterTitle.orEmpty(),
+            statusDetail = if (plan.estimate.allAlreadyCached) "Pinning cached audio\u2026" else "Queued",
+            createdAtMs = now,
+            updatedAtMs = now,
+            chapters = plan.chapters,
+            providerKey = TtsCacheProvider.MODAL.key,
+            modalParams = plan.params
+        )
+        val payload = FishPregenJobPayload(jobId = jobId, chunks = plan.payloadChunks)
+        if (!queueStore.saveJobWithPayload(record, payload)) {
+            return Result.failure(IllegalStateException("Could not persist pre-generation queue to device storage."))
+        }
+        queueStore.updateDefaultOptions(options)
+        queueHalted.set(false)
+        refreshSnapshotFromStore()
+        if (serviceTimeoutInProgress.get() || !serviceBridge.requestStartOrSync()) {
+            haltQueueForForegroundServiceUnavailable(record.jobId)
+            val gated = queueStore.loadSnapshot().jobs.firstOrNull { it.jobId == record.jobId } ?: record
+            return Result.success(gated)
+        }
+        persistFailureNotified.set(false)
+        ensureRunnerStarted()
+        return Result.success(record)
+    }
+
     /**
      * Spend-safe pause: stops launching new requests immediately and halts the queue so subsequent
      * `QUEUED` jobs do not start spending automatically. Already-in-flight POSTs finish and cache.
@@ -263,7 +332,7 @@ class FishPregenCoordinator internal constructor(
             if (updated.status == FishPregenJobStatus.PAUSED && before.status != FishPregenJobStatus.PAUSED) {
                 serviceBridge.onJobPausedOrFailed(
                     job = updated,
-                    title = "Fish Audio paused · ${updated.bookTitle}",
+                    title = "${updated.engineLabel} paused · ${updated.bookTitle}",
                     message = "Tap Resume to continue from cached progress",
                     allowResumeAction = true
                 )
@@ -491,8 +560,8 @@ class FishPregenCoordinator internal constructor(
             } else if (primaryPaused != null) {
                 serviceBridge.onJobPausedOrFailed(
                     job = primaryPaused,
-                    title = "Fish Audio paused · ${primaryPaused.bookTitle}",
-                    message = "Android 6-hour background limit reached. Open OmniTrack to resume without re-paying.",
+                    title = "${primaryPaused.engineLabel} paused · ${primaryPaused.bookTitle}",
+                    message = "Android 6-hour background limit reached. Open OmniTrack to resume from cached progress.",
                     allowResumeAction = false
                 )
             }
@@ -541,7 +610,7 @@ class FishPregenCoordinator internal constructor(
         ) {
             serviceBridge.onJobPausedOrFailed(
                 job = target,
-                title = "Fish Audio paused · ${target.bookTitle}",
+                title = "${target.engineLabel} paused · ${target.bookTitle}",
                 message = "Background generation could not start. Open OmniTrack and tap Resume to continue from cached progress.",
                 allowResumeAction = true
             )
@@ -576,7 +645,7 @@ class FishPregenCoordinator internal constructor(
             if (job != null && !job.status.isTerminal) {
                 serviceBridge.onJobPausedOrFailed(
                     job = job,
-                    title = "Fish Audio paused · ${job.bookTitle}",
+                    title = "${job.engineLabel} paused · ${job.bookTitle}",
                     message = "Could not save the pre-generation queue to device storage. Free space, then tap Resume to continue from cached progress.",
                     allowResumeAction = true
                 )
@@ -672,6 +741,11 @@ class FishPregenCoordinator internal constructor(
     }
 
     private suspend fun executeSingleJob(initialJob: FishPregenJobRecord) {
+        activeProvider = initialJob.provider
+        if (initialJob.provider == TtsCacheProvider.MODAL) {
+            executeSingleModalJob(initialJob)
+            return
+        }
         val jobId = initialJob.jobId
         val payload = queueStore.loadPayload(jobId)
         if (payload == null || payload.chunks.isEmpty()) {
@@ -1005,10 +1079,230 @@ class FishPregenCoordinator internal constructor(
             refreshSnapshotFromStore()
             serviceBridge.onJobPausedOrFailed(
                 job = paused,
-                title = "Fish Audio paused · ${paused.bookTitle}",
+                title = "${paused.engineLabel} paused · ${paused.bookTitle}",
                 message = "Tap Resume to continue without re-paying",
                 allowResumeAction = true
             )
+        }
+    }
+
+    private suspend fun executeSingleModalJob(initialJob: FishPregenJobRecord) {
+        val jobId = initialJob.jobId
+        val payload = queueStore.loadPayload(jobId)
+        if (payload == null || payload.chunks.isEmpty()) {
+            failJob(jobId, "Queued chapter text is missing. Re-queue from the reader.", -1, null)
+            return
+        }
+        val modalParams = initialJob.modalParams
+        if (modalParams == null || modalParams.voiceName.isBlank()) {
+            failJob(jobId, "Missing Modal voice settings in queued job.", -1, null)
+            return
+        }
+
+        var job = queueStore.updateJob(jobId) {
+            if (it.status == FishPregenJobStatus.QUEUED &&
+                !queueHalted.get() && !pauseRequested.get() && !cancelRequested.get() &&
+                !serviceTimeoutInProgress.get()
+            ) {
+                it.copy(
+                    status = FishPregenJobStatus.RUNNING,
+                    totalChunks = payload.chunks.size,
+                    statusDetail = "Checking cached audio\u2026",
+                    errorMessage = null,
+                    updatedAtMs = clockMs()
+                )
+            } else it
+        } ?: run {
+            haltQueueForPersistFailure(jobId, stopActive = true)
+            return
+        }
+        if (job.status != FishPregenJobStatus.RUNNING) {
+            if (!cancelRequested.get() &&
+                (job.status == FishPregenJobStatus.PAUSING ||
+                    (job.status == FishPregenJobStatus.QUEUED &&
+                        (queueHalted.get() || pauseRequested.get() || serviceTimeoutInProgress.get())))
+            ) {
+                val detail = if (serviceTimeoutInProgress.get()) {
+                    "Paused by Android 6h background limit \u2014 open OmniTrack to resume"
+                } else {
+                    "Paused"
+                }
+                val paused = queueStore.updateJob(jobId) {
+                    if (it.status == FishPregenJobStatus.PAUSING || it.status == FishPregenJobStatus.QUEUED) {
+                        it.copy(status = FishPregenJobStatus.PAUSED, statusDetail = detail, updatedAtMs = clockMs())
+                    } else it
+                }
+                if (paused == null) {
+                    haltQueueForPersistFailure(jobId, stopActive = true)
+                    return
+                }
+                refreshSnapshotFromStore()
+                if (paused.status == FishPregenJobStatus.PAUSED && !serviceTimeoutInProgress.get()) {
+                    serviceBridge.onJobPausedOrFailed(
+                        job = paused,
+                        title = "${paused.engineLabel} paused · ${paused.bookTitle}",
+                        message = "Tap Resume to continue from cached progress",
+                        allowResumeAction = true
+                    )
+                }
+            } else {
+                refreshSnapshotFromStore()
+            }
+            return
+        }
+        refreshSnapshotFromStore()
+        serviceBridge.onOngoingProgressChanged(job, runnableQueueCount())
+
+        val uniqueWindows = payload.chunks.distinctBy { it.cacheKey }
+        val completedKeys = ConcurrentHashMap.newKeySet<String>()
+        val modalCache = cacheManager.modalCache
+
+        // Fast offline pass BEFORE GPU/key validation: all-cached jobs pin & complete offline.
+        for (windowChunk in uniqueWindows) {
+            if (cancelRequested.get()) return
+            val expectedCount = windowChunk.batchTexts.size.coerceAtLeast(1)
+            if (modalCache.peekMeta(windowChunk.cacheKey, expectedCount) != null) {
+                completedKeys.add(windowChunk.cacheKey)
+                if (job.options.pinCompletedAudio &&
+                    !cacheManager.index.isPinned(TtsCacheProvider.MODAL, windowChunk.cacheKey)
+                ) {
+                    cacheManager.setPinned(
+                        listOf(TtsCacheMetadataIndex.entryId(TtsCacheProvider.MODAL.key, windowChunk.cacheKey)),
+                        true
+                    )
+                }
+            }
+        }
+
+        val initialCachedOccurrences = payload.chunks.count { it.cacheKey in completedKeys }
+        job = updateProgressFromCompletedKeys(jobId, payload, completedKeys, initialCachedOccurrences, null) ?: return
+        serviceBridge.onOngoingProgressChanged(job, runnableQueueCount())
+
+        val remaining = uniqueWindows.withIndex().filter { it.value.cacheKey !in completedKeys }
+        if (remaining.isEmpty()) {
+            completeJob(jobId, payload, completedKeys, initialCachedOccurrences)
+            return
+        }
+
+        if (remaining.size > job.confirmedUncachedChunks) {
+            failJob(
+                jobId,
+                "Uncached batch count (${remaining.size}) exceeded confirmed limit (${job.confirmedUncachedChunks}). Confirm again before waking GPU.",
+                remaining.first().index,
+                remaining.first().value.cacheKey
+            )
+            return
+        }
+
+        job = queueStore.updateJob(jobId) {
+            it.copy(statusDetail = "Waking GPU & generating\u2026", updatedAtMs = clockMs())
+        } ?: run {
+            haltQueueForPersistFailure(jobId, stopActive = true)
+            return
+        }
+        refreshSnapshotFromStore()
+        serviceBridge.onOngoingProgressChanged(job, runnableQueueCount())
+
+        val outcome = ModalPregenRunner.runRemainingWindows(
+            job = job,
+            params = modalParams,
+            remaining = remaining,
+            serverConfig = modalConfigProvider(),
+            cacheManager = cacheManager,
+            synthesizer = modalBatchSynthesizer,
+            checkConstraints = ::checkConstraints,
+            isPauseOrTimeoutRequested = { pauseRequested.get() || serviceTimeoutInProgress.get() },
+            isCancelRequested = { cancelRequested.get() },
+            onWindowInFlightChange = { key, active ->
+                if (active) inFlightKeys.add(key) else inFlightKeys.remove(key)
+                syncActiveRegistry()
+                refreshSnapshotFromStore()
+            },
+            onWindowCompleted = { key, chTitle ->
+                completedKeys.add(key)
+                val updated = updateProgressFromCompletedKeys(
+                    jobId, payload, completedKeys, initialCachedOccurrences, chTitle
+                )
+                if (updated != null) {
+                    serviceBridge.onOngoingProgressChanged(updated, runnableQueueCount())
+                    true
+                } else {
+                    false
+                }
+            }
+        )
+
+        if (cancelRequested.get() || outcome is ModalPregenRunOutcome.Cancelled) return
+
+        when (outcome) {
+            is ModalPregenRunOutcome.Failed -> {
+                failJob(jobId, outcome.message, outcome.chunkIndex, outcome.cacheKey)
+            }
+            is ModalPregenRunOutcome.ConstraintPause -> {
+                val paused = queueStore.updateJob(jobId) {
+                    it.copy(status = outcome.status, statusDetail = outcome.reason, updatedAtMs = clockMs())
+                }
+                if (paused == null) {
+                    haltQueueForPersistFailure(jobId, stopActive = true)
+                    return
+                }
+                refreshSnapshotFromStore()
+                val title = when (outcome.status) {
+                    FishPregenJobStatus.WAITING_WIFI -> "Waiting for Wi-Fi · ${paused.bookTitle}"
+                    FishPregenJobStatus.WAITING_CHARGING -> "Waiting for charger · ${paused.bookTitle}"
+                    FishPregenJobStatus.WAITING_NETWORK -> "Waiting for network · ${paused.bookTitle}"
+                    else -> "${paused.engineLabel} paused · ${paused.bookTitle}"
+                }
+                serviceBridge.onJobPausedOrFailed(paused, title, outcome.reason, allowResumeAction = true)
+            }
+            is ModalPregenRunOutcome.Paused -> {
+                val paused = queueStore.updateJob(jobId) {
+                    it.copy(
+                        status = FishPregenJobStatus.PAUSED,
+                        statusDetail = "Paused (${it.completedChunks}/${it.totalChunks} cached)",
+                        updatedAtMs = clockMs()
+                    )
+                }
+                if (paused == null) {
+                    haltQueueForPersistFailure(jobId, stopActive = true)
+                    return
+                }
+                refreshSnapshotFromStore()
+                if (!serviceTimeoutInProgress.get()) {
+                    serviceBridge.onJobPausedOrFailed(
+                        job = paused,
+                        title = "${paused.engineLabel} paused · ${paused.bookTitle}",
+                        message = "Tap Resume to continue from cached progress",
+                        allowResumeAction = true
+                    )
+                }
+            }
+            is ModalPregenRunOutcome.CompletedAll -> {
+                val completedOccurrences = payload.chunks.count { it.cacheKey in completedKeys }
+                if (completedOccurrences >= payload.chunks.size) {
+                    completeJob(jobId, payload, completedKeys, initialCachedOccurrences)
+                } else {
+                    queueHalted.set(true)
+                    val paused = queueStore.updateJob(jobId) {
+                        it.copy(
+                            status = FishPregenJobStatus.PAUSED,
+                            statusDetail = "Paused (${it.completedChunks}/${it.totalChunks} cached) \u2014 tap Resume to continue",
+                            updatedAtMs = clockMs()
+                        )
+                    } ?: run {
+                        haltQueueForPersistFailure(jobId, stopActive = true)
+                        return
+                    }
+                    refreshSnapshotFromStore()
+                    serviceBridge.onJobPausedOrFailed(
+                        job = paused,
+                        title = "${paused.engineLabel} paused · ${paused.bookTitle}",
+                        message = "Tap Resume to continue from cached progress",
+                        allowResumeAction = true
+                    )
+                }
+            }
+            is ModalPregenRunOutcome.Cancelled -> Unit
         }
     }
 
@@ -1137,7 +1431,7 @@ class FishPregenCoordinator internal constructor(
         if (failed.status != FishPregenJobStatus.FAILED) return
         serviceBridge.onJobPausedOrFailed(
             job = failed,
-            title = "Fish Audio paused on error · ${failed.bookTitle}",
+            title = "${failed.engineLabel} paused on error · ${failed.bookTitle}",
             message = message,
             allowResumeAction = true
         )
@@ -1148,7 +1442,7 @@ class FishPregenCoordinator internal constructor(
         if (snapshot.isEmpty()) {
             TtsActivePlaybackRegistry.clearOwner(activeOwnerId)
         } else {
-            TtsActivePlaybackRegistry.setActiveKeys(activeOwnerId, TtsCacheProvider.FISH_API, snapshot)
+            TtsActivePlaybackRegistry.setActiveKeys(activeOwnerId, activeProvider, snapshot)
         }
     }
 
@@ -1191,6 +1485,7 @@ class FishPregenCoordinator internal constructor(
         private fun createProductionInstance(appContext: Context): FishPregenCoordinator {
             val pinnedRoot = File(appContext.filesDir, TtsCacheManager.PINNED_ROOT_DIR_NAME)
             val configStore = FishApiConfigStore(appContext)
+            val modalConfigStore = ModalTtsConfigStore(appContext)
             val bridge = AndroidFishPregenServiceBridge(appContext)
             val coordinator = FishPregenCoordinator(
                 queueStore = FishPregenQueueStore(pinnedRoot),
@@ -1199,7 +1494,8 @@ class FishPregenCoordinator internal constructor(
                 apiKeyProvider = { configStore.load().apiKey },
                 deviceStateProvider = { FishPregenBatteryHelper.captureDeviceState(appContext) },
                 notificationsEnabledProvider = { FishPregenBatteryHelper.areNotificationsAllowed(appContext) },
-                serviceBridge = bridge
+                serviceBridge = bridge,
+                modalConfigProvider = { modalConfigStore.load() }
             )
             bridge.bindCoordinator(coordinator)
             return coordinator

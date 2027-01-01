@@ -311,6 +311,7 @@ data class ReaderThemeSettings(
     val rsvpWordsPerChunk: Int = 1,
     val keepScreenAwake: Boolean = true,
     val customHighlightColorArgb: Int = 0xFFA65C9C.toInt(),
+    val highlightSlotColors: List<Int> = emptyList(),
     val ttsEngine: String = "EDGE",
     val ttsEdgeVoiceName: String = "en-US-AndrewNeural",
     val ttsEdgeVoiceDisplay: String = "Andrew (US)",

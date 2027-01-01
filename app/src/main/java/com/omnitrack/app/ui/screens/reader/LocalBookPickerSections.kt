@@ -270,7 +270,7 @@ internal fun LocalBookPickerHeaderAndSearch(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
+        Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = AccentGold, modifier = Modifier.size(16.dp))
         BasicTextField(
             value = searchQuery,
             onValueChange = onSearchQueryChange,
@@ -300,9 +300,25 @@ internal fun LocalBookPickerHeaderAndSearch(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PickerMiniPill(label = "Select All", selected = false, onClick = onSelectAll)
-            PickerMiniPill(label = "None", selected = false, onClick = onSelectNone)
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Select All",
+                color = AccentGold,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clickable(onClick = onSelectAll)
+                    .padding(vertical = 4.dp)
+            )
+            Text(
+                text = "Select None",
+                color = TextSecondary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clickable(onClick = onSelectNone)
+                    .padding(vertical = 4.dp)
+            )
         }
         PickerMiniPill(
             label = "Sort & Filter",

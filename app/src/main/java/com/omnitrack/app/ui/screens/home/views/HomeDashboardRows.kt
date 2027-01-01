@@ -383,11 +383,11 @@ internal fun HomeDashboardStatsStripItem(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(text = "${statsSnapshot.first} Active", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        Text(text = "${statsSnapshot.first} Active", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AccentGold)
                         Text("\u00B7", fontSize = 12.sp, color = TextSecondary.copy(alpha = 0.45f))
                         Text(text = "${statsSnapshot.second}d Streak", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AccentGold)
                         Text("\u00B7", fontSize = 12.sp, color = TextSecondary.copy(alpha = 0.45f))
-                        Text(text = "${statsSnapshot.third} Done", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        Text(text = "${statsSnapshot.third} Done", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AccentGold)
                     }
                     Text(
                         text = "History \u203A",
@@ -414,11 +414,11 @@ internal fun HomeDashboardStatsStripItem(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CompactStatCell(value = "${statsSnapshot.first}", label = "Active", modifier = Modifier.weight(1f))
+                    CompactStatCell(value = "${statsSnapshot.first}", label = "Active", highlight = true, modifier = Modifier.weight(1f))
                     Box(modifier = Modifier.width(0.6.dp).height(26.dp).background(Color.White.copy(alpha = 0.08f)))
                     CompactStatCell(value = "${statsSnapshot.second}d", label = "Streak", highlight = true, modifier = Modifier.weight(1f))
                     Box(modifier = Modifier.width(0.6.dp).height(26.dp).background(Color.White.copy(alpha = 0.08f)))
-                    CompactStatCell(value = "${statsSnapshot.third}", label = "Completed", modifier = Modifier.weight(1f))
+                    CompactStatCell(value = "${statsSnapshot.third}", label = "Completed", highlight = true, modifier = Modifier.weight(1f))
                 }
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
             }

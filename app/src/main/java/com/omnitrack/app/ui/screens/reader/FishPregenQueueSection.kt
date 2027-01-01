@@ -249,7 +249,7 @@ private fun FishPregenJobRow(
 
         val pinSuffix = if (job.options.pinCompletedAudio) " · Pin" else ""
         Text(
-            text = "${job.scopeLabel} · $safeVoice · ${job.modelLabel} · ${job.settingsSummary}$pinSuffix",
+            text = "${job.engineLabel} · ${job.scopeLabel} · $safeVoice · ${job.modelLabel} · ${job.settingsSummary}$pinSuffix",
             color = Color.White.copy(alpha = 0.60f),
             fontSize = 12.sp,
             maxLines = 2,
@@ -258,7 +258,7 @@ private fun FishPregenJobRow(
 
         val chapterPart = job.currentChapterTitle.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty()
         Text(
-            text = "$chapterPart${job.completedChunks}/${job.totalChunks} chunks (${job.progressPercent}%)",
+            text = "$chapterPart${job.completedChunks}/${job.totalChunks} ${job.unitLabel} (${job.progressPercent}%)",
             color = Color.White.copy(alpha = 0.78f),
             fontSize = 12.sp
         )

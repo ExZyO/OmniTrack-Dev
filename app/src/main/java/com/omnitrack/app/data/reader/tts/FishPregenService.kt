@@ -217,7 +217,7 @@ class FishPregenService : Service() {
             return false
         }
         val willStop = if (startIdAtCheck > 0) {
-            stopSelf(startIdAtCheck)
+            stopSelfResult(startIdAtCheck)
         } else {
             stopSelf()
             true

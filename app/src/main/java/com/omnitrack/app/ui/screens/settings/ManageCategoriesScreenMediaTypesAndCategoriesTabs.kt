@@ -429,7 +429,7 @@ internal fun ColumnScope.ManageCategoriesTabContent(
             ) {
                 val allSelected = selectedCategoryIds.size == currentCategories.size && currentCategories.isNotEmpty()
                 Text(
-                    text = if (allSelected) "Deselect All" else "Select All (${currentCategories.size})",
+                    text = if (allSelected) "Select None" else "Select All (${currentCategories.size})",
                     color = AccentGold,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,

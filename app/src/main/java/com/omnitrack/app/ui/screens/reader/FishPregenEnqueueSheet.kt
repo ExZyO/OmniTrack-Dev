@@ -1,6 +1,7 @@
 package com.omnitrack.app.ui.screens.reader
 
 import android.Manifest
+import android.content.Context
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -64,7 +65,17 @@ import com.omnitrack.app.data.reader.tts.FishPregenJobRecord
 import com.omnitrack.app.data.reader.tts.FishPregenPlannedChapterInput
 import com.omnitrack.app.data.reader.tts.FishPregenPreparedPlan
 import com.omnitrack.app.data.reader.tts.FishPregenScope
+import com.omnitrack.app.data.reader.tts.FishRequestParams
+import com.omnitrack.app.data.reader.tts.ModalPregenEstimator
+import com.omnitrack.app.data.reader.tts.ModalPregenParamsSnapshot
+import com.omnitrack.app.data.reader.tts.ModalPregenPlannedChapterInput
+import com.omnitrack.app.data.reader.tts.ModalPregenPreparedPlan
+import com.omnitrack.app.data.reader.tts.ModalTtsBatchPlanner
+import com.omnitrack.app.data.reader.tts.ModalTtsConfigStore
+import com.omnitrack.app.data.reader.tts.ModalTtsProtocol
 import com.omnitrack.app.data.reader.tts.ReaderTtsSegmenter
+import com.omnitrack.app.data.reader.tts.TtsCacheManager
+import com.omnitrack.app.data.reader.tts.TtsCacheProvider
 import com.omnitrack.app.data.reader.tts.TtsCacheSnapshotBuilder
 import com.omnitrack.app.data.reader.tts.TtsDivideMode
 import com.omnitrack.app.data.reader.tts.TtsPlaybackContext
@@ -106,12 +117,22 @@ fun FishPregenEnqueueDialog(
     val context = LocalContext.current
     val coordinator = remember(context) { FishPregenCoordinator.getInstance(context) }
     val chunkFetcher = remember(context) { FishApiChunkFetcher.getInstance(context) }
+    val cacheManager = remember(context) { TtsCacheManager.getInstance(context) }
     val pregenSnap by coordinator.uiState.collectAsState()
 
     val maxIndex = (chapters.size - 1).coerceAtLeast(0)
     val safeCurrentIdx = currentChapterIndex.coerceIn(0, maxIndex)
     val remainingFromCurrent = (chapters.size - safeCurrentIdx).coerceAtLeast(1)
 
+    var selectedEngine by remember {
+        mutableStateOf(
+            if (settings.ttsEngine.equals("MODAL", ignoreCase = true)) {
+                TtsCacheProvider.MODAL
+            } else {
+                TtsCacheProvider.FISH_API
+            }
+        )
+    }
     var selectedScope by remember { mutableStateOf(FishPregenScope.CURRENT_CHAPTER) }
     var nextNCount by remember { mutableIntStateOf(5.coerceAtMost(remainingFromCurrent)) }
     var rangeStart by remember { mutableIntStateOf(safeCurrentIdx) }
@@ -119,17 +140,22 @@ fun FishPregenEnqueueDialog(
     var options by remember { mutableStateOf(pregenSnap.defaultOptions) }
 
     var isEstimating by remember { mutableStateOf(true) }
-    var scanProgressText by remember { mutableStateOf("Preparing estimate…") }
+    var scanProgressText by remember { mutableStateOf("Preparing estimate\u2026") }
     var configError by remember { mutableStateOf<String?>(null) }
     var preparedPlan by remember { mutableStateOf<FishPregenPreparedPlan?>(null) }
+    var preparedModalPlan by remember { mutableStateOf<ModalPregenPreparedPlan?>(null) }
     var pendingEnqueueAfterNotifPerm by remember { mutableStateOf(false) }
 
     val params = remember(settings) { FishApiChunkFetcher.buildParamsOrNull(settings) }
+    val modalParams = remember(settings) { ModalPregenParamsSnapshot.fromSettings(settings) }
     val safeVoiceDisplay = remember(settings.ttsFishApiVoiceDisplay, settings.ttsFishApiVoiceId) {
         FishPregenEstimator.sanitizeVoiceDisplay(
             rawDisplay = settings.ttsFishApiVoiceDisplay,
             rawReferenceId = settings.ttsFishApiVoiceId
         )
+    }
+    val safeModalVoiceDisplay = remember(settings.ttsModalVoiceName) {
+        FishPregenEstimator.sanitizeVoiceDisplay(settings.ttsModalVoiceName, null)
     }
 
     val selectedIndices: List<Int> = remember(selectedScope, nextNCount, rangeStart, rangeEnd, safeCurrentIdx, maxIndex) {
@@ -158,15 +184,11 @@ fun FishPregenEnqueueDialog(
         }
     }
 
-    LaunchedEffect(selectedIndices, params, replaceRules, ttsFilters, settings.ttsDivideBy) {
+    LaunchedEffect(selectedEngine, selectedIndices, params, modalParams, replaceRules, ttsFilters, settings.ttsDivideBy) {
         isEstimating = true
         preparedPlan = null
+        preparedModalPlan = null
         configError = null
-        if (params == null) {
-            configError = "Unsupported Fish Audio model selected. Choose a model in Fish API settings."
-            isEstimating = false
-            return@LaunchedEffect
-        }
         if (selectedIndices.isEmpty()) {
             configError = "No chapters available to pre-generate."
             isEstimating = false
@@ -174,68 +196,47 @@ fun FishPregenEnqueueDialog(
         }
         try {
             val divideMode = TtsDivideMode.fromKey(settings.ttsDivideBy)
-            val plannedInputs = ArrayList<FishPregenPlannedChapterInput>(selectedIndices.size)
-            for ((pos, chIdx) in selectedIndices.withIndex()) {
-                scanProgressText = if (selectedIndices.size > 1) {
-                    "Scanning chapter ${pos + 1} of ${selectedIndices.size}…"
-                } else {
-                    "Scanning chapter text & cache…"
-                }
-                val entry = chapters.getOrNull(chIdx) ?: continue
-                val blocks = withContext(Dispatchers.IO) { loadChapterBlocks(chIdx) }
-                val planned = withContext(Dispatchers.IO) {
-                    val segs = ReaderTtsSegmenter.buildSegments(blocks, divideMode, replaceRules, ttsFilters)
-                    FishApiChunkPlanner.planSegments(segs)
-                }
-                val ctx = TtsPlaybackContext.create(
-                    mediaId = mediaId,
-                    epubUri = epubUri,
-                    mediaTitle = bookTitle,
-                    sessionTitle = bookTitle,
-                    chapterIndex = chIdx,
-                    chapterHref = entry.href,
-                    chapterTitle = entry.title
-                )
-                plannedInputs.add(
-                    FishPregenPlannedChapterInput(
-                        chapterIndex = chIdx,
-                        chapterId = ctx.chapterId,
-                        chapterTitle = ctx.chapterTitle,
-                        chunks = planned
-                    )
-                )
-            }
-
-            val built = withContext(Dispatchers.IO) {
-                FishPregenEstimator.prepareAndEstimate(
+            if (selectedEngine == TtsCacheProvider.MODAL) {
+                val (plan, err) = prepareModalPregenPlan(
+                    context = context,
+                    cacheManager = cacheManager,
                     bookId = bookId,
                     bookTitle = bookTitle,
                     epubUri = epubUri,
                     mediaId = mediaId,
                     scopeLabel = scopeLabel,
-                    rawVoiceDisplay = safeVoiceDisplay,
-                    params = params,
-                    chapters = plannedInputs,
-                    isCachedFn = { key, fmt -> chunkFetcher.peekDiskMeta(key, fmt) != null }
+                    chapters = chapters,
+                    selectedIndices = selectedIndices,
+                    modalParams = modalParams,
+                    divideMode = divideMode,
+                    replaceRules = replaceRules,
+                    ttsFilters = ttsFilters,
+                    loadChapterBlocks = loadChapterBlocks,
+                    onProgress = { scanProgressText = it }
                 )
-            }
-            if (built.payloadChunks.isEmpty()) {
-                configError = "Selected chapters have no readable text after filters."
+                preparedModalPlan = plan
+                configError = err
             } else {
-                // Only validate Fish API key when uncached network chunks actually remain.
-                if (!built.estimate.allAlreadyCached) {
-                    val validationErr = withContext(Dispatchers.IO) {
-                        val cfg = FishApiConfigStore(context.applicationContext).load()
-                        val cleanKey = FishApiProtocol.sanitizeApiKey(cfg.apiKey)
-                        FishApiProtocol.validateApiKey(cleanKey)
-                            ?: if (params.referenceId.isNotEmpty()) FishApiProtocol.validateReferenceId(params.referenceId) else null
-                    }
-                    if (validationErr != null) {
-                        configError = validationErr
-                        return@LaunchedEffect
-                    }
-                }
-                preparedPlan = built
+                val (plan, err) = prepareFishPregenPlan(
+                    context = context,
+                    chunkFetcher = chunkFetcher,
+                    bookId = bookId,
+                    bookTitle = bookTitle,
+                    epubUri = epubUri,
+                    mediaId = mediaId,
+                    scopeLabel = scopeLabel,
+                    safeVoiceDisplay = safeVoiceDisplay,
+                    chapters = chapters,
+                    selectedIndices = selectedIndices,
+                    params = params,
+                    divideMode = divideMode,
+                    replaceRules = replaceRules,
+                    ttsFilters = ttsFilters,
+                    loadChapterBlocks = loadChapterBlocks,
+                    onProgress = { scanProgressText = it }
+                )
+                preparedPlan = plan
+                configError = err
             }
         } catch (ce: CancellationException) {
             throw ce
@@ -247,6 +248,27 @@ fun FishPregenEnqueueDialog(
     }
 
     fun submitEnqueue() {
+        if (selectedEngine == TtsCacheProvider.MODAL) {
+            val modalPlan = preparedModalPlan ?: return
+            val res = coordinator.enqueueModalJob(
+                plan = modalPlan,
+                options = options,
+                confirmedUncachedWindows = modalPlan.estimate.uncachedWindows
+            )
+            res.onSuccess { job ->
+                val msg = if (modalPlan.estimate.allAlreadyCached) {
+                    "All batches already cached \u2014 pinning offline audio\u2026"
+                } else {
+                    "Queued ${modalPlan.scopeLabel} for Modal Fish generation"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                onEnqueued(job)
+                onDismiss()
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "Could not queue Modal generation", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         val plan = preparedPlan ?: return
         val res = coordinator.enqueueJob(
             plan = plan,
@@ -255,7 +277,7 @@ fun FishPregenEnqueueDialog(
         )
         res.onSuccess { job ->
             val msg = if (plan.estimate.allAlreadyCached) {
-                "All chunks already cached — pinning audio…"
+                "All chunks already cached \u2014 pinning audio\u2026"
             } else {
                 "Queued ${plan.scopeLabel} for background generation"
             }
@@ -285,7 +307,8 @@ fun FishPregenEnqueueDialog(
     }
 
     fun onConfirmClick() {
-        if (preparedPlan == null || isEstimating) return
+        val hasPlan = if (selectedEngine == TtsCacheProvider.MODAL) preparedModalPlan != null else preparedPlan != null
+        if (!hasPlan || isEstimating) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !FishPregenBatteryHelper.areNotificationsAllowed(context)
         ) {
@@ -322,7 +345,11 @@ fun FishPregenEnqueueDialog(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Pre-generate Fish Audio",
+                        text = if (selectedEngine == TtsCacheProvider.MODAL) {
+                            "Pre-generate Modal Audio"
+                        } else {
+                            "Pre-generate Fish Audio"
+                        },
                         color = Color.White,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold
@@ -342,6 +369,26 @@ fun FishPregenEnqueueDialog(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
+                item(key = "engine_section") {
+                    SectionLabel("VOICE ENGINE")
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        ScopeOptionRow(
+                            title = "Fish Audio",
+                            subtitle = safeVoiceDisplay,
+                            selected = selectedEngine == TtsCacheProvider.FISH_API,
+                            onClick = { selectedEngine = TtsCacheProvider.FISH_API }
+                        )
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        ScopeOptionRow(
+                            title = "Modal Fish (S2 Pro)",
+                            subtitle = if (modalParams.voiceName.isBlank()) "No voice selected" else safeModalVoiceDisplay,
+                            selected = selectedEngine == TtsCacheProvider.MODAL,
+                            onClick = { selectedEngine = TtsCacheProvider.MODAL }
+                        )
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+                    }
+                }
+
                 item(key = "scope_header") {
                     SectionLabel("CHAPTER SCOPE")
                 }
@@ -452,6 +499,14 @@ fun FishPregenEnqueueDialog(
                             lineHeight = 18.sp,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
                         )
+                    } else if (selectedEngine == TtsCacheProvider.MODAL) {
+                        val modalPlan = preparedModalPlan
+                        if (modalPlan != null) {
+                            ModalPregenEstimateRows(
+                                voiceDisplay = safeModalVoiceDisplay,
+                                plan = modalPlan
+                            )
+                        }
                     } else {
                         val plan = preparedPlan
                         if (plan != null) {
@@ -541,9 +596,16 @@ fun FishPregenEnqueueDialog(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 val plan = preparedPlan
-                val canConfirm = !isEstimating && plan != null && configError == null
+                val modalPlan = preparedModalPlan
+                val canConfirm = !isEstimating && configError == null &&
+                    (if (selectedEngine == TtsCacheProvider.MODAL) modalPlan != null else plan != null)
                 val actionLabel = when {
-                    isEstimating -> "Estimating…"
+                    isEstimating -> "Estimating\u2026"
+                    selectedEngine == TtsCacheProvider.MODAL -> when {
+                        modalPlan?.estimate?.allAlreadyCached == true ->
+                            if (options.pinCompletedAudio) "Pin Cached Audio" else "Already Cached"
+                        else -> "Wake GPU & Generate"
+                    }
                     plan?.estimate?.allAlreadyCached == true -> if (options.pinCompletedAudio) "Pin Cached Audio" else "Already Cached"
                     plan?.estimate?.isFreeTier == false -> "Confirm & Generate (${plan.estimate.formattedCostSummary()})"
                     else -> "Confirm & Generate"
@@ -561,6 +623,52 @@ fun FishPregenEnqueueDialog(
             }
         }
     }
+}
+
+@Composable
+private fun ModalPregenEstimateRows(
+    voiceDisplay: String,
+    plan: ModalPregenPreparedPlan
+) {
+    val est = plan.estimate
+    val numFmt = remember { NumberFormat.getIntegerInstance() }
+    EstimateMetricRow(
+        label = "Voice & model",
+        value = "$voiceDisplay \u00B7 Fish S2 Pro \u00B7 ${plan.params.settingsSummary()}"
+    )
+    EstimateMetricRow(
+        label = "Scope",
+        value = "${est.chapterCount} ch. \u00B7 ${est.totalWindows} batch${if (est.totalWindows == 1) "" else "es"} (${est.totalSentences} chunks)"
+    )
+    EstimateMetricRow(
+        label = "Already cached",
+        value = "${est.cachedWindows} batch${if (est.cachedWindows == 1) "" else "es"} (skipped, no GPU wake)",
+        valueColor = if (est.cachedWindows > 0) Color(0xFF81C784) else Color.White.copy(alpha = 0.65f)
+    )
+    EstimateMetricRow(
+        label = "To generate",
+        value = "${est.uncachedWindows} batch${if (est.uncachedWindows == 1) "" else "es"} \u00B7 ${est.uncachedSentences} chunks \u00B7 ${numFmt.format(est.uncachedChars)} chars"
+    )
+    EstimateMetricRow(
+        label = "Estimated storage",
+        value = if (est.uncachedWindows == 0) {
+            "0 B new"
+        } else {
+            "~${TtsCacheSnapshotBuilder.formatBytes(est.estimatedStorageBytes)} (${TtsCacheSnapshotBuilder.formatDuration(est.estimatedAudioDurationMs)})"
+        }
+    )
+    EstimateMetricRow(
+        label = "GPU run",
+        value = est.formattedGpuSummary(),
+        valueColor = if (est.uncachedWindows > 0) AccentGold else Color(0xFF81C784)
+    )
+    Text(
+        text = est.gpuNote,
+        color = Color.White.copy(alpha = 0.56f),
+        fontSize = 11.5.sp,
+        lineHeight = 16.sp,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+    )
 }
 
 @Composable
@@ -714,4 +822,171 @@ private fun OptionToggleRow(
             )
         )
     }
+}
+
+private suspend fun prepareModalPregenPlan(
+    context: Context,
+    cacheManager: TtsCacheManager,
+    bookId: String,
+    bookTitle: String,
+    epubUri: String,
+    mediaId: Long,
+    scopeLabel: String,
+    chapters: List<FishPregenChapterPickerEntry>,
+    selectedIndices: List<Int>,
+    modalParams: ModalPregenParamsSnapshot,
+    divideMode: TtsDivideMode,
+    replaceRules: List<CompiledReplaceRule>,
+    ttsFilters: List<CompiledReplaceRule>,
+    loadChapterBlocks: suspend (Int) -> List<EpubBlock>,
+    onProgress: (String) -> Unit
+): Pair<ModalPregenPreparedPlan?, String?> {
+    if (modalParams.voiceName.isBlank()) {
+        return null to "Choose a Modal voice in Voices & Engine settings first."
+    }
+    val modalCfg = withContext(Dispatchers.IO) {
+        ModalTtsConfigStore(context.applicationContext).load()
+    }
+    if (modalCfg.ttsUrl.isBlank()) {
+        return null to "Configure your Modal TTS Server URL in Voices & Engine settings first."
+    }
+    val plannedModalChapters = ArrayList<ModalPregenPlannedChapterInput>(selectedIndices.size)
+    for ((pos, chIdx) in selectedIndices.withIndex()) {
+        onProgress(
+            if (selectedIndices.size > 1) {
+                "Scanning chapter ${pos + 1} of ${selectedIndices.size}\u2026"
+            } else {
+                "Scanning chapter text & cache\u2026"
+            }
+        )
+        val entry = chapters.getOrNull(chIdx) ?: continue
+        val blocks = withContext(Dispatchers.IO) { loadChapterBlocks(chIdx) }
+        val windows = withContext(Dispatchers.IO) {
+            val segs = ReaderTtsSegmenter.buildSegments(blocks, divideMode, replaceRules, ttsFilters)
+            val planned = ModalTtsBatchPlanner.planSegments(segs)
+            ModalTtsBatchPlanner.buildWindows(planned)
+        }
+        val ctx = TtsPlaybackContext.create(
+            mediaId = mediaId,
+            epubUri = epubUri,
+            mediaTitle = bookTitle,
+            sessionTitle = bookTitle,
+            chapterIndex = chIdx,
+            chapterHref = entry.href,
+            chapterTitle = entry.title
+        )
+        plannedModalChapters.add(
+            ModalPregenPlannedChapterInput(
+                chapterIndex = chIdx,
+                chapterId = ctx.chapterId,
+                chapterTitle = ctx.chapterTitle,
+                windows = windows
+            )
+        )
+    }
+    val builtModal = withContext(Dispatchers.IO) {
+        ModalPregenEstimator.prepareAndEstimate(
+            bookId = bookId,
+            bookTitle = bookTitle,
+            epubUri = epubUri,
+            mediaId = mediaId,
+            scopeLabel = scopeLabel,
+            ttsUrl = modalCfg.ttsUrl,
+            params = modalParams,
+            chapters = plannedModalChapters,
+            isCachedFn = { key, count -> cacheManager.modalCache.peekMeta(key, count) != null }
+        )
+    }
+    if (builtModal.payloadChunks.isEmpty()) {
+        return null to "Selected chapters have no readable text after filters."
+    }
+    if (!builtModal.estimate.allAlreadyCached) {
+        val err = ModalTtsProtocol.validateUrl(modalCfg.ttsUrl, "TTS Server URL")
+            ?: ModalTtsProtocol.validateApiKey(ModalTtsProtocol.sanitizeApiKey(modalCfg.apiKey))
+            ?: ModalTtsProtocol.validateVoiceName(modalParams.voiceName)
+        if (err != null) return null to err
+    }
+    return builtModal to null
+}
+
+private suspend fun prepareFishPregenPlan(
+    context: Context,
+    chunkFetcher: FishApiChunkFetcher,
+    bookId: String,
+    bookTitle: String,
+    epubUri: String,
+    mediaId: Long,
+    scopeLabel: String,
+    safeVoiceDisplay: String,
+    chapters: List<FishPregenChapterPickerEntry>,
+    selectedIndices: List<Int>,
+    params: FishRequestParams?,
+    divideMode: TtsDivideMode,
+    replaceRules: List<CompiledReplaceRule>,
+    ttsFilters: List<CompiledReplaceRule>,
+    loadChapterBlocks: suspend (Int) -> List<EpubBlock>,
+    onProgress: (String) -> Unit
+): Pair<FishPregenPreparedPlan?, String?> {
+    if (params == null) {
+        return null to "Unsupported Fish Audio model selected. Choose a model in Fish API settings."
+    }
+    val plannedInputs = ArrayList<FishPregenPlannedChapterInput>(selectedIndices.size)
+    for ((pos, chIdx) in selectedIndices.withIndex()) {
+        onProgress(
+            if (selectedIndices.size > 1) {
+                "Scanning chapter ${pos + 1} of ${selectedIndices.size}\u2026"
+            } else {
+                "Scanning chapter text & cache\u2026"
+            }
+        )
+        val entry = chapters.getOrNull(chIdx) ?: continue
+        val blocks = withContext(Dispatchers.IO) { loadChapterBlocks(chIdx) }
+        val planned = withContext(Dispatchers.IO) {
+            val segs = ReaderTtsSegmenter.buildSegments(blocks, divideMode, replaceRules, ttsFilters)
+            FishApiChunkPlanner.planSegments(segs)
+        }
+        val ctx = TtsPlaybackContext.create(
+            mediaId = mediaId,
+            epubUri = epubUri,
+            mediaTitle = bookTitle,
+            sessionTitle = bookTitle,
+            chapterIndex = chIdx,
+            chapterHref = entry.href,
+            chapterTitle = entry.title
+        )
+        plannedInputs.add(
+            FishPregenPlannedChapterInput(
+                chapterIndex = chIdx,
+                chapterId = ctx.chapterId,
+                chapterTitle = ctx.chapterTitle,
+                chunks = planned
+            )
+        )
+    }
+    val built = withContext(Dispatchers.IO) {
+        FishPregenEstimator.prepareAndEstimate(
+            bookId = bookId,
+            bookTitle = bookTitle,
+            epubUri = epubUri,
+            mediaId = mediaId,
+            scopeLabel = scopeLabel,
+            rawVoiceDisplay = safeVoiceDisplay,
+            params = params,
+            chapters = plannedInputs,
+            isCachedFn = { key, fmt -> chunkFetcher.peekDiskMeta(key, fmt) != null }
+        )
+    }
+    if (built.payloadChunks.isEmpty()) {
+        return null to "Selected chapters have no readable text after filters."
+    }
+    if (!built.estimate.allAlreadyCached) {
+        val validationErr = withContext(Dispatchers.IO) {
+            val cfg = FishApiConfigStore(context.applicationContext).load()
+            val cleanKey = FishApiProtocol.sanitizeApiKey(cfg.apiKey)
+            FishApiProtocol.validateApiKey(cleanKey)
+                ?: if (params.referenceId.isNotEmpty()) FishApiProtocol.validateReferenceId(params.referenceId) else null
+        }
+        if (validationErr != null) return null to validationErr
+    }
+    return built to null
 }

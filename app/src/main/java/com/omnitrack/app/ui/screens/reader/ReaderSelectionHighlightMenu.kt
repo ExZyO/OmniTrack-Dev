@@ -5,9 +5,11 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -75,8 +77,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -233,6 +237,7 @@ internal fun buildDictionaryLookupUrl(
  * - Tier 2: 5 rounded color pills + perfectly centered borderless crisp white '+'
  * - Tier 3: Optional Delete icon + divider + Copy | Highlight | Dict. | Note | More
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ReaderSelectionToolbar(
     selection: ActiveInPlaceSelection,
@@ -257,7 +262,9 @@ fun ReaderSelectionToolbar(
     onSelectParagraph: () -> Unit,
     onDelete: (() -> Unit)? = null,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    highlightSlotColors: List<Int> = PRESET_HIGHLIGHT_COLORS,
+    onUpdateHighlightSlot: ((slotIndex: Int, colorArgb: Int) -> Unit)? = null
 ) {
     val selectedSlice = selection.selectedText
     var activeStyle by remember(
@@ -281,8 +288,11 @@ fun ReaderSelectionToolbar(
         mutableIntStateOf(selection.colorArgb)
     }
     var showCustomColorPicker by remember { mutableStateOf(false) }
+    var editingSlotIndex by remember { mutableStateOf<Int?>(null) }
     var showNoteDialog by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    val resolvedSlots = remember(highlightSlotColors) { normalizeHighlightSlotColors(highlightSlotColors) }
+    val haptics = LocalHapticFeedback.current
 
     val density = LocalDensity.current
     var toolbarHeightPx by remember { mutableIntStateOf(with(density) { 132.dp.roundToPx() }) }
@@ -386,7 +396,7 @@ fun ReaderSelectionToolbar(
 
             Spacer(Modifier.height(6.dp))
 
-            // Tier 2: 5 rounded color pills + centered borderless crisp white '+'
+            // Tier 2: 5 customisable rounded colour pills (tap to apply, long-press to customise slot) + '+'
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -394,22 +404,32 @@ fun ReaderSelectionToolbar(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PRESET_HIGHLIGHT_COLORS.forEach { argb ->
+                resolvedSlots.forEachIndexed { slotIndex, argb ->
                     val selected = activeColorArgb == argb
+                    val pillAlpha = (((argb ushr 24) and 0xFF) / 255f).let { raw ->
+                        if (raw <= 0.01f || raw >= 0.99f) 1f else raw.coerceIn(0.32f, 1f)
+                    }
                     Box(
                         modifier = Modifier
                             .size(width = 44.dp, height = 44.dp)
-                            .clickable {
-                                activeColorArgb = argb
-                                onStyleColorChange(activeStyle, argb)
-                            },
+                            .combinedClickable(
+                                onClick = {
+                                    activeColorArgb = argb
+                                    onStyleColorChange(activeStyle, argb)
+                                },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    editingSlotIndex = slotIndex
+                                }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(width = 38.dp, height = 18.dp)
                                 .clip(RoundedCornerShape(9.dp))
-                                .background(Color(argb))
+                                .background(Color(0xFF1F1F1F))
+                                .background(Color(argb).copy(alpha = pillAlpha))
                                 .then(
                                     if (selected) Modifier.border(2.dp, Color.White, RoundedCornerShape(9.dp))
                                     else Modifier
@@ -526,8 +546,26 @@ fun ReaderSelectionToolbar(
         }
     }
 
+    val slotIdxToEdit = editingSlotIndex
+    if (slotIdxToEdit != null) {
+        val currentSlotArgb = resolvedSlots.getOrElse(slotIdxToEdit) { PRESET_HIGHLIGHT_COLORS.first() }
+        val defaultSlotArgb = PRESET_HIGHLIGHT_COLORS.getOrElse(slotIdxToEdit) { PRESET_HIGHLIGHT_COLORS.first() }
+        ReaderHighlightColorPickerDialog(
+            initialColorArgb = currentSlotArgb,
+            slotIndex = slotIdxToEdit,
+            defaultSlotColorArgb = defaultSlotArgb,
+            onDismiss = { editingSlotIndex = null },
+            onConfirm = { picked ->
+                onUpdateHighlightSlot?.invoke(slotIdxToEdit, picked)
+                activeColorArgb = picked
+                editingSlotIndex = null
+                onStyleColorChange(activeStyle, picked)
+            }
+        )
+    }
+
     if (showCustomColorPicker) {
-        CustomHighlightColorDialog(
+        ReaderHighlightColorPickerDialog(
             initialColorArgb = activeColorArgb,
             onDismiss = { showCustomColorPicker = false },
             onConfirm = { picked ->
@@ -879,72 +917,6 @@ private fun HighlightActionLabel(label: String, onClick: () -> Unit) {
             .clickable { onClick() }
             .padding(horizontal = 7.dp, vertical = 8.dp)
     )
-}
-
-@Composable
-private fun CustomHighlightColorDialog(
-    initialColorArgb: Int,
-    onDismiss: () -> Unit,
-    onConfirm: (Int) -> Unit
-) {
-    val initColor = Color(initialColorArgb)
-    var red by remember { mutableFloatStateOf(initColor.red) }
-    var green by remember { mutableFloatStateOf(initColor.green) }
-    var blue by remember { mutableFloatStateOf(initColor.blue) }
-    val previewColor = Color(red, green, blue, 1f)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141414),
-        titleContentColor = Color.White,
-        textContentColor = Color.White,
-        title = { Text("Custom Highlight Color", fontWeight = FontWeight.SemiBold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(previewColor)
-                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
-                )
-                ColorChannelSlider("Red", red) { red = it }
-                ColorChannelSlider("Green", green) { green = it }
-                ColorChannelSlider("Blue", blue) { blue = it }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(previewColor.toArgb()) }) {
-                Text("Apply", color = Color.White, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color.White)
-            }
-        }
-    )
-}
-
-@Composable
-private fun ColorChannelSlider(label: String, value: Float, onValueChange: (Float) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = label,
-            color = Color.White,
-            fontSize = 12.sp,
-            modifier = Modifier.width(46.dp)
-        )
-        TappableSlider(
-            value = value,
-            onValueChange = onValueChange,
-            thumbColor = Color.White,
-            activeTrackColor = Color.White,
-            inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-            modifier = Modifier.weight(1f)
-        )
-    }
 }
 
 /**

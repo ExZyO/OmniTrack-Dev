@@ -143,7 +143,8 @@ fun ActivityHeatmapSheet(
                 HeatmapMetricCard(
                     value = "$activeDaysCount",
                     label = "Active Days",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    accentValue = true
                 )
                 HeatmapMetricCard(
                     value = "${currentStreak}d",
@@ -154,12 +155,14 @@ fun ActivityHeatmapSheet(
                 HeatmapMetricCard(
                     value = "$totalUpdatesCount",
                     label = "Updates",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    accentValue = true
                 )
                 HeatmapMetricCard(
                     value = "$completedCount",
                     label = "Completed",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    accentValue = true
                 )
             }
 

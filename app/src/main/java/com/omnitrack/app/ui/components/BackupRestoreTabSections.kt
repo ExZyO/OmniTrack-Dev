@@ -501,7 +501,7 @@ internal fun BackupRepairTabContent(
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = { onSetAllClearFlags(!allClearSelected) }) {
-                Text(text = if (allClearSelected) "Unselect All" else "Select All", fontSize = 12.sp, color = AccentGold)
+                Text(text = if (allClearSelected) "Select None" else "Select All", fontSize = 12.sp, color = AccentGold)
             }
         }
 

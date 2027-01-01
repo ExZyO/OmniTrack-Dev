@@ -152,8 +152,19 @@ data class FishPregenJobRecord(
     val errorMessage: String? = null,
     val createdAtMs: Long = 0L,
     val updatedAtMs: Long = 0L,
-    val chapters: List<FishPregenChapterMeta> = emptyList()
+    val chapters: List<FishPregenChapterMeta> = emptyList(),
+    val providerKey: String = TtsCacheProvider.FISH_API.key,
+    val modalParams: ModalPregenParamsSnapshot? = null
 ) {
+    val provider: TtsCacheProvider
+        get() = TtsCacheProvider.fromKey(providerKey) ?: TtsCacheProvider.FISH_API
+
+    val engineLabel: String
+        get() = if (provider == TtsCacheProvider.MODAL) "Modal Fish" else "Fish Audio"
+
+    val unitLabel: String
+        get() = if (provider == TtsCacheProvider.MODAL) "batches" else "chunks"
+
     val progressFraction: Float
         get() = if (totalChunks <= 0) 0f else (completedChunks.toFloat() / totalChunks.toFloat()).coerceIn(0f, 1f)
 
@@ -169,7 +180,8 @@ data class FishPregenPayloadChunk(
     val chapterId: String,
     val chapterTitle: String,
     val partIndex: Int,
-    val totalParts: Int
+    val totalParts: Int,
+    val batchTexts: List<String> = emptyList()
 )
 
 @Serializable

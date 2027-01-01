@@ -123,8 +123,8 @@ internal fun ReaderTtsEngineVoiceChooserDialog(
                         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                     }
                     ChooserRow(
-                        title = "Pre-generate Fish Audio",
-                        subtitle = "Download chapters in background · ${currentVoiceLabel("FISH_API", settings)}",
+                        title = "Pre-generate Audio",
+                        subtitle = "Download chapters in background · Fish Audio & Modal Fish",
                         selected = false,
                         enabled = true,
                         onClick = onPreGenerate,

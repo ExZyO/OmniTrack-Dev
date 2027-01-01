@@ -336,7 +336,7 @@ fun CustomFontsManagerSheet(
                         if (isSelectionMode) {
                             val allSelected = selectedFamilies.size == families.size
                             Text(
-                                text = if (allSelected) "Clear" else "Select All",
+                                text = if (allSelected) "Select None" else "Select All",
                                 color = AccentGold,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,

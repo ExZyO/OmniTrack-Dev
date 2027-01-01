@@ -57,4 +57,19 @@ class ReaderMenuLayoutConfigTest {
         val decoded = ReaderMenuLayoutConfig.decode(reordered.encode())
         assertEquals(reordered.overflowActions, decoded.overflowActions)
     }
+
+    @Test
+    fun minimalAndAudioFocusPresets_fillEntireFiveColumnRowWithoutGaps() {
+        listOf(
+            "MINIMAL" to ReaderMenuLayoutConfig.MINIMAL,
+            "AUDIO_FOCUS" to ReaderMenuLayoutConfig.AUDIO_FOCUS
+        ).forEach { (name, preset) ->
+            val rows = preset.activeBottomRows(showReadiumSwitch = true)
+            assertEquals("$name should have exactly one full bottom row", 1, rows.size)
+            val row = rows.first()
+            assertEquals("$name row must span all 5 columns", ReaderMenuLayoutConfig.COLUMNS, row.size)
+            assertTrue("$name row must have no empty gap slots", row.all { it != null })
+            assertEquals("$name row must have 5 distinct actions", 5, row.distinct().size)
+        }
+    }
 }
