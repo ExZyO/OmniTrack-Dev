@@ -107,6 +107,7 @@ fun FishApiConfigPanel(
     var showManualIdDialog by remember { mutableStateOf(false) }
     var showCreateVoiceDialog by remember { mutableStateOf(false) }
     var editVoiceTarget by remember { mutableStateOf<FishApiVoiceRecord?>(null) }
+    var editManualVoiceTarget by remember { mutableStateOf<FishApiVoiceRecord?>(null) }
     var deleteVoiceTarget by remember { mutableStateOf<FishApiVoiceRecord?>(null) }
     var isManagingVoice by remember { mutableStateOf(false) }
     var dialogError by remember { mutableStateOf<String?>(null) }
@@ -608,7 +609,7 @@ fun FishApiConfigPanel(
         }
 
         Text(
-            text = "Chapter text is sent to Fish Audio servers for synthesis and cached locally so replays cost zero API calls. Create, edit and delete your own workspace voices below; public/library voices added by ID can only be removed locally.",
+            text = "Chapter text is sent to Fish Audio servers for synthesis and cached locally so replays cost zero API calls. Create, edit and delete your own workspace voices below; public/library voices added by ID can be edited or removed locally.",
             color = Color.White.copy(alpha = 0.62f),
             fontSize = 11.5.sp,
             lineHeight = 16.sp
@@ -787,6 +788,18 @@ fun FishApiConfigPanel(
                         }
                     }
                     if (voice.isManual) {
+                        IconButton(
+                            onClick = { editManualVoiceTarget = voice },
+                            enabled = controlsEnabled,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Edit saved voice",
+                                tint = Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                         IconButton(
                             onClick = {
                                 scope.launch {
@@ -1085,6 +1098,41 @@ fun FishApiConfigPanel(
                 }
             },
             onDismiss = { showManualIdDialog = false }
+        )
+    }
+
+    editManualVoiceTarget?.let { target ->
+        AddManualFishVoiceDialog(
+            initialReferenceId = target.id,
+            initialLabel = if (target.title == target.id) "" else target.title,
+            onSave = { refId, label ->
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        store.updateManualVoice(target.id, refId, label)
+                    }
+                    result.onSuccess { updated ->
+                        manualVoices = updated
+                        val display = label.trim().ifBlank { refId.trim() }
+                        if (latestSettings.ttsFishApiVoiceId == target.id) {
+                            tuningCommitJob?.cancel()
+                            hasPendingTuningCommit = false
+                            latestOnUpdate(
+                                applyDraftTuningTo(latestSettings).copy(
+                                    ttsFishApiVoiceId = refId.trim(),
+                                    ttsFishApiVoiceDisplay = display
+                                )
+                            )
+                        }
+                        statusMessage = "Updated saved voice \"$display\"."
+                        statusIsError = false
+                        editManualVoiceTarget = null
+                    }.onFailure { err ->
+                        statusMessage = err.message ?: "Invalid voice ID."
+                        statusIsError = true
+                    }
+                }
+            },
+            onDismiss = { editManualVoiceTarget = null }
         )
     }
 

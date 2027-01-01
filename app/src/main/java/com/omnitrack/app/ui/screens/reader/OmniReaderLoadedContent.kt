@@ -371,8 +371,8 @@ internal fun BoxScope.OmniReaderLoadedContent(
     // Tapping Read Aloud (menu, Listen chooser, dock entry) always asks which engine
     // first, unless a session is already active (then it just focuses the controls;
     // play/pause of the active session never shows the chooser).
-    fun startReadAloudWithEngine(engine: String) {
-        val chosenSettings = data.liveReaderSettings.copy(ttsEngine = engine)
+    fun startReadAloudWithEngine(chosenSettings: ReaderThemeSettings) {
+        val engine = chosenSettings.ttsEngine
         data.onUpdateLiveSettings(chosenSettings)
         data.scope.launch { deps.prefManager.setReaderThemeSettings(chosenSettings) }
         fun startNow(startBlocks: List<EpubBlock>, startBlock: Int, chapterIdx: Int) {
@@ -466,50 +466,13 @@ internal fun BoxScope.OmniReaderLoadedContent(
     }
 
     if (showTtsEngineChooser) {
-        AlertDialog(
-            onDismissRequest = { showTtsEngineChooser = false },
-            containerColor = Color(0xFF141416),
-            title = { Text("Read Aloud", color = Color.White) },
-            text = {
-                Column {
-                    listOf(
-                        "EDGE" to ("Edge TTS" to data.liveReaderSettings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }),
-                        "MODAL" to ("Modal Fish" to data.liveReaderSettings.ttsModalVoiceName.ifBlank { "No voice selected" }),
-                        "FISH_API" to ("Fish API" to data.liveReaderSettings.ttsFishApiVoiceDisplay.ifBlank {
-                            data.liveReaderSettings.ttsFishApiVoiceId.ifBlank { "Default Voice" }
-                        }),
-                        "SYSTEM" to ("System TTS" to "Android System TTS")
-                    ).forEach { (engine, labels) ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (data.liveReaderSettings.ttsEngine == engine) {
-                                        Color(0xFFE2B747).copy(alpha = 0.16f)
-                                    } else {
-                                        Color.White.copy(alpha = 0.06f)
-                                    }
-                                )
-                                .clickable {
-                                    showTtsEngineChooser = false
-                                    startReadAloudWithEngine(engine)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                        ) {
-                            Text(labels.first, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text(labels.second, color = Color.White.copy(alpha = 0.70f), fontSize = 12.sp)
-                        }
-                        androidx.compose.foundation.layout.Spacer(Modifier.padding(4.dp))
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTtsEngineChooser = false }) {
-                    Text("Cancel", color = Color.White.copy(alpha = 0.78f))
-                }
-            },
-            confirmButton = {}
+        ReaderTtsEngineVoiceChooserDialog(
+            settings = data.liveReaderSettings,
+            onDismiss = { showTtsEngineChooser = false },
+            onStart = { chosenSettings ->
+                showTtsEngineChooser = false
+                startReadAloudWithEngine(chosenSettings)
+            }
         )
     }
 

@@ -205,6 +205,7 @@ class ReaderTtsController(
     private var pendingSystemSpeakAfterInit = false
     private var systemNextJob: Job? = null
     private var systemWordSearchCursor = 0
+    private var lastAppliedSystemVoiceName: String? = null
 
     // AudioFocus, WakeLock & Sleep Timer
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -292,6 +293,7 @@ class ReaderTtsController(
         val activeVoice = when (settings.ttsEngine) {
             "MODAL" -> settings.ttsModalVoiceName
             "FISH_API" -> "${settings.ttsFishApiModel}:${settings.ttsFishApiVoiceId.ifBlank { "default" }}"
+            "SYSTEM" -> settings.ttsSystemVoiceName.ifBlank { "system-default" }
             else -> settings.ttsEdgeVoiceName
         }
         AppLogger.d("ReaderTTS", "startFromBlock engine=${settings.ttsEngine} voice=$activeVoice block=$startBlockIndex seg=$currentSegIndex/${segments.size}")
@@ -390,6 +392,7 @@ class ReaderTtsController(
                     prev.ttsFishApiChunkLength != nextSettings.ttsFishApiChunkLength
                 ))
         val prosodyChanged = prev.ttsSpeed != nextSettings.ttsSpeed || prev.ttsPitch != nextSettings.ttsPitch
+        val systemVoiceChanged = prev.ttsSystemVoiceName != nextSettings.ttsSystemVoiceName
         val divideChanged = prev.ttsDivideBy != nextSettings.ttsDivideBy
         val timerChanged = prev.ttsSleepTimerMinutes != nextSettings.ttsSleepTimerMinutes
 
@@ -498,6 +501,9 @@ class ReaderTtsController(
             }
         } else if (nextSettings.ttsEngine == "FISH_API" && prosodyChanged) {
             fishApiDriver.applyLiveSpeedPitch(nextSettings)
+        } else if (nextSettings.ttsEngine == "SYSTEM" && systemVoiceChanged) {
+            applySystemTtsProsody()
+            if (_uiState.value.isPlaying) beginSystemPlaybackAtCurrentSegment()
         } else if (nextSettings.ttsEngine == "SYSTEM" && prosodyChanged) {
             applySystemTtsProsody()
         }
@@ -856,6 +862,7 @@ class ReaderTtsController(
             systemTts?.shutdown()
         }
         systemTts = null
+        lastAppliedSystemVoiceName = null
         scope.cancel()
     }
 
@@ -1552,6 +1559,26 @@ class ReaderTtsController(
         val pitch = (0.5f + (settings.ttsPitch.coerceIn(0, 20) / 20f)).coerceIn(0.5f, 1.5f)
         tts.setSpeechRate(rate)
         tts.setPitch(pitch)
+        applySystemTtsVoice(tts, settings.ttsSystemVoiceName)
+    }
+
+    private fun applySystemTtsVoice(tts: TextToSpeech, targetVoiceName: String) {
+        val clean = targetVoiceName.trim()
+        if (clean == lastAppliedSystemVoiceName) return
+        if (lastAppliedSystemVoiceName == null && clean.isEmpty()) {
+            lastAppliedSystemVoiceName = ""
+            return
+        }
+        lastAppliedSystemVoiceName = clean
+        if (clean.isEmpty()) {
+            runCatching { tts.defaultVoice?.let { tts.voice = it } }
+            return
+        }
+        runCatching {
+            val match = tts.voices?.firstOrNull { it.name == clean }
+            if (match != null) tts.voice = match
+            else AppLogger.w("ReaderTTS", "System TTS voice not found: $clean")
+        }
     }
 
     private fun beginSystemPlaybackAtCurrentSegment() {

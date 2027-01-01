@@ -288,4 +288,44 @@ class FishApiIntegrationTest {
         assertEquals(2, offsets.size)
         assertTrue(kotlin.math.abs(offsets[1] - (sr * 118L / 100L)) <= sr / 50L)
     }
+
+    @Test
+    fun seekSliceStartsAtTargetSentenceInsideMergedChunk() {
+        val sr = 48_000
+        // 6s chunk, 3 sentences, onsets at 0s/2s/4s. Seeking to sentence 3
+        // must slice near 4s (minus 80ms backoff), never replay from 0.
+        val slice = FishApiProtocol.resolveSegmentSliceFrame(
+            segmentStartOffsets = listOf(0L, sr * 2L, sr * 4L),
+            segmentCharWeights = listOf(100, 100, 100),
+            totalFrames = sr * 6L,
+            targetPosition = 2,
+            sampleRate = sr
+        )
+        assertEquals(sr * 4L - sr * 80L / 1000L, slice)
+        // First sentence: no slice. Missing offsets: proportional fallback.
+        assertEquals(
+            0L,
+            FishApiProtocol.resolveSegmentSliceFrame(
+                listOf(0L, sr * 2L), listOf(100, 100), sr * 4L, 0, sr
+            )
+        )
+        val proportional = FishApiProtocol.resolveSegmentSliceFrame(
+            emptyList(), listOf(100, 100), sr * 4L, 1, sr
+        )
+        assertEquals(sr * 2L - sr * 80L / 1000L, proportional)
+        // Short final sentence (<250ms): preserves at least 250ms tail without crossing prevOnset.
+        val tailSlice = FishApiProtocol.resolveSegmentSliceFrame(
+            segmentStartOffsets = listOf(0L, sr * 4L - sr / 10L),
+            segmentCharWeights = listOf(300, 10),
+            totalFrames = sr * 4L,
+            targetPosition = 1,
+            sampleRate = sr
+        )
+        assertEquals(sr * 4L - sr / 4L, tailSlice)
+        // Ultra-short chunk never throws or exceeds totalFrames - 1.
+        val tinySlice = FishApiProtocol.resolveSegmentSliceFrame(
+            emptyList(), listOf(10, 10), 2L, 1, sr
+        )
+        assertEquals(1L, tinySlice)
+    }
 }

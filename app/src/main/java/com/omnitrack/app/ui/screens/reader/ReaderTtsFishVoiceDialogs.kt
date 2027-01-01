@@ -52,20 +52,32 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun AddManualFishVoiceDialog(
     onSave: (referenceId: String, label: String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    initialReferenceId: String = "",
+    initialLabel: String = ""
 ) {
-    var refId by remember { mutableStateOf("") }
-    var label by remember { mutableStateOf("") }
+    val isEdit = initialReferenceId.isNotBlank()
+    var refId by remember(initialReferenceId) { mutableStateOf(initialReferenceId) }
+    var label by remember(initialReferenceId, initialLabel) { mutableStateOf(initialLabel) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF141416),
-        title = { Text("Add Fish Voice ID", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+        title = {
+            Text(
+                if (isEdit) "Edit Saved Fish Voice" else "Add Fish Voice ID",
+                color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Paste a public or library voice model ID from fish.audio to use it as your narrator.",
+                    text = if (isEdit) {
+                        "Change the saved name or voice model ID. This only updates the local entry; cached audio for the old ID is kept."
+                    } else {
+                        "Paste a public or library voice model ID from fish.audio to use it as your narrator."
+                    },
                     color = Color.White.copy(alpha = 0.72f),
                     fontSize = 12.sp,
                     lineHeight = 17.sp

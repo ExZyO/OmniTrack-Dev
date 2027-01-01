@@ -322,6 +322,8 @@ data class ReaderThemeSettings(
     val ttsFishApiModel: String = "s3-pro-free",
     val ttsFishApiVoiceId: String = "",
     val ttsFishApiVoiceDisplay: String = "Default Voice",
+    val ttsSystemVoiceName: String = "",
+    val ttsSystemVoiceDisplay: String = "System default",
     val ttsFishApiFormat: String = "opus",
     val ttsFishApiOpusBitrate: Int = 32000,
     val ttsFishApiMp3Bitrate: Int = 128,

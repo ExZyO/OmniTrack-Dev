@@ -114,6 +114,38 @@ class FishApiConfigStore(context: Context) {
         return Result.success(updated)
     }
 
+    /**
+     * Edit a manually saved voice in place (same list position). Cached audio
+     * is keyed by voice ID, so a changed ID naturally misses old cache entries
+     * instead of replaying the previous voice; old entries stay deletable in
+     * the cache manager.
+     */
+    fun updateManualVoice(
+        oldReferenceId: String,
+        newReferenceId: String,
+        label: String
+    ): Result<List<FishApiVoiceRecord>> {
+        val cleanId = newReferenceId.trim()
+        FishApiProtocol.validateReferenceId(cleanId)?.let {
+            return Result.failure(IllegalArgumentException(it))
+        }
+        val current = load().manualVoices
+        val index = current.indexOfFirst { it.id == oldReferenceId }
+        if (index < 0) {
+            return Result.failure(IllegalStateException("Saved voice no longer exists."))
+        }
+        val cleanLabel = label.trim().ifBlank { cleanId }.take(80)
+        val updated = current.mapIndexedNotNull { i, voice ->
+            when {
+                i == index -> voice.copy(id = cleanId, title = cleanLabel, isManual = true)
+                voice.id == cleanId -> null // drop duplicate of the new ID
+                else -> voice
+            }
+        }
+        saveManualVoices(updated)
+        return Result.success(updated)
+    }
+
     fun removeManualVoice(referenceId: String): List<FishApiVoiceRecord> {
         val updated = load().manualVoices.filterNot { it.id == referenceId }
         saveManualVoices(updated)

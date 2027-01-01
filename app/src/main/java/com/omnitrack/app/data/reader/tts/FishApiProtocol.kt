@@ -440,6 +440,38 @@ object FishApiProtocol {
         return offsets.toList()
     }
 
+    /**
+     * Frame to start queueing from when playback/seek targets a segment inside a merged
+     * chunk. Without this, seeking to sentence N replays the whole chunk from sentence 1.
+     * Uses detected speech onsets, else char-proportional; backs off 80ms so the first
+     * phoneme is not clipped, never crossing the previous segment onset.
+     */
+    fun resolveSegmentSliceFrame(
+        segmentStartOffsets: List<Long>,
+        segmentCharWeights: List<Int>,
+        totalFrames: Long,
+        targetPosition: Int,
+        sampleRate: Int
+    ): Long {
+        if (targetPosition <= 0 || totalFrames <= 1L) return 0L
+        val pos = targetPosition.coerceAtMost((segmentCharWeights.size - 1).coerceAtLeast(0))
+        if (pos <= 0) return 0L
+        val weights = segmentCharWeights.map { it.coerceAtLeast(1).toLong() }
+        val totalWeight = weights.sum().coerceAtLeast(1L)
+        fun proportional(i: Int): Long =
+            totalFrames * weights.take(i).sum() / totalWeight
+        val useOffsets = segmentStartOffsets.size == segmentCharWeights.size &&
+            segmentStartOffsets.zipWithNext().all { (a, b) -> b > a } &&
+            segmentStartOffsets[pos] in 1 until totalFrames
+        val onset = if (useOffsets) segmentStartOffsets[pos] else proportional(pos)
+        val prevOnset = if (useOffsets) segmentStartOffsets[pos - 1] else proportional(pos - 1)
+        val backoff = (sampleRate.coerceAtLeast(1) * 80L) / 1000L
+        // Keep at least 250ms of audio so a bad onset cannot skip the sentence entirely.
+        val cap = (totalFrames - (sampleRate.coerceAtLeast(1) / 4L)).coerceAtLeast(0L)
+        return (onset - backoff).coerceIn(prevOnset + 1L, maxOf(prevOnset + 1L, cap))
+            .coerceAtMost((totalFrames - 1L).coerceAtLeast(0L))
+    }
+
     fun buildSegmentTimelineEntries(
         baseEntry: QueuedTtsTimelineEntry,
         segmentIndices: List<Int>,
