@@ -21,7 +21,9 @@ data class FishApiVoiceRecord(
     val state: String = "trained",
     val visibility: String = "private",
     val languages: List<String> = emptyList(),
-    val isManual: Boolean = false
+    val isManual: Boolean = false,
+    val description: String = "",
+    val tags: List<String> = emptyList()
 )
 
 data class FishApiServerConfig(

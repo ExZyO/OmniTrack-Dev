@@ -502,20 +502,6 @@ internal fun BoxScope.OmniReaderLoadedContent(
                         }
                         androidx.compose.foundation.layout.Spacer(Modifier.padding(4.dp))
                     }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .clickable {
-                                showTtsEngineChooser = false
-                                showMenuEditor = true
-                            }
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
-                        Text("Reader Editor", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Edit Reader Menu", color = Color.White.copy(alpha = 0.70f), fontSize = 12.sp)
-                    }
                 }
             },
             dismissButton = {

@@ -57,7 +57,16 @@ data class FishApiModelEntityDto(
     val state: String = "",
     val visibility: String = "",
     val languages: List<String> = emptyList(),
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    val description: String = ""
+)
+
+@Serializable
+data class FishApiModelUpdateRequest(
+    val title: String,
+    val description: String,
+    val visibility: String,
+    val tags: List<String>
 )
 
 @Serializable
@@ -152,6 +161,11 @@ object FishApiProtocol {
     val ALLOWED_MP3_BITRATES = listOf(64, 128, 192)
     val ALLOWED_LATENCIES = listOf("low", "balanced", "normal")
     val ALLOWED_FORMATS = listOf("opus", "mp3")
+    val ALLOWED_VISIBILITIES = listOf("private", "unlist", "public")
+    const val MAX_VOICE_TITLE_LEN = 100
+    const val MAX_VOICE_DESCRIPTION_LEN = 500
+    const val MAX_VOICE_TAGS = 10
+    const val MAX_REFERENCE_AUDIO_BYTES = 20 * 1024 * 1024
 
     private val REF_ID_RE = Regex("^[A-Za-z0-9_-]{4,128}$")
     private val LANGUAGE_RE = Regex("^[A-Za-z0-9_-]{1,35}$")
@@ -184,6 +198,24 @@ object FishApiProtocol {
         }
         return null
     }
+
+    fun normalizeVisibility(raw: String?): String {
+        val norm = raw?.trim()?.lowercase().orEmpty()
+        return if (norm in ALLOWED_VISIBILITIES) norm else "private"
+    }
+
+    fun validateVoiceTitle(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return "Enter a voice name."
+        if (trimmed.length > MAX_VOICE_TITLE_LEN) return "Voice name is too long (maximum $MAX_VOICE_TITLE_LEN characters)."
+        return null
+    }
+
+    fun parseVoiceTags(raw: String): List<String> = raw.split(',')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase() }
+        .take(MAX_VOICE_TAGS)
 
     fun validateReferenceId(raw: String): String? {
         val trimmed = raw.trim()
@@ -296,7 +328,9 @@ object FishApiProtocol {
             402 -> "Insufficient Fish Audio credit (402)$reasonSuffix. Switch to S3 Pro Free, top up credits, or use another engine."
             403 -> "Access forbidden by Fish API (403)$reasonSuffix. Check your key permissions or voice visibility."
             404 -> "Selected Fish voice was not found (404)$reasonSuffix. Refresh your voice list or check the voice ID."
+            413 -> "Reference audio file is too large (413)$reasonSuffix. Use a shorter clip."
             415 -> "Unsupported request format (415)$reasonSuffix."
+            422 -> "Fish Audio could not process that voice request (422)$reasonSuffix. Check the audio file and fields."
             429 -> "Fish API rate limit reached (429)$reasonSuffix. Wait a moment and tap Play, or switch engine."
             in 500..599 -> "Fish Audio server is temporarily unavailable ($code)$reasonSuffix. Tap Play to retry or switch engine."
             else -> "Fish API returned error $code$reasonSuffix."
@@ -307,10 +341,107 @@ object FishApiProtocol {
      * Splits a queued chunk timeline entry across its constituent segments proportionally by
      * character weights when multiple short segments were merged into one Fish API call.
      */
+    /**
+     * Actual speech-onset offsets (frames from chunk start) for merged segments.
+     * Fish returns no timings, and char-proportional splits drift badly on dramatic
+     * pauses (e.g. 279 chars / 23.6s). Near each expected boundary, snap to the end
+     * of the best low-energy pause in the decoded PCM; fall back to proportional.
+     */
+    fun detectSegmentStartOffsets(
+        samples: ShortArray,
+        sampleRate: Int,
+        channelCount: Int,
+        segmentCharWeights: List<Int>
+    ): List<Long> {
+        val channels = channelCount.coerceAtLeast(1)
+        val totalFrames = (samples.size / channels).toLong()
+        if (segmentCharWeights.size <= 1) {
+            return listOf(0L)
+        }
+        // Too few frames to give every segment at least one frame: signal the
+        // caller to fall back to proportional splits instead of crashing.
+        if (totalFrames <= segmentCharWeights.size.toLong() || sampleRate <= 0) {
+            return emptyList()
+        }
+        val weights = segmentCharWeights.map { it.coerceAtLeast(1).toLong() }
+        // Suffix weight sums for dynamically re-anchoring each expected boundary
+        // from the audio remaining after the previous segment's actual onset.
+        val suffixWeights = LongArray(weights.size + 1)
+        for (i in weights.indices.reversed()) suffixWeights[i] = suffixWeights[i + 1] + weights[i]
+        val windowFrames = (sampleRate / 50).coerceAtLeast(1) // 20ms
+        val windowCount = ((totalFrames + windowFrames - 1) / windowFrames).toInt()
+        val peaks = IntArray(windowCount)
+        for (w in 0 until windowCount) {
+            val start = w * windowFrames
+            val end = minOf(start + windowFrames, totalFrames.toInt())
+            var peak = 0
+            for (f in start until end) {
+                for (c in 0 until channels) {
+                    val v = kotlin.math.abs(samples[f * channels + c].toInt())
+                    if (v > peak) peak = v
+                }
+            }
+            peaks[w] = peak
+        }
+        val sortedPeaks = peaks.sortedArray()
+        val p95 = sortedPeaks[((sortedPeaks.size - 1) * 95) / 100]
+        val silenceThreshold = maxOf(260, p95 / 12)
+        val minPauseWindows = 6 // 120ms
+        val offsets = LongArray(weights.size)
+        offsets[0] = 0L
+        for (i in 1 until weights.size) {
+            // Re-anchor from remaining frames/weights so an early dramatic pause
+            // shifting offsets[i - 1] cannot collapse this segment to one frame.
+            val remainingFrames = totalFrames - offsets[i - 1]
+            val exp = offsets[i - 1] + remainingFrames * weights[i - 1] / suffixWeights[i - 1]
+            val prevSegFrames = (exp - offsets[i - 1]).coerceAtLeast(1L)
+            val nextEnd = if (i + 1 < weights.size) {
+                exp + (totalFrames - exp) * weights[i] / suffixWeights[i]
+            } else totalFrames
+            val nextSegFrames = (nextEnd - exp).coerceAtLeast(1L)
+            // Reserve at least one frame for every remaining segment.
+            val cap = totalFrames - (weights.size - i).toLong()
+            val radius = minOf(
+                (minOf(prevSegFrames, nextSegFrames) * 45L) / 100L,
+                sampleRate.toLong() * 3L
+            ).coerceAtLeast(sampleRate.toLong() / 2L)
+            val searchStart = maxOf(offsets[i - 1] + sampleRate / 4L, exp - radius).coerceAtMost(cap)
+            val searchEnd = minOf(cap, totalFrames - sampleRate / 4L, exp + radius)
+            var bestOnset = exp
+            var bestScore = Long.MAX_VALUE
+            var w = (searchStart / windowFrames).toInt().coerceAtLeast(0)
+            val wEnd = (searchEnd / windowFrames).toInt().coerceAtMost(windowCount - 1)
+            while (w <= wEnd) {
+                if (peaks[w] < silenceThreshold) {
+                    var runEnd = w
+                    while (runEnd + 1 <= wEnd && peaks[runEnd + 1] < silenceThreshold) runEnd++
+                    if (runEnd - w + 1 >= minPauseWindows) {
+                        val onset = minOf((runEnd + 1).toLong() * windowFrames, totalFrames)
+                        if (onset in searchStart..searchEnd) {
+                            val pauseFrames = (runEnd - w + 1).toLong() * windowFrames
+                            val score = kotlin.math.abs(onset - exp) -
+                                minOf(pauseFrames, sampleRate.toLong() * 3L / 5L) / 2L
+                            if (score < bestScore) {
+                                bestScore = score
+                                bestOnset = onset
+                            }
+                        }
+                    }
+                    w = runEnd + 1
+                } else {
+                    w++
+                }
+            }
+            offsets[i] = bestOnset.coerceIn(offsets[i - 1] + 1L, cap)
+        }
+        return offsets.toList()
+    }
+
     fun buildSegmentTimelineEntries(
         baseEntry: QueuedTtsTimelineEntry,
         segmentIndices: List<Int>,
-        segmentCharWeights: List<Int>
+        segmentCharWeights: List<Int>,
+        segmentStartOffsets: List<Long> = emptyList()
     ): List<QueuedTtsTimelineEntry> {
         if (segmentIndices.size <= 1) return listOf(baseEntry)
         val totalAudioFrames = (baseEntry.endAudioFrame - baseEntry.startFrame).coerceAtLeast(1L)
@@ -318,12 +449,19 @@ object FishApiProtocol {
             segmentCharWeights.getOrElse(idx) { 1 }.coerceAtLeast(1)
         }
         val totalWeight = weights.sum().coerceAtLeast(1)
+        val useOffsets = segmentStartOffsets.size == segmentIndices.size &&
+            segmentStartOffsets.first() == 0L &&
+            segmentStartOffsets.zipWithNext().all { (a, b) -> b > a } &&
+            segmentStartOffsets.last() < totalAudioFrames
         val out = ArrayList<QueuedTtsTimelineEntry>(segmentIndices.size)
         var cursorFrame = baseEntry.startFrame
         for (i in segmentIndices.indices) {
             val isLast = i == segmentIndices.lastIndex
+            if (useOffsets) cursorFrame = baseEntry.startFrame + segmentStartOffsets[i]
             val segEndAudio = if (isLast) {
                 baseEntry.endAudioFrame
+            } else if (useOffsets) {
+                baseEntry.startFrame + segmentStartOffsets[i + 1]
             } else {
                 val share = (totalAudioFrames * weights[i].toLong()) / totalWeight.toLong()
                 (cursorFrame + share.coerceAtLeast(1L)).coerceAtMost(baseEntry.endAudioFrame)

@@ -1,5 +1,8 @@
 package com.omnitrack.app.data.reader.tts
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import com.omnitrack.app.util.AppLogger
 import java.io.IOException
 import java.net.ConnectException
@@ -18,6 +21,8 @@ import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -42,6 +47,7 @@ object FishApiClient {
         ignoreUnknownKeys = true
         encodeDefaults = true
         explicitNulls = false
+        coerceInputValues = true
     }
 
     private val voicesClient: OkHttpClient by lazy {
@@ -51,6 +57,17 @@ object FishApiClient {
             .writeTimeout(15, TimeUnit.SECONDS)
             .callTimeout(45, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    // Voice create/update/delete: no automatic retries, so a dropped create is never duplicated.
+    private val managementClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(120, TimeUnit.SECONDS)
+            .callTimeout(180, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
             .build()
     }
 
@@ -87,7 +104,9 @@ object FishApiClient {
                     state = dto.state.trim().ifBlank { "unknown" },
                     visibility = dto.visibility.trim().ifBlank { "private" },
                     languages = dto.languages,
-                    isManual = false
+                    isManual = false,
+                    description = dto.description.trim(),
+                    tags = dto.tags
                 )
             }
             .distinctBy { it.id }
@@ -95,6 +114,142 @@ object FishApiClient {
                 compareBy<FishApiVoiceRecord> { it.state != "trained" }
                     .thenBy { it.title.lowercase() }
             )
+    }
+
+    /**
+     * Creates a hosted voice via `POST /model` multipart (`type=tts`, `train_mode=fast`).
+     * [transcript] is optional: when blank Fish runs ASR on the reference clip.
+     * Public visibility is downgraded to private by the API; publishing uses the web flow.
+     */
+    suspend fun createVoice(
+        context: Context,
+        apiKey: String,
+        title: String,
+        description: String,
+        tags: List<String>,
+        visibility: String,
+        transcript: String,
+        audioUri: Uri
+    ): FishApiVoiceRecord = withContext(Dispatchers.IO) {
+        val cleanKey = validateKey(apiKey)
+        FishApiProtocol.validateVoiceTitle(title)?.let { throw FishApiException(it) }
+        val audioBytes = readBoundedAudioBytes(context, audioUri)
+        if (audioBytes.isEmpty()) throw FishApiException("Selected audio file is empty.")
+        val fileName = queryDisplayName(context, audioUri) ?: "reference.wav"
+        val mime = context.contentResolver.getType(audioUri)?.toMediaTypeOrNull()
+            ?: mimeForFileName(fileName).toMediaType()
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("visibility", FishApiProtocol.normalizeVisibility(visibility))
+            .addFormDataPart("type", "tts")
+            .addFormDataPart("title", title.trim())
+            .addFormDataPart("train_mode", "fast")
+            .addFormDataPart("voices", fileName, audioBytes.toRequestBody(mime))
+            .apply {
+                if (description.isNotBlank()) {
+                    addFormDataPart("description", description.trim().take(FishApiProtocol.MAX_VOICE_DESCRIPTION_LEN))
+                }
+                tags.take(FishApiProtocol.MAX_VOICE_TAGS).forEach { addFormDataPart("tags", it) }
+                if (transcript.isNotBlank()) addFormDataPart("texts", transcript.trim())
+            }
+            .build()
+        val req = Request.Builder()
+            .url("${FishApiProtocol.BASE_URL}/model")
+            .post(body)
+            .header("Authorization", "Bearer $cleanKey")
+            .header("Accept", "application/json")
+            .build()
+        val bytes = executeCancellable(managementClient, req, "createVoice")
+        val dto = runCatching {
+            json.decodeFromString<FishApiModelEntityDto>(String(bytes, Charsets.UTF_8))
+        }.getOrElse { throw FishApiException("Unexpected response after creating voice.", cause = it) }
+        if (dto.id.isBlank()) throw FishApiException("Fish Audio did not return a voice ID.")
+        dto.toRecord()
+    }
+
+    /** Updates own workspace voice via `PATCH /model/{id}` (204, no body). */
+    suspend fun updateVoice(
+        apiKey: String,
+        voiceId: String,
+        title: String,
+        description: String,
+        tags: List<String>,
+        visibility: String
+    ) = withContext(Dispatchers.IO) {
+        val cleanKey = validateKey(apiKey)
+        FishApiProtocol.validateReferenceId(voiceId)?.let { throw FishApiException(it) }
+        FishApiProtocol.validateVoiceTitle(title)?.let { throw FishApiException(it) }
+        val payload = FishApiModelUpdateRequest(
+            title = title.trim(),
+            description = description.trim().take(FishApiProtocol.MAX_VOICE_DESCRIPTION_LEN),
+            visibility = FishApiProtocol.normalizeVisibility(visibility),
+            tags = tags.take(FishApiProtocol.MAX_VOICE_TAGS)
+        )
+        val req = Request.Builder()
+            .url("${FishApiProtocol.BASE_URL}/model/${voiceId.trim()}")
+            .patch(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
+            .header("Authorization", "Bearer $cleanKey")
+            .header("Accept", "application/json")
+            .build()
+        executeCancellable(managementClient, req, "updateVoice")
+        Unit
+    }
+
+    /** Deletes own workspace voice via `DELETE /model/{id}` (204, no body). */
+    suspend fun deleteVoice(apiKey: String, voiceId: String) = withContext(Dispatchers.IO) {
+        val cleanKey = validateKey(apiKey)
+        FishApiProtocol.validateReferenceId(voiceId)?.let { throw FishApiException(it) }
+        val req = Request.Builder()
+            .url("${FishApiProtocol.BASE_URL}/model/${voiceId.trim()}")
+            .delete()
+            .header("Authorization", "Bearer $cleanKey")
+            .header("Accept", "application/json")
+            .build()
+        executeCancellable(managementClient, req, "deleteVoice")
+        Unit
+    }
+
+    private fun FishApiModelEntityDto.toRecord(): FishApiVoiceRecord = FishApiVoiceRecord(
+        id = id.trim(),
+        title = title.trim().ifBlank { id.trim() },
+        state = state.trim().ifBlank { "unknown" },
+        visibility = visibility.trim().ifBlank { "private" },
+        languages = languages,
+        isManual = false,
+        description = description.trim(),
+        tags = tags
+    )
+
+    private fun readBoundedAudioBytes(context: Context, uri: Uri): ByteArray {
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw FishApiException("Could not open the selected audio file.")
+        return input.use { stream ->
+            val buffer = ByteArray(64 * 1024)
+            val out = java.io.ByteArrayOutputStream()
+            while (true) {
+                val read = stream.read(buffer)
+                if (read < 0) break
+                out.write(buffer, 0, read)
+                if (out.size() > FishApiProtocol.MAX_REFERENCE_AUDIO_BYTES) {
+                    throw FishApiException("Reference audio is too large (maximum 20 MB). Use a shorter clip.")
+                }
+            }
+            out.toByteArray()
+        }
+    }
+
+    private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+        }
+    }.getOrNull()
+
+    private fun mimeForFileName(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+        "mp3" -> "audio/mpeg"
+        "m4a", "aac" -> "audio/mp4"
+        "ogg", "opus" -> "audio/ogg"
+        "flac" -> "audio/flac"
+        else -> "audio/wav"
     }
 
     /**

@@ -1,6 +1,10 @@
 package com.omnitrack.app.ui.screens.reader
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +14,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -102,6 +110,11 @@ fun FishApiConfigPanel(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var statusIsError by remember { mutableStateOf(false) }
     var showManualIdDialog by remember { mutableStateOf(false) }
+    var showCreateVoiceDialog by remember { mutableStateOf(false) }
+    var editVoiceTarget by remember { mutableStateOf<FishApiVoiceRecord?>(null) }
+    var deleteVoiceTarget by remember { mutableStateOf<FishApiVoiceRecord?>(null) }
+    var isManagingVoice by remember { mutableStateOf(false) }
+    var dialogError by remember { mutableStateOf<String?>(null) }
     var showAdvanced by remember { mutableStateOf(false) }
 
     val selectedModel = FishApiModelOption.resolveOrDefault(settings.ttsFishApiModel)
@@ -260,7 +273,140 @@ fun FishApiConfigPanel(
         }
     }
 
-    val controlsEnabled = !isTesting && !isSaving
+
+    fun validatedSavedKeyOrNull(): String? {
+        val cleanKey = FishApiProtocol.sanitizeApiKey(apiKey)
+        val err = FishApiProtocol.validateApiKey(cleanKey)
+        if (err != null) {
+            statusMessage = err
+            statusIsError = true
+            dialogError = err
+            return null
+        }
+        return cleanKey
+    }
+
+    // Refresh workspace list after create/edit/delete; returns refreshed list or null on failure.
+    suspend fun refreshWorkspaceVoices(cleanKey: String): List<FishApiVoiceRecord>? = try {
+        val voices = FishApiClient.listWorkspaceVoices(cleanKey)
+        withContext(Dispatchers.IO) { store.saveWorkspaceVoices(voices) }
+        workspaceVoices = voices
+        voices
+    } catch (_: Throwable) {
+        null
+    }
+
+    fun createVoiceAsync(
+        title: String, description: String, tags: List<String>,
+        visibility: String, transcript: String, audioUri: Uri
+    ) {
+        if (isManagingVoice) return
+        val cleanKey = validatedSavedKeyOrNull() ?: return
+        isManagingVoice = true
+        dialogError = null
+        statusMessage = "Creating Fish voice \"$title\"…"
+        statusIsError = false
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { store.saveApiKey(apiKey) }
+                val created = FishApiClient.createVoice(
+                    context, cleanKey, title, description, tags, visibility, transcript, audioUri
+                )
+                val refreshed = refreshWorkspaceVoices(cleanKey)
+                val effective = refreshed?.firstOrNull { it.id == created.id } ?: created
+                if (refreshed == null) {
+                    val merged = (listOf(created) + workspaceVoices.filterNot { it.id == created.id })
+                    workspaceVoices = merged
+                    withContext(Dispatchers.IO) { store.saveWorkspaceVoices(merged) }
+                }
+                if (FishApiProtocol.isVoiceSelectable(effective)) {
+                    tuningCommitJob?.cancel(); hasPendingTuningCommit = false
+                    latestOnUpdate(
+                        applyDraftTuningTo(latestSettings).copy(
+                            ttsEngine = "FISH_API",
+                            ttsFishApiVoiceId = effective.id,
+                            ttsFishApiVoiceDisplay = effective.title
+                        )
+                    )
+                    statusMessage = "Created and selected \"${effective.title}\" (${effective.visibility})."
+                } else {
+                    statusMessage = "Created \"${effective.title}\" — state is ${effective.state}, not ready yet. Refresh voices later."
+                }
+                statusIsError = false
+                showCreateVoiceDialog = false
+            } catch (err: FishApiException) {
+                statusMessage = err.userMessage; statusIsError = true; dialogError = err.userMessage
+            } catch (_: Throwable) {
+                statusMessage = "Could not create Fish voice."; statusIsError = true; dialogError = "Could not create Fish voice."
+            } finally { isManagingVoice = false }
+        }
+    }
+
+    fun updateVoiceAsync(voice: FishApiVoiceRecord, title: String, description: String, tags: List<String>, visibility: String) {
+        if (isManagingVoice || voice.isManual) return
+        val cleanKey = validatedSavedKeyOrNull() ?: return
+        isManagingVoice = true
+        dialogError = null
+        statusMessage = "Updating \"${voice.title}\"…"; statusIsError = false
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { store.saveApiKey(apiKey) }
+                FishApiClient.updateVoice(cleanKey, voice.id, title, description, tags, visibility)
+                val refreshed = refreshWorkspaceVoices(cleanKey)
+                if (refreshed == null) {
+                    val merged = workspaceVoices.map {
+                        if (it.id == voice.id) it.copy(title = title, description = description, tags = tags, visibility = visibility) else it
+                    }
+                    workspaceVoices = merged
+                    withContext(Dispatchers.IO) { store.saveWorkspaceVoices(merged) }
+                }
+                if (latestSettings.ttsFishApiVoiceId == voice.id) {
+                    latestOnUpdate(latestSettings.copy(ttsFishApiVoiceDisplay = title))
+                }
+                statusMessage = "Updated \"$title\" ($visibility)."
+                statusIsError = false
+                editVoiceTarget = null
+            } catch (err: FishApiException) {
+                statusMessage = err.userMessage; statusIsError = true; dialogError = err.userMessage
+            } catch (_: Throwable) {
+                statusMessage = "Could not update Fish voice."; statusIsError = true; dialogError = "Could not update Fish voice."
+            } finally { isManagingVoice = false }
+        }
+    }
+
+    fun deleteVoiceAsync(voice: FishApiVoiceRecord) {
+        if (isManagingVoice || voice.isManual) return
+        val cleanKey = validatedSavedKeyOrNull() ?: return
+        isManagingVoice = true
+        dialogError = null
+        statusMessage = "Deleting \"${voice.title}\"…"; statusIsError = false
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { store.saveApiKey(apiKey) }
+                FishApiClient.deleteVoice(cleanKey, voice.id)
+                if (latestSettings.ttsFishApiVoiceId == voice.id) {
+                    latestOnUpdate(
+                        latestSettings.copy(ttsFishApiVoiceId = "", ttsFishApiVoiceDisplay = "Default Voice")
+                    )
+                }
+                val refreshed = refreshWorkspaceVoices(cleanKey)
+                if (refreshed == null) {
+                    val merged = workspaceVoices.filterNot { it.id == voice.id }
+                    workspaceVoices = merged
+                    withContext(Dispatchers.IO) { store.saveWorkspaceVoices(merged) }
+                }
+                statusMessage = "Deleted \"${voice.title}\"."
+                statusIsError = false
+                deleteVoiceTarget = null
+            } catch (err: FishApiException) {
+                statusMessage = err.userMessage; statusIsError = true; dialogError = err.userMessage
+            } catch (_: Throwable) {
+                statusMessage = "Could not delete Fish voice."; statusIsError = true; dialogError = "Could not delete Fish voice."
+            } finally { isManagingVoice = false }
+        }
+    }
+
+    val controlsEnabled = !isTesting && !isSaving && !isManagingVoice
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -394,19 +540,35 @@ fun FishApiConfigPanel(
         HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
 
         // Model selector with transparent price hints
-        Text(
-            text = "MODEL",
-            color = AccentGold,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            Text(
+                text = "MODEL",
+                color = AccentGold,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+            Text(
+                text = "Browse public voices ↗",
+                color = AccentGold,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clickable {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://fish.audio/discovery"))
+                            )
+                        }
+                    }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+        }
+        Column(modifier = Modifier.fillMaxWidth()) {
             FishApiModelOption.entries.forEachIndexed { idx, opt ->
                 val isSelected = selectedModel == opt
                 Row(
@@ -451,7 +613,7 @@ fun FishApiConfigPanel(
         }
 
         Text(
-            text = "Chapter text is sent to Fish Audio servers for synthesis and cached locally so replays cost zero API calls. Manage cloned voices on fish.audio.",
+            text = "Chapter text is sent to Fish Audio servers for synthesis and cached locally so replays cost zero API calls. Create, edit and delete your own workspace voices below; public/library voices added by ID can only be removed locally.",
             color = Color.White.copy(alpha = 0.62f),
             fontSize = 11.5.sp,
             lineHeight = 16.sp
@@ -472,27 +634,36 @@ fun FishApiConfigPanel(
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp
             )
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
-                    .clickable { showManualIdDialog = true }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, tint = AccentGold, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Add Voice ID", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(AccentGold)
+                        .clickable(enabled = controlsEnabled) { dialogError = null; showCreateVoiceDialog = true }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, tint = Color.Black, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Create Voice", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                        .clickable { showManualIdDialog = true }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, tint = AccentGold, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add Voice ID", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             val isDefaultSelected = settings.ttsFishApiVoiceId.isBlank()
             Row(
                 modifier = Modifier
@@ -568,7 +739,7 @@ fun FishApiConfigPanel(
                                 )
                             )
                         }
-                        .padding(start = 12.dp, end = if (voice.isManual) 4.dp else 12.dp, top = 8.dp, bottom = 8.dp),
+                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (isSelected) {
@@ -585,13 +756,40 @@ fun FishApiConfigPanel(
                             overflow = TextOverflow.Ellipsis
                         )
                         val langPart = if (voice.languages.isNotEmpty()) " · ${voice.languages.joinToString(",")}" else ""
+                        val visPart = if (!voice.isManual && voice.visibility.isNotBlank()) " · ${voice.visibility}" else ""
                         Text(
-                            text = "$stateLabel$langPart · ${voice.id.take(12)}…",
+                            text = "$stateLabel$langPart$visPart",
                             color = stateColor,
                             fontSize = 11.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    if (!voice.isManual) {
+                        IconButton(
+                            onClick = { dialogError = null; editVoiceTarget = voice },
+                            enabled = controlsEnabled,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Edit voice",
+                                tint = Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { dialogError = null; deleteVoiceTarget = voice },
+                            enabled = controlsEnabled,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Delete voice",
+                                tint = Color(0xFFFF8A80).copy(alpha = 0.85f),
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
                     if (voice.isManual) {
                         IconButton(
@@ -894,6 +1092,62 @@ fun FishApiConfigPanel(
             onDismiss = { showManualIdDialog = false }
         )
     }
+
+    if (showCreateVoiceDialog) {
+        CreateFishVoiceDialog(
+            isBusy = isManagingVoice,
+            dialogError = dialogError,
+            onClearDialogError = { dialogError = null },
+            onCreate = { title, description, tags, visibility, transcript, uri ->
+                createVoiceAsync(title, description, tags, visibility, transcript, uri)
+            },
+            onDismiss = { if (!isManagingVoice) { dialogError = null; showCreateVoiceDialog = false } }
+        )
+    }
+
+    editVoiceTarget?.let { voice ->
+        EditFishVoiceDialog(
+            voice = voice,
+            isBusy = isManagingVoice,
+            dialogError = dialogError,
+            onClearDialogError = { dialogError = null },
+            onSave = { title, description, tags, visibility ->
+                updateVoiceAsync(voice, title, description, tags, visibility)
+            },
+            onDismiss = { if (!isManagingVoice) { dialogError = null; editVoiceTarget = null } }
+        )
+    }
+
+    deleteVoiceTarget?.let { voice ->
+        AlertDialog(
+            onDismissRequest = { if (!isManagingVoice) { dialogError = null; deleteVoiceTarget = null } },
+            containerColor = Color(0xFF141416),
+            title = { Text("Delete Fish Voice?", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Permanently delete \"${voice.title}\" from your Fish Audio workspace? This cannot be undone. Locally cached audio is kept.",
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+                if (!dialogError.isNullOrBlank()) {
+                    Text(dialogError!!, color = Color(0xFFFF8A80), fontSize = 12.sp)
+                }
+              }
+            },
+            dismissButton = {
+                TextButton(onClick = { dialogError = null; deleteVoiceTarget = null }, enabled = !isManagingVoice) {
+                    Text("Cancel", color = Color.White.copy(alpha = 0.78f))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { deleteVoiceAsync(voice) }, enabled = !isManagingVoice) {
+                    Text(if (isManagingVoice) "Deleting…" else "Delete", color = Color(0xFFFF8A80), fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -993,100 +1247,5 @@ private fun FishApiToggleRow(
                 uncheckedTrackColor = Color.White.copy(alpha = 0.18f)
             )
         )
-    }
-}
-
-@Composable
-private fun AddManualFishVoiceDialog(
-    onSave: (referenceId: String, label: String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var refId by remember { mutableStateOf("") }
-    var label by remember { mutableStateOf("") }
-    var errorText by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141416),
-        title = { Text("Add Fish Voice ID", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Paste a public or library voice model ID from fish.audio to use it as your narrator.",
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
-                )
-                FishDialogField(
-                    label = "Voice Reference ID",
-                    value = refId,
-                    placeholder = "e.g. 6436c3cc61bb42b893b851b724e18a1e",
-                    onValueChange = { refId = it; errorText = null }
-                )
-                FishDialogField(
-                    label = "Display Name (optional)",
-                    value = label,
-                    placeholder = "e.g. Calm Narrator",
-                    onValueChange = { label = it }
-                )
-                if (!errorText.isNullOrBlank()) {
-                    Text(errorText!!, color = Color(0xFFFF8A80), fontSize = 12.sp)
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color.White.copy(alpha = 0.78f))
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val err = FishApiProtocol.validateReferenceId(refId)
-                    if (err != null) {
-                        errorText = err
-                    } else {
-                        onSave(refId.trim(), label.trim())
-                    }
-                }
-            ) {
-                Text("Save", color = AccentGold, fontWeight = FontWeight.Bold)
-            }
-        }
-    )
-}
-
-@Composable
-private fun FishDialogField(
-    label: String,
-    value: String,
-    placeholder: String,
-    onValueChange: (String) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color.White.copy(alpha = 0.08f))
-                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-        ) {
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                cursorBrush = SolidColor(AccentGold),
-                decorationBox = { inner ->
-                    if (value.isEmpty()) {
-                        Text(placeholder, color = Color.White.copy(alpha = 0.45f), fontSize = 13.sp)
-                    }
-                    inner()
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
     }
 }

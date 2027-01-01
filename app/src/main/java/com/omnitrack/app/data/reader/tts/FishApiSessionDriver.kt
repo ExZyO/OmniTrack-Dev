@@ -383,6 +383,12 @@ internal class FishApiSessionDriver(
                         }
                     }
 
+                    val segmentStartOffsets = FishApiProtocol.detectSegmentStartOffsets(
+                        samples = trimmed.samples,
+                        sampleRate = decoded.sampleRate,
+                        channelCount = decoded.channelCount,
+                        segmentCharWeights = plannedItem.segmentCharWeights
+                    )
                     val leadSegIdx = plannedItem.segmentIndices.first()
                     var lastProvisionalStartFrame = -1L
                     val finalEntry = pcmPlayer.queueChunkContinuous(
@@ -398,7 +404,8 @@ internal class FishApiSessionDriver(
                             val split = FishApiProtocol.buildSegmentTimelineEntries(
                                 provisional,
                                 plannedItem.segmentIndices,
-                                plannedItem.segmentCharWeights
+                                plannedItem.segmentCharWeights,
+                                segmentStartOffsets
                             )
                             timelineEntries.addAll(split)
                         },
@@ -410,7 +417,8 @@ internal class FishApiSessionDriver(
                     val finalSplit = FishApiProtocol.buildSegmentTimelineEntries(
                         finalEntry,
                         plannedItem.segmentIndices,
-                        plannedItem.segmentCharWeights
+                        plannedItem.segmentCharWeights,
+                        segmentStartOffsets
                     )
                     if (lastProvisionalStartFrame >= 0L) {
                         val endBound = finalEntry.endWithSilenceFrame

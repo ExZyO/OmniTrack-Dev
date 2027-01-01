@@ -90,12 +90,24 @@ object TtsTimelineMath {
         nowNanoTime: Long,
         sampleRate: Int,
         fallbackHeadFrame: Long,
-        lastMonotonicFrame: Long
+        lastMonotonicFrame: Long,
+        playbackSpeed: Float = 1f
     ): Long {
         val rawFrame = if (hasTimestamp && tsNanoTime > 0L && sampleRate > 0) {
-            val deltaNs = (nowNanoTime - tsNanoTime).coerceIn(0L, 500_000_000L)
-            val interpFrames = (deltaNs * sampleRate.toLong()) / 1_000_000_000L
-            tsFramePosition + interpFrames
+            // AudioTimestamp.nanoTime is when framePosition is presented; it can be
+            // slightly in the future. Signed delta + playback speed keeps the audible
+            // head correct instead of lagging at speed > 1 or jumping early.
+            val deltaNs = (nowNanoTime - tsNanoTime).coerceIn(-500_000_000L, 500_000_000L)
+            val speed = playbackSpeed.coerceIn(0.5f, 2.5f).toDouble()
+            val interpFrames = (deltaNs.toDouble() * sampleRate.toDouble() * speed / 1_000_000_000.0).toLong()
+            val stamped = tsFramePosition + interpFrames
+            // Stall-corrected HAL timestamps can be wildly stale after underrun/pause;
+            // playbackHeadPosition is the safer bound then.
+            if (kotlin.math.abs(stamped - fallbackHeadFrame) > sampleRate.toLong() * 2L) {
+                fallbackHeadFrame
+            } else {
+                stamped
+            }
         } else {
             fallbackHeadFrame
         }
@@ -318,7 +330,10 @@ class PcmAudioPlayer {
         val channelMask = if (channels > 1) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
         val minBuf = AudioTrack.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
             .coerceAtLeast(sampleRate / 4)
-        val bufferSizeBytes = maxOf(minBuf * 3, (sampleRate * channelCountBytes(channels)) / 3)
+        // ~1.5s sink buffer: writer returns well before audible end so the next
+        // chunk can be fetched/decoded without underrun gaps. Highlighting uses
+        // the audible timestamp/head, so the larger buffer does not delay it.
+        val bufferSizeBytes = maxOf(minBuf * 3, sampleRate * channelCountBytes(channels) * 3 / 2)
         val built = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -431,7 +446,8 @@ class PcmAudioPlayer {
             nowNanoTime = System.nanoTime(),
             sampleRate = currentSampleRate,
             fallbackHeadFrame = fallbackHead,
-            lastMonotonicFrame = lastMonotonicAudibleFrame
+            lastMonotonicFrame = lastMonotonicAudibleFrame,
+            playbackSpeed = currentPlaybackSpeed
         )
         lastMonotonicAudibleFrame = result
         result

@@ -99,6 +99,36 @@ class ReaderTtsSyncTest {
     }
 
     @Test
+    fun interpolateAudibleFrameAccountsForSpeedAndFutureTimestamp() {
+        // 100ms at 48kHz, speed 1.5 => 7200 source frames, not 4800.
+        assertEquals(17_200L, TtsTimelineMath.interpolateAudibleFrame(
+            hasTimestamp = true, tsFramePosition = 10_000L,
+            tsNanoTime = 1_000_000_000L, nowNanoTime = 1_100_000_000L,
+            sampleRate = 48_000, fallbackHeadFrame = 17_000L,
+            lastMonotonicFrame = 0L, playbackSpeed = 1.5f
+        ))
+        // Timestamp presented 100ms in future => audible head is before it.
+        assertEquals(5_200L, TtsTimelineMath.interpolateAudibleFrame(
+            hasTimestamp = true, tsFramePosition = 10_000L,
+            tsNanoTime = 1_100_000_000L, nowNanoTime = 1_000_000_000L,
+            sampleRate = 48_000, fallbackHeadFrame = 5_000L,
+            lastMonotonicFrame = 0L, playbackSpeed = 1f
+        ))
+    }
+
+    @Test
+    fun interpolateAudibleFrameStaleHalTimestampFallsBackToHead() {
+        // Stamped frame is >2s away from playbackHeadPosition (stall-corrected
+        // HAL timestamp after underrun/pause): trust the head position.
+        assertEquals(200_000L, TtsTimelineMath.interpolateAudibleFrame(
+            hasTimestamp = true, tsFramePosition = 10_000L,
+            tsNanoTime = 1_000_000_000L, nowNanoTime = 1_100_000_000L,
+            sampleRate = 48_000, fallbackHeadFrame = 200_000L,
+            lastMonotonicFrame = 0L, playbackSpeed = 1f
+        ))
+    }
+
+    @Test
     fun matchWordRangeRespectsBoundariesQuotesHyphensAndNeverRewinds() {
         // "in" must NOT match inside "think"
         val inMatch = ReaderTtsSegmenter.matchWordRangeInSegment("I think in silence.", "in", 0)

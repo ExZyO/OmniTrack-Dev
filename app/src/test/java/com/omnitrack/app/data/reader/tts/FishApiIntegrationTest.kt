@@ -205,4 +205,67 @@ class FishApiIntegrationTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun voiceManagementValidators() {
+        assertEquals("private", FishApiProtocol.normalizeVisibility(null))
+        assertEquals("private", FishApiProtocol.normalizeVisibility("bogus"))
+        assertEquals("unlist", FishApiProtocol.normalizeVisibility(" UNLIST "))
+        assertEquals("public", FishApiProtocol.normalizeVisibility("public"))
+        assertTrue(FishApiProtocol.validateVoiceTitle("  ") != null)
+        assertTrue(FishApiProtocol.validateVoiceTitle("x".repeat(101)) != null)
+        assertEquals(null, FishApiProtocol.validateVoiceTitle("Messmer"))
+        assertEquals(listOf("narrator", "Fantasy"), FishApiProtocol.parseVoiceTags(" narrator, Fantasy, narrator,, "))
+        assertEquals(10, FishApiProtocol.parseVoiceTags((1..15).joinToString(",") { "t$it" }).size)
+    }
+
+    @Test
+    fun segmentOffsetsSnapToActualPauseOnsetNotCharProportion() {
+        val sr = 48_000
+        // 4s chunk, equal char weights => proportional boundary at 2s, but actual
+        // speech: seg1 ends 1.2s, pause until 1.8s, seg2 onset 1.8s.
+        val samples = ShortArray(sr * 4) { i ->
+            val t = i.toFloat() / sr
+            if (t < 1.2f || t >= 1.8f) 8_000 else 0
+        }
+        val offsets = FishApiProtocol.detectSegmentStartOffsets(samples, sr, 1, listOf(100, 100))
+        assertEquals(2, offsets.size)
+        assertEquals(0L, offsets[0])
+        // Onset within one 20ms window of 1.8s, well before proportional 2.0s.
+        assertTrue(kotlin.math.abs(offsets[1] - (sr * 18L / 10L)) <= sr / 50L)
+        val base = QueuedTtsTimelineEntry(10, 1_000L, 1_000L + sr * 4L, 1_000L + sr * 4L, sr, 0L, emptyList())
+        val entries = FishApiProtocol.buildSegmentTimelineEntries(base, listOf(10, 11), listOf(100, 100), offsets)
+        assertEquals(1_000L + offsets[1], entries[1].startFrame)
+        assertEquals(entries[1].startFrame, entries[0].endAudioFrame)
+    }
+
+    @Test
+    fun segmentOffsetsTinyPcmFallsBackWithoutCrash() {
+        // Fewer frames than segments: empty offsets => proportional fallback.
+        val offsets = FishApiProtocol.detectSegmentStartOffsets(
+            ShortArray(2) { 8_000 }, 48_000, 1, listOf(10, 10, 10)
+        )
+        assertTrue(offsets.isEmpty())
+        val base = QueuedTtsTimelineEntry(1, 0L, 2L, 2L, 48_000, 0L, emptyList())
+        val entries = FishApiProtocol.buildSegmentTimelineEntries(base, listOf(1, 2, 3), listOf(10, 10, 10), offsets)
+        assertEquals(3, entries.size)
+    }
+
+    @Test
+    fun segmentOffsetsThreeSegmentsEarlyPauseDoesNotCollapseMiddle() {
+        val sr = 48_000
+        // 9s, 3 equal segments. Speech 0-1s, dramatic pause 1-3.5s, then speech.
+        // Segment 1 onset snaps to ~3.5s; segment 2 must re-anchor from the
+        // remaining audio (~6.25s), not collapse to one frame after segment 1.
+        val samples = ShortArray(sr * 9) { i ->
+            val t = i.toFloat() / sr
+            if (t < 1.0f || t >= 3.5f) 8_000 else 0
+        }
+        val offsets = FishApiProtocol.detectSegmentStartOffsets(samples, sr, 1, listOf(100, 100, 100))
+        assertEquals(3, offsets.size)
+        assertEquals(0L, offsets[0])
+        assertTrue(kotlin.math.abs(offsets[1] - (sr * 35L / 10L)) <= sr / 50L)
+        assertTrue("middle segment collapsed: $offsets", offsets[2] - offsets[1] > sr.toLong())
+        assertTrue(offsets[2] < sr * 9L)
+    }
 }
