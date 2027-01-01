@@ -139,6 +139,7 @@ fun BugReportSheet(onDismiss: () -> Unit) {
     }
 
     ModalBottomSheet(
+        modifier = Modifier.safeSheetInsets(),
         onDismissRequest = { if (!isSending) onDismiss() },
         sheetState = sheetState,
         containerColor = AmoledBlack,
