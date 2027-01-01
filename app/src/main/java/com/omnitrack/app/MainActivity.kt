@@ -89,6 +89,7 @@ object SharedFanficUrlBus {
 // EpubNavigatorFragment via supportFragmentManager. setContent works unchanged.
 class MainActivity : FragmentActivity() {
     private val startDestinationState = mutableStateOf<String?>(null)
+    private val showTtsCacheManagerState = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Process-death guard for the Readium beta reader: EpubNavigatorFragment
@@ -126,6 +127,7 @@ class MainActivity : FragmentActivity() {
         val app = application as OmniTrackApplication
         handleAuthDeepLink(intent?.data, app)
         handleShareIntent(intent)
+        handlePregenIntent(intent)
 
         setContent {
             val themeSettings by app.preferenceManager.themeSettings.collectAsState(initial = PreferenceManager.cachedThemeSettings)
@@ -296,6 +298,11 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
                         }
+                        if (showTtsCacheManagerState.value) {
+                            com.omnitrack.app.ui.screens.reader.ReaderTtsCacheManagerDialog(
+                                onDismiss = { showTtsCacheManagerState.value = false }
+                            )
+                        }
                         com.omnitrack.app.ui.components.OmniStartupSplashOverlay(
                             homeReady = startDest != null,
                             splashAccentHex = themeSettings.splashAccentHex
@@ -418,6 +425,20 @@ class MainActivity : FragmentActivity() {
         val app = application as OmniTrackApplication
         handleAuthDeepLink(intent.data, app)
         handleShareIntent(intent)
+        handlePregenIntent(intent)
+    }
+
+    private fun handlePregenIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(
+                com.omnitrack.app.data.reader.tts.FishPregenNotifications.EXTRA_OPEN_TTS_CACHE_MANAGER,
+                false
+            ) == true
+        ) {
+            intent.removeExtra(
+                com.omnitrack.app.data.reader.tts.FishPregenNotifications.EXTRA_OPEN_TTS_CACHE_MANAGER
+            )
+            showTtsCacheManagerState.value = true
+        }
     }
 
     private fun handleShareIntent(intent: Intent?) {

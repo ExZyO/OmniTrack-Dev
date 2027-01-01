@@ -67,6 +67,20 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
         com.omnitrack.app.ui.components.CoverGlowCache.warmUp(this)
         com.omnitrack.app.crash.CrashHandler.install(this)
         AppLogger.init(this)
+        // Fish pre-generation recovery: pause recovered jobs before any UI/service can
+        // resume them (no silent spend after process death). Main process only; the
+        // :crash process must not touch the queue.
+        val procName = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            Application.getProcessName()
+        } else {
+            (getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)
+                ?.runningAppProcesses?.firstOrNull { it.pid == android.os.Process.myPid() }?.processName
+        }
+        if (procName == packageName) {
+            runCatching {
+                com.omnitrack.app.data.reader.tts.FishPregenCoordinator.getInstance(this)
+            }.onFailure { AppLogger.w("FishPregen", "recovery init failed: ${it.message}") }
+        }
         if (BuildConfig.DEBUG) {
             com.omnitrack.app.util.DebugHealthWatchdog.install()
         }

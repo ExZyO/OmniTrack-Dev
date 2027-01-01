@@ -233,6 +233,11 @@ fun ReaderTtsCacheManagerDialog(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 28.dp)
             ) {
+                // Active / queued / failed Fish background pre-generation jobs
+                item(key = "fish_pregen_queue_section") {
+                    FishPregenQueueSection(onJobCompletedRefreshCache = { reloadCache() })
+                }
+
                 // Storage overview section (flat borderless rows)
                 item(key = "totals_section") {
                     CacheStorageOverviewSection(

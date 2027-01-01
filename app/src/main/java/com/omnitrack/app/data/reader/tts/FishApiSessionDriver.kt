@@ -181,7 +181,10 @@ internal class FishApiSessionDriver(
         playbackContext: TtsPlaybackContext? = null
     ) {
         currentPlaybackContext = playbackContext
-        currentVoiceDisplay = settings.ttsFishApiVoiceDisplay.ifBlank { settings.ttsFishApiVoiceId.ifBlank { "Default Voice" } }
+        currentVoiceDisplay = FishPregenEstimator.sanitizeVoiceDisplay(
+            rawDisplay = settings.ttsFishApiVoiceDisplay,
+            rawReferenceId = settings.ttsFishApiVoiceId
+        )
         synchronized(sessionStateLock) {
             if (currentPlayGen() != playGen) return
             elapsedTickerJob?.cancel()

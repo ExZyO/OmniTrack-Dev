@@ -354,6 +354,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
     var readerFooterHeightDp by remember { mutableStateOf(44.dp) }
     var modalStartCheckInFlight by remember { mutableStateOf(false) }
     var showTtsEngineChooser by remember { mutableStateOf(false) }
+    var showFishPregenSheet by remember { mutableStateOf(false) }
 
     fun buildCurrentTtsPlaybackContext(chapterIdx: Int): TtsPlaybackContext {
         val chMeta = data.activeSession.chapters.getOrNull(chapterIdx)
@@ -472,7 +473,30 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onStart = { chosenSettings ->
                 showTtsEngineChooser = false
                 startReadAloudWithEngine(chosenSettings)
+            },
+            onPreGenerate = {
+                showTtsEngineChooser = false
+                showFishPregenSheet = true
             }
+        )
+    }
+
+    if (showFishPregenSheet) {
+        val bookCtx = buildCurrentTtsPlaybackContext(0)
+        FishPregenEnqueueDialog(
+            bookId = bookCtx.bookId,
+            bookTitle = bookCtx.bookTitle,
+            epubUri = data.epubUri,
+            mediaId = data.mediaId,
+            chapters = data.activeSession.chapters.mapIndexed { idx, ch ->
+                FishPregenChapterPickerEntry(idx, ch.href, ch.title.ifBlank { "Chapter ${idx + 1}" })
+            },
+            currentChapterIndex = data.currentChapterIndex,
+            settings = data.liveReaderSettings,
+            replaceRules = data.compiledReplaceRules,
+            ttsFilters = data.compiledTtsFilters,
+            loadChapterBlocks = { idx -> data.activeSession.loadChapter(idx).blocks },
+            onDismiss = { showFishPregenSheet = false }
         )
     }
 

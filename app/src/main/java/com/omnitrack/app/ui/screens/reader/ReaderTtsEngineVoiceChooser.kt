@@ -81,7 +81,8 @@ private fun currentVoiceLabel(engine: String, s: ReaderThemeSettings): String = 
 internal fun ReaderTtsEngineVoiceChooserDialog(
     settings: ReaderThemeSettings,
     onDismiss: () -> Unit,
-    onStart: (ReaderThemeSettings) -> Unit
+    onStart: (ReaderThemeSettings) -> Unit,
+    onPreGenerate: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var pendingEngine by remember { mutableStateOf<String?>(null) }
@@ -119,8 +120,16 @@ internal fun ReaderTtsEngineVoiceChooserDialog(
                             onClick = { pendingEngine = e },
                             modifier = Modifier.weight(1f)
                         )
-                        if (idx < 3) HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                     }
+                    ChooserRow(
+                        title = "Pre-generate Fish Audio",
+                        subtitle = "Download chapters in background · ${currentVoiceLabel("FISH_API", settings)}",
+                        selected = false,
+                        enabled = true,
+                        onClick = onPreGenerate,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             } else {
                 Column(modifier = Modifier.height(384.dp)) {

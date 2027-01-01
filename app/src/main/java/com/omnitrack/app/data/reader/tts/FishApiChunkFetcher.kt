@@ -43,9 +43,15 @@ internal class FishAdaptiveConcurrencyGate(
     private val jitterFraction: () -> Double = { ThreadLocalRandom.current().nextDouble(0.0, 0.25) }
 ) {
     private class Waiter(
-        val priority: FishFetchPriority,
+        var priority: FishFetchPriority,
+        val key: String?,
         val seq: Long,
         val granted: CompletableDeferred<Unit> = CompletableDeferred()
+    )
+
+    private class PriorityDemand(
+        var refs: Int,
+        var bestPriority: FishFetchPriority
     )
 
     private val lock = Any()
@@ -53,6 +59,7 @@ internal class FishAdaptiveConcurrencyGate(
     private val waiters = PriorityQueue<Waiter>(
         compareBy<Waiter> { it.priority.rank }.thenBy { it.seq }
     )
+    private val priorityDemands = HashMap<String, PriorityDemand>()
 
     private var maxCap: Int = initialLimit.coerceIn(1, hardCap)
     private var currentLimit: Int = maxCap
@@ -69,8 +76,49 @@ internal class FishAdaptiveConcurrencyGate(
         (cooldownUntilMs - clockMs()).coerceAtLeast(0L)
     }
 
-    suspend fun <T> withPermit(priority: FishFetchPriority, block: suspend () -> T): T {
-        acquire(priority)
+    /**
+     * Registers a caller's desired priority for [key] and elevates any already-queued waiter.
+     * Paired with [exitKeyPriority] in `finally` so even if a higher-priority caller arrives
+     * after single-flight ownership begins but BEFORE the owner calls [acquire], the owner
+     * still enters the gate at the elevated priority.
+     */
+    fun enterKeyPriority(key: String, priority: FishFetchPriority) {
+        synchronized(lock) {
+            val demand = priorityDemands[key]
+            if (demand == null) {
+                priorityDemands[key] = PriorityDemand(refs = 1, bestPriority = priority)
+            } else {
+                demand.refs++
+                if (priority.rank < demand.bestPriority.rank) {
+                    demand.bestPriority = priority
+                }
+            }
+            val effective = priorityDemands[key]!!.bestPriority
+            val queued = waiters.firstOrNull { it.key == key }
+            if (queued != null && effective.rank < queued.priority.rank) {
+                waiters.remove(queued)
+                queued.priority = effective
+                waiters.add(queued)
+            }
+        }
+    }
+
+    fun exitKeyPriority(key: String) {
+        synchronized(lock) {
+            val demand = priorityDemands[key] ?: return
+            demand.refs--
+            if (demand.refs <= 0) {
+                priorityDemands.remove(key)
+            }
+        }
+    }
+
+    suspend fun <T> withPermit(
+        priority: FishFetchPriority,
+        waiterKey: String? = null,
+        block: suspend () -> T
+    ): T {
+        acquire(priority, waiterKey)
         try {
             return block()
         } finally {
@@ -78,7 +126,7 @@ internal class FishAdaptiveConcurrencyGate(
         }
     }
 
-    private suspend fun acquire(priority: FishFetchPriority) {
+    private suspend fun acquire(priority: FishFetchPriority, waiterKey: String?) {
         while (true) {
             val waitBeforeQueue = remainingCooldownMs()
             if (waitBeforeQueue > 0L) {
@@ -96,7 +144,9 @@ internal class FishAdaptiveConcurrencyGate(
                     inFlight++
                     return
                 }
-                val w = Waiter(priority, seqGen.incrementAndGet())
+                val demanded = waiterKey?.let { priorityDemands[it]?.bestPriority }
+                val effectivePriority = if (demanded != null && demanded.rank < priority.rank) demanded else priority
+                val w = Waiter(effectivePriority, waiterKey, seqGen.incrementAndGet())
                 waiters.add(w)
                 waiter = w
             }
@@ -315,7 +365,8 @@ internal class FishApiChunkFetcher internal constructor(
         val decoded = PcmAudioPipeline.decodeAudioToPcm(audioBytes, format)
         if (decoded == null) null
         else FishApiProtocol.computePcmDurationMs(decoded.samples.size, decoded.sampleRate, decoded.channelCount)
-    }
+    },
+    private val beforeGateAcquireHook: suspend (cacheKey: String) -> Unit = {}
 ) {
     private val fetcherScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val singleFlight = SharedSingleFlightMap<String, FishCachedChunk>(fetcherScope, Dispatchers.IO)
@@ -383,56 +434,61 @@ internal class FishApiChunkFetcher internal constructor(
             return hit
         }
 
-        val result = singleFlight.awaitOrStart(cacheKey) {
-            // Re-check disk inside single-flight in case another caller just finished caching this key.
-            readDiskChunk(cacheKey, params, playbackContext, voiceDisplay, partIndex, totalParts)?.let { hit ->
-                if (pinOnWrite && !cacheManager.index.isPinned(TtsCacheProvider.FISH_API, cacheKey)) {
-                    cacheManager.setPinned(listOf(TtsCacheMetadataIndex.entryId(TtsCacheProvider.FISH_API.key, cacheKey)), true)
-                }
-                return@awaitOrStart hit
-            }
-
-            val synthesis = synthesizeWith429Backoff(apiKey, text, params, priority)
-            val audioBytes = synthesis.audioBytes
-            val durationMs = decodeDurationMsFn(audioBytes, params.format)
-                ?: throw FishApiException(
-                    if (params.format == "opus") {
-                        "Could not decode Opus audio on this device. Switch format to MP3 in Fish API settings or switch engine."
-                    } else {
-                        "Could not decode Fish Audio response."
+        gate.enterKeyPriority(cacheKey, priority)
+        val result = try {
+            singleFlight.awaitOrStart(cacheKey) {
+                // Re-check disk inside single-flight in case another caller just finished caching this key.
+                readDiskChunk(cacheKey, params, playbackContext, voiceDisplay, partIndex, totalParts)?.let { hit ->
+                    if (pinOnWrite && !cacheManager.index.isPinned(TtsCacheProvider.FISH_API, cacheKey)) {
+                        cacheManager.setPinned(listOf(TtsCacheMetadataIndex.entryId(TtsCacheProvider.FISH_API.key, cacheKey)), true)
                     }
-                )
-            if (durationMs <= 0L) {
-                throw FishApiException("Fish Audio returned empty audio duration.")
-            }
+                    return@awaitOrStart hit
+                }
 
-            val entry = FishCachedChunk(
-                format = params.format,
-                durationMs = durationMs,
-                audioBytes = audioBytes
-            )
-            val writtenBytes = diskCache.put(cacheKey, entry, pinned = pinOnWrite)
-            val effectiveTier = if (diskCache.isStoredInPinnedDir(cacheKey)) {
-                TtsCacheMetadataIndex.STORAGE_TIER_PINNED
-            } else {
-                TtsCacheMetadataIndex.STORAGE_TIER_EPHEMERAL
+                val synthesis = synthesizeWith429Backoff(cacheKey, apiKey, text, params, priority)
+                val audioBytes = synthesis.audioBytes
+                val durationMs = decodeDurationMsFn(audioBytes, params.format)
+                    ?: throw FishApiException(
+                        if (params.format == "opus") {
+                            "Could not decode Opus audio on this device. Switch format to MP3 in Fish API settings or switch engine."
+                        } else {
+                            "Could not decode Fish Audio response."
+                        }
+                    )
+                if (durationMs <= 0L) {
+                    throw FishApiException("Fish Audio returned empty audio duration.")
+                }
+
+                val entry = FishCachedChunk(
+                    format = params.format,
+                    durationMs = durationMs,
+                    audioBytes = audioBytes
+                )
+                val writtenBytes = diskCache.put(cacheKey, entry, pinned = pinOnWrite)
+                val effectiveTier = if (diskCache.isStoredInPinnedDir(cacheKey)) {
+                    TtsCacheMetadataIndex.STORAGE_TIER_PINNED
+                } else {
+                    TtsCacheMetadataIndex.STORAGE_TIER_EPHEMERAL
+                }
+                cacheManager.index.recordWrite(
+                    provider = TtsCacheProvider.FISH_API,
+                    cacheKey = cacheKey,
+                    playbackContext = playbackContext,
+                    voice = voiceDisplay,
+                    model = params.model.id,
+                    settingsFingerprint = fishSettingsFingerprint(params),
+                    settingsSummary = fishSettingsSummary(params),
+                    bytes = writtenBytes.takeIf { it > 0L } ?: audioBytes.size.toLong(),
+                    durationMs = durationMs,
+                    partIndex = partIndex,
+                    totalParts = totalParts,
+                    pinned = if (pinOnWrite) true else null,
+                    storageTier = effectiveTier
+                )
+                entry
             }
-            cacheManager.index.recordWrite(
-                provider = TtsCacheProvider.FISH_API,
-                cacheKey = cacheKey,
-                playbackContext = playbackContext,
-                voice = voiceDisplay,
-                model = params.model.id,
-                settingsFingerprint = fishSettingsFingerprint(params),
-                settingsSummary = fishSettingsSummary(params),
-                bytes = writtenBytes.takeIf { it > 0L } ?: audioBytes.size.toLong(),
-                durationMs = durationMs,
-                partIndex = partIndex,
-                totalParts = totalParts,
-                pinned = if (pinOnWrite) true else null,
-                storageTier = effectiveTier
-            )
-            entry
+        } finally {
+            gate.exitKeyPriority(cacheKey)
         }
         if (pinOnWrite && !cacheManager.index.isPinned(TtsCacheProvider.FISH_API, cacheKey)) {
             cacheManager.setPinned(listOf(TtsCacheMetadataIndex.entryId(TtsCacheProvider.FISH_API.key, cacheKey)), true)
@@ -448,6 +504,7 @@ internal class FishApiChunkFetcher internal constructor(
      *   may have already been billed server-side.
      */
     private suspend fun synthesizeWith429Backoff(
+        cacheKey: String,
         apiKey: String,
         text: String,
         params: FishRequestParams,
@@ -456,7 +513,8 @@ internal class FishApiChunkFetcher internal constructor(
         var attempt = 0
         while (true) {
             try {
-                val resp = gate.withPermit(priority) {
+                beforeGateAcquireHook(cacheKey)
+                val resp = gate.withPermit(priority, waiterKey = cacheKey) {
                     try {
                         synthesizeFn(apiKey, text, params)
                     } catch (err: FishApiException) {
