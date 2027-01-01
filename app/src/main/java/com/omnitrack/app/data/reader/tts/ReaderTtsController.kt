@@ -54,6 +54,8 @@ data class ReaderTtsUiState(
     val activeWordEndInBlock: Int = -1,
     val sleepTimerRemainingSec: Int = 0,
     val statusNote: String? = null,
+    val bufferingNote: String? = null,
+    val showModalFallbackActions: Boolean = false,
     val previewVoiceShortName: String? = null,
     val isPreviewLoading: Boolean = false
 )
@@ -73,98 +75,6 @@ private data class DecodedEdgeChunk(
 ) {
     val byteSize: Long
         get() = pcm.size.toLong() * 2L
-}
-
-/**
- * Pure JVM-testable window & byte-budget helper for the 3-tier Edge-TTS buffer.
- */
-object ReaderTtsBufferPolicy {
-    const val MAX_RAM_MP3_BYTES = 6L * 1024L * 1024L // 6 MB (~16 min @ 48 kbps)
-    const val MAX_RAM_PCM_BYTES = 3L * 1024L * 1024L // 3 MB active PCM window
-    const val MIN_AHEAD_CHUNKS = 18
-    const val MAX_AHEAD_CHUNKS = 56
-    const val MIN_AHEAD_CHARS = 5_500
-    const val PREV_PAGE_CHARS = 2_000
-    const val BYTES_PER_SEC_48KBPS = 6_000f
-
-    fun computeAheadWindowEnd(playIdx: Int, segmentCharLengths: IntArray): Int {
-        if (segmentCharLengths.isEmpty()) return 0
-        val last = segmentCharLengths.lastIndex
-        val safePlay = playIdx.coerceIn(0, last)
-        if (safePlay >= last) return last
-        val minEnd = (safePlay + MIN_AHEAD_CHUNKS).coerceAtMost(last)
-        val maxEnd = (safePlay + MAX_AHEAD_CHUNKS).coerceAtMost(last)
-        var chars = 0
-        var end = minEnd
-        for (i in (safePlay + 1)..maxEnd) {
-            chars += segmentCharLengths[i]
-            end = i
-            if (i >= minEnd && chars >= MIN_AHEAD_CHARS) break
-        }
-        return end
-    }
-
-    fun computePrevWindowStart(playIdx: Int, segmentCharLengths: IntArray): Int {
-        if (segmentCharLengths.isEmpty()) return 0
-        val safePlay = playIdx.coerceIn(0, segmentCharLengths.lastIndex)
-        var chars = 0
-        var start = safePlay
-        for (i in (safePlay - 1) downTo 0) {
-            chars += segmentCharLengths[i]
-            start = i
-            if (chars >= PREV_PAGE_CHARS) break
-        }
-        return start
-    }
-
-    fun pickEvictionKey(
-        keys: Collection<Int>,
-        playIdx: Int,
-        protectedStart: Int,
-        protectedEnd: Int
-    ): Int? {
-        if (keys.isEmpty()) return null
-        val outside = keys.filter { it < protectedStart || it > protectedEnd }
-        val pool = outside.ifEmpty { keys }
-        return pool.maxByOrNull { kotlin.math.abs(it - playIdx) }
-    }
-
-    fun estimateDurationSec(mp3ByteLength: Int, fallbackTextLength: Int = 0): Float {
-        return if (mp3ByteLength > 0) {
-            mp3ByteLength / BYTES_PER_SEC_48KBPS
-        } else {
-            (fallbackTextLength / 15f).coerceAtLeast(0.4f)
-        }
-    }
-
-    /**
-     * Dynamic priority selector for the 2-worker Edge-TTS pool.
-     * - Strictly fetches `playIdx` alone FIRST (no prefetch steals bandwidth on cold start/seek).
-     * - Then fetches `playIdx + 1..winEnd` in strict ascending order.
-     * - Only backfills `prevStart..playIdx - 1` once >= 6 ahead chunks (or end of chapter) are cached.
-     */
-    fun selectNextPriorityMissingChunk(
-        playIdx: Int,
-        winEnd: Int,
-        prevStart: Int,
-        cachedKeys: Set<Int>,
-        inFlightKeys: Set<Int>,
-        isPlayHeadReady: Boolean
-    ): Int? {
-        if (playIdx !in cachedKeys && playIdx !in inFlightKeys) return playIdx
-        if (!isPlayHeadReady) return null
-        for (i in (playIdx + 1)..winEnd) {
-            if (i !in cachedKeys && i !in inFlightKeys) return i
-        }
-        val aheadTarget = minOf(6, (winEnd - playIdx).coerceAtLeast(0))
-        val aheadReady = ((playIdx + 1)..winEnd).count { it in cachedKeys }
-        if (aheadReady >= aheadTarget) {
-            for (i in (playIdx - 1) downTo prevStart) {
-                if (i !in cachedKeys && i !in inFlightKeys) return i
-            }
-        }
-        return null
-    }
 }
 
 /**
@@ -205,6 +115,19 @@ class ReaderTtsController(
 
     // 3-Tier Edge-TTS cache: 6 MB RAM MP3 (~16 min) + 3 MB active PCM window + 50 MB Disk LRU (~2+ hrs)
     private val pcmPlayer = PcmAudioPlayer()
+    private val modalDriver by lazy {
+        ModalTtsSessionDriver(
+            appContext = appContext,
+            scope = scope,
+            pcmPlayer = pcmPlayer,
+            timelineEntries = timelineEntries,
+            isPaused = { pausedFlag.get() },
+            onStateUpdate = { transform -> _uiState.value = transform(_uiState.value) },
+            onSegmentActive = { segIdx -> currentSegIndex = segIdx },
+            onChapterDone = { onChapterFinished() },
+            onReleaseWakeLock = { releaseWakeLock() }
+        )
+    }
     private val diskCache by lazy { TtsEdgeDiskCache(File(appContext.cacheDir, "tts_edge")) }
     private val edgeMp3Cache = ConcurrentHashMap<Int, RawEdgeChunk>()
     private val edgePcmCache = ConcurrentHashMap<Int, DecodedEdgeChunk>()
@@ -216,6 +139,7 @@ class ReaderTtsController(
     private val staggerMutex = Mutex()
     private val failedPlayHeadRetries = ConcurrentHashMap<Int, Int>()
     private var prosodyDebounceJob: Job? = null
+    private var modalParamDebounceJob: Job? = null
     private var edgePlaybackJob: Job? = null
     private var edgePrefetchJob: Job? = null
     private var edgeTimelineJob: Job? = null
@@ -276,7 +200,8 @@ class ReaderTtsController(
         pcmPlayer.setVolume(settings.ttsVolume / 15f)
         pausedFlag.set(false)
         pausedBySwipe = false
-        AppLogger.d("ReaderTTS", "startFromBlock engine=${settings.ttsEngine} voice=${settings.ttsEdgeVoiceName} block=$startBlockIndex seg=$currentSegIndex/${segments.size}")
+        val activeVoice = if (settings.ttsEngine == "MODAL") settings.ttsModalVoiceName else settings.ttsEdgeVoiceName
+        AppLogger.d("ReaderTTS", "startFromBlock engine=${settings.ttsEngine} voice=$activeVoice block=$startBlockIndex seg=$currentSegIndex/${segments.size}")
         startSleepTimerIfConfigured()
         beginPlaybackAtCurrentSegment(resetFetches = false)
     }
@@ -317,6 +242,7 @@ class ReaderTtsController(
 
     fun updateSettings(nextSettings: ReaderThemeSettings) {
         val prev = settings
+        if (prev == nextSettings) return
         settings = nextSettings
         pcmPlayer.setVolume(nextSettings.ttsVolume / 15f)
 
@@ -324,6 +250,11 @@ class ReaderTtsController(
 
         val engineChanged = prev.ttsEngine != nextSettings.ttsEngine
         val voiceChanged = prev.ttsEdgeVoiceName != nextSettings.ttsEdgeVoiceName
+        val modalVoiceChanged = prev.ttsModalVoiceName != nextSettings.ttsModalVoiceName
+        val modalTuningChanged = prev.ttsModalBitrateKbps != nextSettings.ttsModalBitrateKbps ||
+            prev.ttsModalTemperature != nextSettings.ttsModalTemperature ||
+            prev.ttsModalTopP != nextSettings.ttsModalTopP ||
+            prev.ttsModalMaxNewTokens != nextSettings.ttsModalMaxNewTokens
         val prosodyChanged = prev.ttsSpeed != nextSettings.ttsSpeed || prev.ttsPitch != nextSettings.ttsPitch
         val divideChanged = prev.ttsDivideBy != nextSettings.ttsDivideBy
         val timerChanged = prev.ttsSleepTimerMinutes != nextSettings.ttsSleepTimerMinutes
@@ -345,9 +276,12 @@ class ReaderTtsController(
         }
 
         if (engineChanged) {
+            modalParamDebounceJob?.cancel()
+            modalParamDebounceJob = null
             stopActiveEngineOnly(cancelAllFetches = true)
             clearEdgeBuffers()
-            if (_uiState.value.isPlaying) beginPlaybackAtCurrentSegment(resetFetches = true)
+            if (nextSettings.ttsEngine != "MODAL") pcmPlayer.setPlaybackSpeedPitch(1f, 1f)
+            if (_uiState.value.isPlaying || _uiState.value.isBuffering) beginPlaybackAtCurrentSegment(resetFetches = true)
             return
         }
 
@@ -372,9 +306,54 @@ class ReaderTtsController(
                     refreshBufferTelemetry(currentSegIndex)
                 }
             }
+        } else if (nextSettings.ttsEngine == "MODAL" && modalVoiceChanged) {
+            modalParamDebounceJob?.cancel()
+            modalParamDebounceJob = null
+            clearEdgeBuffers()
+            if (_uiState.value.isPlaying || _uiState.value.isBuffering) {
+                beginPlaybackAtCurrentSegment(resetFetches = true)
+            }
+        } else if (nextSettings.ttsEngine == "MODAL" && modalTuningChanged) {
+            // Debounce tuning slider changes (800ms) so dragging never thrashes GPU generation.
+            modalParamDebounceJob?.cancel()
+            modalParamDebounceJob = scope.launch {
+                delay(800L)
+                clearEdgeBuffers()
+                if (settings.ttsEngine == "MODAL" && (_uiState.value.isPlaying || _uiState.value.isBuffering)) {
+                    beginPlaybackAtCurrentSegment(resetFetches = true)
+                }
+            }
+        } else if (nextSettings.ttsEngine == "MODAL" && prosodyChanged) {
+            modalDriver.applyLiveSpeedPitch(nextSettings)
         } else if (nextSettings.ttsEngine == "SYSTEM" && prosodyChanged) {
             applySystemTtsProsody()
         }
+    }
+
+    /**
+     * Explicit user-triggered engine switch (e.g. fallback button after a Modal error).
+     * Idempotent: if already running the target engine cleanly without error, updates settings
+     * without triggering a second restart (guards against LaunchedEffect races and double-taps).
+     */
+    fun switchEngineAndResume(nextSettings: ReaderThemeSettings) {
+        modalParamDebounceJob?.cancel()
+        modalParamDebounceJob = null
+        val alreadyRunningTarget = settings.ttsEngine == nextSettings.ttsEngine &&
+            (_uiState.value.isPlaying || _uiState.value.isBuffering) &&
+            !pausedFlag.get() &&
+            _uiState.value.statusNote.isNullOrBlank()
+        if (alreadyRunningTarget) {
+            updateSettings(nextSettings)
+            return
+        }
+        settings = nextSettings
+        pcmPlayer.setVolume(nextSettings.ttsVolume / 15f)
+        if (nextSettings.ttsEngine != "MODAL") pcmPlayer.setPlaybackSpeedPitch(1f, 1f)
+        stopActiveEngineOnly(cancelAllFetches = true)
+        clearEdgeBuffers()
+        if (!_uiState.value.isActive || segments.isEmpty()) return
+        pausedFlag.set(false)
+        beginPlaybackAtCurrentSegment(resetFetches = true)
     }
 
     fun playOrPause() {
@@ -569,6 +548,7 @@ class ReaderTtsController(
 
     private fun clearEdgeBuffers() {
         fetchGeneration.incrementAndGet()
+        modalDriver.cancelAll(clearMemory = true)
         inFlightMp3.values.forEach { it.cancel() }
         inFlightMp3.clear()
         inFlightDecode.values.forEach { it.cancel() }
@@ -679,6 +659,8 @@ class ReaderTtsController(
         if (settings.ttsEngine == "SYSTEM") {
             systemNextJob?.cancel()
             runCatching { systemTts?.stop() }
+        } else if (settings.ttsEngine == "MODAL") {
+            pcmPlayer.pause()
         } else {
             pcmPlayer.pause()
             idleCloseJob?.cancel()
@@ -691,7 +673,11 @@ class ReaderTtsController(
         }
         if (releaseFocus) releaseAudioFocus()
         releaseWakeLock()
-        _uiState.value = _uiState.value.copy(isPlaying = false, isBuffering = false)
+        _uiState.value = _uiState.value.copy(
+            isPlaying = false,
+            isBuffering = false,
+            bufferingNote = null
+        )
     }
 
     private fun resumeInternal() {
@@ -703,6 +689,9 @@ class ReaderTtsController(
         acquireWakeLock()
         if (settings.ttsEngine == "SYSTEM") {
             beginSystemPlaybackAtCurrentSegment()
+        } else if (settings.ttsEngine == "MODAL" && modalDriver.isPlaybackActive()) {
+            pcmPlayer.resume()
+            _uiState.value = _uiState.value.copy(isPlaying = true)
         } else if (edgePlaybackJob?.isActive == true) {
             pcmPlayer.resume()
             _uiState.value = _uiState.value.copy(isPlaying = true)
@@ -714,6 +703,8 @@ class ReaderTtsController(
     private fun stopActiveEngineOnly(cancelAllFetches: Boolean = false) {
         prosodyDebounceJob?.cancel()
         prosodyDebounceJob = null
+        modalParamDebounceJob?.cancel()
+        modalParamDebounceJob = null
         idleCloseJob?.cancel()
         idleCloseJob = null
         edgePlaybackJob?.cancel()
@@ -723,6 +714,7 @@ class ReaderTtsController(
         edgeTimelineJob?.cancel()
         edgeTimelineJob = null
         timelineEntries.clear()
+        modalDriver.cancelAll(clearMemory = cancelAllFetches)
         if (cancelAllFetches) {
             EdgeTtsClient.closePersistentSession()
             fetchGeneration.incrementAndGet()
@@ -758,16 +750,28 @@ class ReaderTtsController(
         _uiState.value = _uiState.value.copy(
             isActive = true,
             isPlaying = true,
-            isBuffering = settings.ttsEngine == "EDGE" && !edgeMp3Cache.containsKey(currentSegIndex),
+            isBuffering = (settings.ttsEngine == "EDGE" && !edgeMp3Cache.containsKey(currentSegIndex)) ||
+                settings.ttsEngine == "MODAL",
+            bufferingNote = null,
             currentSegment = seg,
             activeWordStartInBlock = -1,
             activeWordEndInBlock = -1,
-            statusNote = null
+            statusNote = null,
+            showModalFallbackActions = false
         )
 
         if (settings.ttsEngine == "SYSTEM") {
             beginSystemPlaybackAtCurrentSegment()
+        } else if (settings.ttsEngine == "MODAL") {
+            modalDriver.startPlayback(
+                segments = segments,
+                startSegmentIndex = currentSegIndex,
+                settings = settings,
+                playGen = playGen,
+                currentPlayGen = { playbackGeneration.get() }
+            )
         } else {
+            pcmPlayer.setPlaybackSpeedPitch(1f, 1f)
             beginEdgePlayback(playGen, fGen)
         }
     }

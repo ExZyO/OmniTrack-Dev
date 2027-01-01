@@ -314,6 +314,11 @@ data class ReaderThemeSettings(
     val ttsEngine: String = "EDGE",
     val ttsEdgeVoiceName: String = "en-US-AndrewNeural",
     val ttsEdgeVoiceDisplay: String = "Andrew (US)",
+    val ttsModalVoiceName: String = "",
+    val ttsModalBitrateKbps: Int = 32,
+    val ttsModalTemperature: Float = 0.7f,
+    val ttsModalTopP: Float = 0.8f,
+    val ttsModalMaxNewTokens: Int = 1024,
     val ttsFavoriteVoices: List<String> = listOf(
         "en-US-AndrewNeural",
         "en-US-AndrewMultilingualNeural",

@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.tts.TtsDivideMode
+import com.omnitrack.app.ui.screens.reader.ModalTtsConfigPanel
 import com.omnitrack.app.ui.screens.reader.openAndroidTtsSettings
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.TextPrimary
@@ -63,7 +64,11 @@ internal fun ReaderSettingsTtsAndToolsSection(
     HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
     ReaderSettingsSectionHeader("READ ALOUD (TTS)")
 
-    val engineOptions = listOf("EDGE" to "Built-in Edge-TTS", "SYSTEM" to "Android System TTS")
+    val engineOptions = listOf(
+        "EDGE" to "Edge-TTS",
+        "MODAL" to "Modal Fish",
+        "SYSTEM" to "System TTS"
+    )
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         engineOptions.forEach { (key, label) ->
             val selected = live.ttsEngine == key
@@ -90,6 +95,15 @@ internal fun ReaderSettingsTtsAndToolsSection(
         }
     }
     Spacer(Modifier.height(8.dp))
+
+    if (live.ttsEngine == "MODAL") {
+        ModalTtsConfigPanel(
+            settings = live,
+            onUpdateSettings = onCommit,
+            modifier = Modifier.padding(vertical = 6.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+    }
 
     ReaderSettingsSliderRow(
         label = "Volume",

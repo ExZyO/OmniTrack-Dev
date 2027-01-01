@@ -496,10 +496,10 @@ internal fun OmniReaderViewersAndTtsHost(
             containerColor = Color(0xFF141416),
             title = { Text("Start Read Aloud?", color = Color.White) },
             text = {
-                val engineName = if (liveReaderSettings.ttsEngine == "SYSTEM") {
-                    "Android System TTS"
-                } else {
-                    "Built-in Edge-TTS (${liveReaderSettings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }})"
+                val engineName = when (liveReaderSettings.ttsEngine) {
+                    "SYSTEM" -> "Android System TTS"
+                    "MODAL" -> "Modal Fish TTS (${liveReaderSettings.ttsModalVoiceName.ifBlank { "No voice selected" }})"
+                    else -> "Built-in Edge-TTS (${liveReaderSettings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }})"
                 }
                 Text("Begin reading aloud from here using $engineName?", color = Color.White.copy(alpha = 0.85f))
             },

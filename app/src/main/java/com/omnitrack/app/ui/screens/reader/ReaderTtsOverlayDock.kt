@@ -242,7 +242,7 @@ fun ReaderTtsDockHost(
                 )
             }
         }
-    } else if (ttsState.isActive && (showTtsControls || (!ttsState.isPlaying && !ttsState.statusNote.isNullOrBlank()))) {
+    } else if (ttsState.isActive && (showTtsControls || (!ttsState.isPlaying && !ttsState.statusNote.isNullOrBlank()) || (ttsState.isBuffering && !ttsState.bufferingNote.isNullOrBlank()))) {
         Box(modifier = modifier.fillMaxSize()) {
             ReaderTtsOverlayDock(
                 ttsState = ttsState,
@@ -286,6 +286,12 @@ fun ReaderTtsDockHost(
                 onOpenVoicePicker = onOpenVoicePicker,
                 onOpenOptions = onOpenOptions,
                 onLockScreen = onLockScreen,
+                onFallbackToEngine = { targetEngine ->
+                    val next = liveReaderSettings.copy(ttsEngine = targetEngine)
+                    ttsController.switchEngineAndResume(next)
+                    onUpdateLiveSettings(next)
+                    scope.launch { prefManager.setReaderThemeSettings(next) }
+                },
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
@@ -315,21 +321,24 @@ fun ReaderTtsOverlayDock(
     onOpenVoicePicker: () -> Unit,
     onOpenOptions: () -> Unit,
     onLockScreen: () -> Unit,
+    onFallbackToEngine: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val engineLabel = if (settings.ttsEngine == "SYSTEM") {
-        "Android System TTS"
-    } else {
-        "Edge-TTS · ${settings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }}"
+    val engineLabel = when (settings.ttsEngine) {
+        "SYSTEM" -> "Android System TTS"
+        "MODAL" -> "Modal Fish · ${settings.ttsModalVoiceName.ifBlank { "No voice" }}"
+        else -> "Edge-TTS · ${settings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }}"
     }
     val statusBadge = when {
         !ttsState.statusNote.isNullOrBlank() -> ttsState.statusNote
+        ttsState.isBuffering && !ttsState.bufferingNote.isNullOrBlank() -> "Waking…"
         ttsState.isBuffering -> "Buffering…"
         ttsState.sleepTimerRemainingSec > 0 -> {
             val mins = (ttsState.sleepTimerRemainingSec + 59) / 60
             "${mins}m timer"
         }
-        settings.ttsEngine == "EDGE" && (ttsState.bufferedAhead > 0 || ttsState.bufferedAheadSeconds > 0) -> {
+        (settings.ttsEngine == "EDGE" || settings.ttsEngine == "MODAL") &&
+            (ttsState.bufferedAhead > 0 || ttsState.bufferedAheadSeconds > 0) -> {
             val sec = ttsState.bufferedAheadSeconds
             val timeStr = if (sec >= 60) "${sec / 60}m ${sec % 60}s" else "${sec}s"
             val target = ttsState.bufferedTarget.coerceAtLeast(ttsState.bufferedAhead)
@@ -412,6 +421,59 @@ fun ReaderTtsOverlayDock(
                         tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
+                }
+            }
+        }
+
+        if (ttsState.isBuffering && !ttsState.bufferingNote.isNullOrBlank()) {
+            Text(
+                text = ttsState.bufferingNote,
+                color = com.omnitrack.app.ui.theme.AccentGold,
+                fontSize = 11.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp)
+            )
+        }
+
+        if (ttsState.showModalFallbackActions && !ttsState.statusNote.isNullOrBlank()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .border(1.dp, Color(0xFFEF5350).copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = ttsState.statusNote,
+                    color = Color(0xFFFF8A80),
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable { onFallbackToEngine("EDGE") }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("Use Edge-TTS", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable { onFallbackToEngine("SYSTEM") }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("Use System TTS", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

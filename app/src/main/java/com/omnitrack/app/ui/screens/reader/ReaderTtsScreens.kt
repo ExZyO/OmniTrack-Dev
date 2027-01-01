@@ -190,26 +190,34 @@ fun ReaderTtsVoicePickerScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp)
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                listOf("EDGE" to "Built-in Edge-TTS", "SYSTEM" to "Android System TTS").forEach { (key, label) ->
+                listOf(
+                    "EDGE" to "Edge-TTS",
+                    "MODAL" to "Modal Fish",
+                    "SYSTEM" to "System TTS"
+                ).forEach { (key, label) ->
                     val selected = settings.ttsEngine == key
                     Column(
                         modifier = Modifier
+                            .weight(1f)
                             .clickable { onUpdateSettings(settings.copy(ttsEngine = key)) }
-                            .padding(vertical = 8.dp)
+                            .padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
                             text = label,
                             color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
-                            fontSize = 13.5.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Spacer(Modifier.height(6.dp))
                         Box(
                             modifier = Modifier
-                                .width(116.dp)
+                                .fillMaxWidth()
                                 .height(2.dp)
                                 .background(if (selected) ACCENT_GOLD else Color.Transparent)
                         )
@@ -219,7 +227,19 @@ fun ReaderTtsVoicePickerScreen(
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
 
-            if (settings.ttsEngine == "SYSTEM") {
+            if (settings.ttsEngine == "MODAL") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp)
+                ) {
+                    ModalTtsConfigPanel(
+                        settings = settings,
+                        onUpdateSettings = onUpdateSettings
+                    )
+                }
+            } else if (settings.ttsEngine == "SYSTEM") {
                 Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         text = "Using Android System TTS",
@@ -554,7 +574,11 @@ fun ReaderTtsOptionsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Engine & Voice", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         Text(
-                            text = if (settings.ttsEngine == "SYSTEM") "Android System TTS" else "Built-in Edge-TTS · ${settings.ttsEdgeVoiceDisplay}",
+                            text = when (settings.ttsEngine) {
+                                "SYSTEM" -> "Android System TTS"
+                                "MODAL" -> "Modal Fish TTS · ${settings.ttsModalVoiceName.ifBlank { "Not configured" }}"
+                                else -> "Built-in Edge-TTS · ${settings.ttsEdgeVoiceDisplay}"
+                            },
                             color = Color.White.copy(alpha = 0.72f),
                             fontSize = 12.sp
                         )

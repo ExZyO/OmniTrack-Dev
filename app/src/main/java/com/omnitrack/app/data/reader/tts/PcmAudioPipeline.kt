@@ -8,6 +8,7 @@ import android.media.MediaCodec
 import android.media.MediaDataSource
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.PlaybackParams
 import com.omnitrack.app.util.AppLogger
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -154,21 +155,28 @@ object PcmAudioPipeline {
     /**
      * Decodes an in-memory MP3 byte array to 16-bit PCM using Android's hardware/system MediaCodec.
      */
-    fun decodeMp3ToPcm(mp3Bytes: ByteArray): DecodedPcmAudio? {
-        if (mp3Bytes.isEmpty()) return null
+    fun decodeMp3ToPcm(mp3Bytes: ByteArray): DecodedPcmAudio? =
+        decodeAudioToPcm(mp3Bytes, "mp3")
+
+    /**
+     * Decodes an in-memory audio container (MP3, OGG Opus on API 29+, WAV, M4A) to 16-bit PCM
+     * using Android's MediaExtractor + MediaCodec with an idle-spin guard against corrupt streams.
+     */
+    fun decodeAudioToPcm(audioBytes: ByteArray, formatLabel: String = "audio"): DecodedPcmAudio? {
+        if (audioBytes.isEmpty()) return null
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         return try {
             val dataSource = object : MediaDataSource() {
                 override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-                    if (position >= mp3Bytes.size) return -1
-                    val avail = (mp3Bytes.size - position).toInt()
+                    if (position >= audioBytes.size) return -1
+                    val avail = (audioBytes.size - position).toInt()
                     val toRead = minOf(avail, size)
-                    System.arraycopy(mp3Bytes, position.toInt(), buffer, offset, toRead)
+                    System.arraycopy(audioBytes, position.toInt(), buffer, offset, toRead)
                     return toRead
                 }
 
-                override fun getSize(): Long = mp3Bytes.size.toLong()
+                override fun getSize(): Long = audioBytes.size.toLong()
                 override fun close() = Unit
             }
             extractor.setDataSource(dataSource)
@@ -194,13 +202,15 @@ object PcmAudioPipeline {
 
             var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            val pcmOut = ByteArrayOutputStream(mp3Bytes.size * 8)
+            val pcmOut = ByteArrayOutputStream((audioBytes.size * 8).coerceAtMost(4 * 1024 * 1024))
             val info = MediaCodec.BufferInfo()
             var sawInputEos = false
             var sawOutputEos = false
             val timeoutUs = 10_000L
+            var idleSpins = 0
 
             while (!sawOutputEos) {
+                var progressed = false
                 if (!sawInputEos) {
                     val inIdx = codec.dequeueInputBuffer(timeoutUs)
                     if (inIdx >= 0) {
@@ -214,12 +224,14 @@ object PcmAudioPipeline {
                                 codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
                                 extractor.advance()
                             }
+                            progressed = true
                         }
                     }
                 }
                 val outIdx = codec.dequeueOutputBuffer(info, timeoutUs)
                 when {
                     outIdx >= 0 -> {
+                        progressed = true
                         val outBuf = codec.getOutputBuffer(outIdx)
                         if (outBuf != null && info.size > 0) {
                             outBuf.position(info.offset)
@@ -234,6 +246,7 @@ object PcmAudioPipeline {
                         }
                     }
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        progressed = true
                         val outFmt = codec.outputFormat
                         if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                             sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -243,15 +256,25 @@ object PcmAudioPipeline {
                         }
                     }
                 }
+                if (progressed) {
+                    idleSpins = 0
+                } else {
+                    idleSpins++
+                    if (idleSpins > 500) {
+                        AppLogger.w("ReaderTTS", "$formatLabel decode stalled after $idleSpins idle iterations")
+                        return null
+                    }
+                }
             }
 
             val rawBytes = pcmOut.toByteArray()
+            if (rawBytes.size < 2) return null
             val sampleCount = rawBytes.size / 2
             val shorts = ShortArray(sampleCount)
             ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
             DecodedPcmAudio(shorts, sampleRate, channels.coerceAtLeast(1))
         } catch (err: Throwable) {
-            AppLogger.w("ReaderTTS", "MP3 decode failed (${mp3Bytes.size} bytes): ${err.message}")
+            AppLogger.w("ReaderTTS", "$formatLabel decode failed (${audioBytes.size} bytes): ${err.message}")
             null
         } finally {
             runCatching { codec?.stop() }
@@ -272,6 +295,8 @@ class PcmAudioPlayer {
     private var currentSampleRate = 0
     private var currentChannels = 0
     private var currentVolume = 1f
+    private var currentPlaybackSpeed = 1f
+    private var currentPlaybackPitch = 1f
     private var expectedNextChunkStartFrame = 0L
     private var lastMonotonicAudibleFrame = 0L
     private val audioTimestamp = AudioTimestamp()
@@ -319,6 +344,7 @@ class PcmAudioPlayer {
         }
         AppLogger.d("ReaderTTS", "AudioTrack ready (sr=$sampleRate, ch=$channels, buf=$bufferSizeBytes)")
         built.setVolume(currentVolume)
+        applyPlaybackParamsLocked(built)
         built.play()
         track = built
         currentSampleRate = sampleRate
@@ -331,6 +357,21 @@ class PcmAudioPlayer {
     fun setVolume(gain: Float) = synchronized(lock) {
         currentVolume = gain.coerceIn(0f, 1f)
         runCatching { track?.setVolume(currentVolume) }
+    }
+
+    fun setPlaybackSpeedPitch(speed: Float, pitch: Float) = synchronized(lock) {
+        currentPlaybackSpeed = speed.coerceIn(0.5f, 2.5f)
+        currentPlaybackPitch = pitch.coerceIn(0.5f, 1.5f)
+        track?.let { applyPlaybackParamsLocked(it) }
+    }
+
+    private fun applyPlaybackParamsLocked(t: AudioTrack) {
+        runCatching {
+            val params = PlaybackParams()
+                .setSpeed(currentPlaybackSpeed)
+                .setPitch(currentPlaybackPitch)
+            t.playbackParams = params
+        }
     }
 
     fun pause() = synchronized(lock) {

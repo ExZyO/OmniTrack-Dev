@@ -3,4 +3,6 @@
     <exclude domain="file" path="datastore/omnitrack_settings.preferences_pb" />
     <exclude domain="sharedpref" path="omnitrack_diagnostics.xml" />
     <exclude domain="file" path="omnitrack_diagnostics.log" />
+    <exclude domain="sharedpref" path="omnitrack_modal_tts_prefs.xml" />
+    <exclude domain="sharedpref" path="omnitrack_modal_tts_secure_prefs.xml" />
 </full-backup-content>
