@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,14 +42,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
+import com.omnitrack.app.data.reader.tts.TtsCacheManager
+import com.omnitrack.app.data.reader.tts.TtsCacheSnapshotBuilder
 import com.omnitrack.app.data.reader.tts.TtsDivideMode
 import com.omnitrack.app.ui.screens.reader.FishApiConfigPanel
+import com.omnitrack.app.ui.screens.reader.ReaderTtsCacheManagerDialog
 import com.omnitrack.app.ui.screens.reader.ModalTtsConfigPanel
 import com.omnitrack.app.ui.screens.reader.openAndroidTtsSettings
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ReaderSettingsTtsAndToolsSection(
@@ -256,6 +262,32 @@ internal fun ReaderSettingsTtsAndToolsSection(
             )
         }
         Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Color.White)
+    }
+
+    var showTtsCacheManager by remember { mutableStateOf(false) }
+    var ttsCacheSummary by remember { mutableStateOf("Manage cached Modal, Fish API & Edge audio") }
+    LaunchedEffect(showTtsCacheManager) {
+        if (!showTtsCacheManager) {
+            val snap = withContext(Dispatchers.IO) { TtsCacheManager.getInstance(context).loadSnapshot() }
+            ttsCacheSummary = "${TtsCacheSnapshotBuilder.formatBytes(snap.grandTotal.totalBytes)} · ${snap.grandTotal.entryCount} cached files"
+        }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { showTtsCacheManager = true }
+            .padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("TTS Audio Cache", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(ttsCacheSummary, color = TextSecondary, fontSize = 11.5.sp)
+        }
+        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Color.White)
+    }
+    if (showTtsCacheManager) {
+        ReaderTtsCacheManagerDialog(onDismiss = { showTtsCacheManager = false })
     }
     Row(
         modifier = Modifier

@@ -56,6 +56,10 @@ internal class SingleFlightMap<K : Any, V> {
 
     fun containsKey(key: K): Boolean = map.containsKey(key)
 
+    fun cancelKeys(keys: Collection<K>) {
+        keys.forEach { k -> map.remove(k)?.cancel() }
+    }
+
     fun cancelAndClear() {
         val snapshot = map.entries.toList()
         map.clear()
@@ -117,7 +121,9 @@ internal class ModalTtsSessionDriver(
     private val onReleaseWakeLock: () -> Unit
 ) {
     private val configStore = ModalTtsConfigStore(appContext)
-    private val diskCache by lazy { TtsModalDiskCache(File(appContext.cacheDir, "tts_modal")) }
+    private val cacheManager by lazy { TtsCacheManager.getInstance(appContext) }
+    private val diskCache: TtsModalDiskCache get() = cacheManager.modalCache
+    private val activeOwnerId = "modal_${System.identityHashCode(this)}"
 
     // Bounded to 2 windows in RAM (active + next); all later windows live in the 100 MB LRU disk cache.
     private val memoryBuffer = ModalWindowMemoryBuffer(maxWindows = MAX_MEMORY_WINDOWS)
@@ -139,6 +145,26 @@ internal class ModalTtsSessionDriver(
     private var activePlaybackWindowIndex: Int = 0
     @Volatile
     private var currentPlanCursor: Int = 0
+    @Volatile
+    private var currentPlaybackContext: TtsPlaybackContext? = null
+
+    private val cacheDeletionListener = TtsCacheDeletionListener { provider, deletedKeys ->
+        if (provider != TtsCacheProvider.MODAL) return@TtsCacheDeletionListener
+        // Purge regardless of current chapter: RAM may hold a previous chapter's windows.
+        // Active-session keys are blocked from deletion, so cancelling matching
+        // in-flight work cannot kill the playing chapter; it stops a completing
+        // fetch from re-caching a just-deleted key.
+        memoryBuffer.clear()
+        inFlightWindows.cancelKeys(deletedKeys)
+        deletedKeys.forEach { k ->
+            windowDurationsByKey.remove(k)
+            windowBytesByKey.remove(k)
+        }
+    }
+
+    init {
+        cacheManager.registerDeletionListener(cacheDeletionListener)
+    }
 
     private var plannedChunks: List<ModalPlannedChunk> = emptyList()
     private var windows: List<ModalBatchWindow> = emptyList()
@@ -147,6 +173,11 @@ internal class ModalTtsSessionDriver(
     private var timelineJob: Job? = null
     private var elapsedTickerJob: Job? = null
     private var chapterSprintJob: Job? = null
+
+    fun release() {
+        cancelAll(clearMemory = true)
+        cacheManager.unregisterDeletionListener(cacheDeletionListener)
+    }
 
     fun isPlaybackActive(): Boolean = playbackJob?.isActive == true
 
@@ -195,6 +226,7 @@ internal class ModalTtsSessionDriver(
 
     fun cancelAll(clearMemory: Boolean) {
         setupGeneration.incrementAndGet()
+        TtsActivePlaybackRegistry.clearOwner(activeOwnerId)
         elapsedTickerJob?.cancel()
         elapsedTickerJob = null
         playbackJob?.cancel()
@@ -234,9 +266,11 @@ internal class ModalTtsSessionDriver(
         startSegmentIndex: Int,
         settings: ReaderThemeSettings,
         playGen: Int,
-        currentPlayGen: () -> Int
+        currentPlayGen: () -> Int,
+        playbackContext: TtsPlaybackContext? = null
     ) {
         cancelAll(clearMemory = false)
+        currentPlaybackContext = playbackContext
         val setupGen = setupGeneration.get()
         // Config load (SharedPrefs + Keystore decrypt), planning and cache-key hashing
         // run on IO, never the caller/main thread. playbackJob covers setup too, so
@@ -305,6 +339,9 @@ internal class ModalTtsSessionDriver(
             windows = builtWindows
             windowCacheKeys = computedKeys
         }
+        // Protect the whole session (all windows incl. sprint/in-flight), not
+        // just the audible window, from deletion and LRU eviction.
+        TtsActivePlaybackRegistry.setActiveKeys(activeOwnerId, TtsCacheProvider.MODAL, computedKeys)
 
         applyLiveSpeedPitch(settings)
         val startPlanIdx = ModalTtsBatchPlanner.findFirstPlanIndexForSegment(plannedChunks, startSegmentIndex)
@@ -373,6 +410,7 @@ internal class ModalTtsSessionDriver(
                     val windowKey = windowCacheKeys[window.windowIndex]
                     activePlaybackWindowIndex = window.windowIndex
                     currentPlanCursor = planCursor
+                    TtsActivePlaybackRegistry.setActiveKeys(activeOwnerId, TtsCacheProvider.MODAL, windowCacheKeys)
                     memoryBuffer.trimAround(window.windowIndex)
 
                     val batchChunks = getOrLoadWindowForPlayback(
@@ -540,6 +578,19 @@ internal class ModalTtsSessionDriver(
         diskCache.get(cacheKey, expectedCount)?.let { hit ->
             AppLogger.d("ModalTTS", "Window #${window.windowIndex} DISK HIT (${hit.size} chunks)")
             recordWindowMetadata(cacheKey, hit, null)
+            cacheManager.index.recordRead(
+                provider = TtsCacheProvider.MODAL,
+                cacheKey = cacheKey,
+                playbackContext = currentPlaybackContext,
+                voice = settings.ttsModalVoiceName,
+                model = "s2-pro",
+                settingsFingerprint = modalSettingsFingerprint(settings),
+                settingsSummary = modalSettingsSummary(settings),
+                bytes = windowBytesByKey[cacheKey] ?: 0L,
+                durationMs = hit.sumOf { it.durationMs },
+                partIndex = window.windowIndex,
+                totalParts = totalWindows
+            )
             if (activeSessionFingerprint == sessionFingerprint) {
                 memoryBuffer.put(cacheKey, window.windowIndex, hit, activePlaybackWindowIndex)
             }
@@ -692,6 +743,19 @@ internal class ModalTtsSessionDriver(
                 // Commit atomically ONLY after complete response validation passes
                 val writtenBytes = diskCache.put(cacheKey, validated)
                 recordWindowMetadata(cacheKey, validated, writtenBytes.takeIf { it > 0L })
+                cacheManager.index.recordWrite(
+                    provider = TtsCacheProvider.MODAL,
+                    cacheKey = cacheKey,
+                    playbackContext = currentPlaybackContext,
+                    voice = settings.ttsModalVoiceName,
+                    model = "s2-pro",
+                    settingsFingerprint = modalSettingsFingerprint(settings),
+                    settingsSummary = modalSettingsSummary(settings),
+                    bytes = writtenBytes.takeIf { it > 0L } ?: (windowBytesByKey[cacheKey] ?: 0L),
+                    durationMs = validated.sumOf { it.durationMs },
+                    partIndex = window.windowIndex,
+                    totalParts = windows.size
+                )
                 if (retainInMemory && activeSessionFingerprint == sessionFingerprint) {
                     memoryBuffer.put(cacheKey, window.windowIndex, validated, activePlaybackWindowIndex)
                 }
@@ -699,6 +763,12 @@ internal class ModalTtsSessionDriver(
             }
         }
     }
+
+    private fun modalSettingsFingerprint(settings: ReaderThemeSettings): String =
+        "${settings.ttsModalBitrateKbps}|${settings.ttsModalTemperature}|${settings.ttsModalTopP}|${settings.ttsModalMaxNewTokens}"
+
+    private fun modalSettingsSummary(settings: ReaderThemeSettings): String =
+        "${settings.ttsModalBitrateKbps} kbps · temp ${String.format(java.util.Locale.US, "%.2f", settings.ttsModalTemperature)}"
 
     private fun recordWindowMetadata(
         cacheKey: String,

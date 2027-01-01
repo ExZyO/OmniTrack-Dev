@@ -45,7 +45,9 @@ internal class FishApiSessionDriver(
     private val onReleaseWakeLock: () -> Unit
 ) {
     private val configStore = FishApiConfigStore(appContext)
-    private val diskCache by lazy { TtsFishApiDiskCache(File(appContext.cacheDir, "tts_fish_api")) }
+    private val cacheManager by lazy { TtsCacheManager.getInstance(appContext) }
+    private val diskCache: TtsFishApiDiskCache get() = cacheManager.fishApiCache
+    private val activeOwnerId = "fish_${System.identityHashCode(this)}"
 
     private val memoryBuffer = FishChunkMemoryBuffer(maxChunks = MAX_MEMORY_CHUNKS)
     private val inFlightChunks = SingleFlightMap<String, FishCachedChunk>()
@@ -62,6 +64,32 @@ internal class FishApiSessionDriver(
     private var activeSessionFingerprint: String = ""
     @Volatile
     private var currentPlanCursor: Int = 0
+    @Volatile
+    private var currentPlaybackContext: TtsPlaybackContext? = null
+    @Volatile
+    private var currentVoiceDisplay: String = "Default Voice"
+
+    private val cacheDeletionListener = TtsCacheDeletionListener { provider, deletedKeys ->
+        if (provider != TtsCacheProvider.FISH_API) return@TtsCacheDeletionListener
+        // Purge regardless of current chapter; active-session keys are blocked
+        // from deletion, so cancelling matching in-flight fetches only stops a
+        // completing fetch from re-caching a just-deleted key.
+        memoryBuffer.clear()
+        inFlightChunks.cancelKeys(deletedKeys)
+        deletedKeys.forEach { k ->
+            durationsByKey.remove(k)
+            failedChunkErrors.remove(k)
+        }
+    }
+
+    init {
+        cacheManager.registerDeletionListener(cacheDeletionListener)
+    }
+
+    fun release() {
+        cancelAll(clearMemory = true)
+        cacheManager.unregisterDeletionListener(cacheDeletionListener)
+    }
 
     private var plannedChunks: List<FishPlannedChunk> = emptyList()
     private var chunkCacheKeys: List<String> = emptyList()
@@ -77,6 +105,7 @@ internal class FishApiSessionDriver(
     fun cancelAll(clearMemory: Boolean) {
         synchronized(sessionStateLock) {
             activePlayGen.set(-1)
+            TtsActivePlaybackRegistry.clearOwner(activeOwnerId)
             elapsedTickerJob?.cancel()
             elapsedTickerJob = null
             prefetchJob?.cancel()
@@ -170,8 +199,11 @@ internal class FishApiSessionDriver(
         playGen: Int,
         currentPlayGen: () -> Int,
         clearFailedErrors: Boolean = false,
-        generationConfirmed: Boolean = false
+        generationConfirmed: Boolean = false,
+        playbackContext: TtsPlaybackContext? = null
     ) {
+        currentPlaybackContext = playbackContext
+        currentVoiceDisplay = settings.ttsFishApiVoiceDisplay.ifBlank { settings.ttsFishApiVoiceId.ifBlank { "Default Voice" } }
         synchronized(sessionStateLock) {
             if (currentPlayGen() != playGen) return
             elapsedTickerJob?.cancel()
@@ -245,6 +277,8 @@ internal class FishApiSessionDriver(
                             failedChunkErrors.clear()
                         }
                         currentPlanCursor = startPlanIdx
+                        // Protect whole session (lookahead/prefetch/in-flight too).
+                        TtsActivePlaybackRegistry.setActiveKeys(activeOwnerId, TtsCacheProvider.FISH_API, chunkCacheKeys)
                         timelineJob = launchTimelineTracker(segments, playGen, currentPlayGen)
                         true
                     }
@@ -426,6 +460,7 @@ internal class FishApiSessionDriver(
                 onReleaseWakeLock()
             } finally {
                 synchronized(sessionStateLock) {
+                    TtsActivePlaybackRegistry.clearOwner(activeOwnerId)
                     if (activePlayGen.get() == playGen) {
                         elapsedTickerJob?.cancel()
                         elapsedTickerJob = null
@@ -508,6 +543,19 @@ internal class FishApiSessionDriver(
         diskCache.get(cacheKey, params.format)?.let { hit ->
             AppLogger.d("FishApiTTS", "Chunk #${planItem.planIndex} DISK HIT (${hit.audioBytes.size}B, ${hit.durationMs}ms)")
             durationsByKey[cacheKey] = hit.durationMs
+            cacheManager.index.recordRead(
+                provider = TtsCacheProvider.FISH_API,
+                cacheKey = cacheKey,
+                playbackContext = currentPlaybackContext,
+                voice = currentVoiceDisplay,
+                model = params.model.id,
+                settingsFingerprint = fishSettingsFingerprint(params),
+                settingsSummary = fishSettingsSummary(params),
+                bytes = hit.audioBytes.size.toLong(),
+                durationMs = hit.durationMs,
+                partIndex = planItem.planIndex,
+                totalParts = plannedChunks.size
+            )
             if (activeSessionFingerprint == sessionFingerprint) {
                 memoryBuffer.put(cacheKey, planItem.planIndex, hit, currentPlanCursor)
             }
@@ -654,7 +702,20 @@ internal class FishApiSessionDriver(
                     durationMs = durationMs,
                     audioBytes = audioBytes
                 )
-                diskCache.put(cacheKey, entry)
+                val writtenBytes = diskCache.put(cacheKey, entry)
+                cacheManager.index.recordWrite(
+                    provider = TtsCacheProvider.FISH_API,
+                    cacheKey = cacheKey,
+                    playbackContext = currentPlaybackContext,
+                    voice = currentVoiceDisplay,
+                    model = params.model.id,
+                    settingsFingerprint = fishSettingsFingerprint(params),
+                    settingsSummary = fishSettingsSummary(params),
+                    bytes = writtenBytes.takeIf { it > 0L } ?: audioBytes.size.toLong(),
+                    durationMs = durationMs,
+                    partIndex = planItem.planIndex,
+                    totalParts = plannedChunks.size
+                )
                 durationsByKey[cacheKey] = durationMs
                 if (activeSessionFingerprint == sessionFingerprint) {
                     memoryBuffer.put(cacheKey, planItem.planIndex, entry, currentPlanCursor)
@@ -662,6 +723,21 @@ internal class FishApiSessionDriver(
                 entry
             }
         }
+    }
+
+    private fun fishSettingsFingerprint(params: FishRequestParams): String =
+        listOf(
+            params.format, params.effectiveBitrate.toString(), params.effectiveLatency,
+            params.effectiveTemperatureKey, params.effectiveTopPKey, params.effectiveChunkLengthKey,
+            params.normalize.toString(), params.language, params.maxNewTokens.toString(),
+            params.repetitionPenalty.toString(), params.minChunkLength.toString(),
+            params.conditionOnPreviousChunks.toString(), params.earlyStopThreshold.toString()
+        ).joinToString("|")
+
+    private fun fishSettingsSummary(params: FishRequestParams): String {
+        val br = if (params.format == "mp3") "${params.effectiveBitrate}k"
+        else if (params.effectiveBitrate > 0) "${params.effectiveBitrate / 1000}k" else "auto"
+        return "${params.format.uppercase()} $br"
     }
 
     private fun startElapsedBufferingTicker(

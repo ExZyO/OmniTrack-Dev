@@ -500,7 +500,16 @@ fun OmniReaderScreen(
             startBlockIndex = 0,
             replaceRules = compiledReplaceRules,
             ttsFilters = compiledTtsFilters,
-            autoContinueIfActive = autoCont
+            autoContinueIfActive = autoCont,
+            playbackContext = com.omnitrack.app.data.reader.tts.TtsPlaybackContext.create(
+                mediaId = mediaId,
+                epubUri = activeEpubUri,
+                mediaTitle = mediaItem?.title,
+                sessionTitle = session?.title ?: "",
+                chapterIndex = currentChapterIndex,
+                chapterHref = session?.chapters?.getOrNull(currentChapterIndex)?.href,
+                chapterTitle = session?.chapters?.getOrNull(currentChapterIndex)?.title ?: ch.title
+            )
         )
     }
     val currentChapterHighlights = remember(highlights, currentChapterIndex) {

@@ -99,6 +99,8 @@ class ReaderTtsController(
     private var currentReplaceRules: List<CompiledReplaceRule> = emptyList()
     private var currentTtsFilters: List<CompiledReplaceRule> = emptyList()
     private var settings: ReaderThemeSettings = ReaderThemeSettings()
+    @Volatile
+    private var currentPlaybackContext: TtsPlaybackContext? = null
 
     @Volatile
     private var currentSegIndex = 0 // audibleSegIndex — updated ONLY by the 16ms timeline tracker (or explicit seek/start)
@@ -116,7 +118,7 @@ class ReaderTtsController(
 
     // 3-Tier Edge-TTS cache: 6 MB RAM MP3 (~16 min) + 3 MB active PCM window + 50 MB Disk LRU (~2+ hrs)
     private val pcmPlayer = PcmAudioPlayer()
-    private val modalDriver by lazy {
+    private val modalDriverLazy = lazy {
         ModalTtsSessionDriver(
             appContext = appContext,
             scope = scope,
@@ -129,7 +131,7 @@ class ReaderTtsController(
             onReleaseWakeLock = { releaseWakeLock() }
         )
     }
-    private val fishApiDriver by lazy {
+    private val fishApiDriverLazy = lazy {
         FishApiSessionDriver(
             appContext = appContext,
             scope = scope,
@@ -142,7 +144,41 @@ class ReaderTtsController(
             onReleaseWakeLock = { releaseWakeLock() }
         )
     }
-    private val diskCache by lazy { TtsEdgeDiskCache(File(appContext.cacheDir, "tts_edge")) }
+    private val modalDriver: ModalTtsSessionDriver by modalDriverLazy
+    private val fishApiDriver: FishApiSessionDriver by fishApiDriverLazy
+    private val cacheManager by lazy { TtsCacheManager.getInstance(appContext) }
+    private val diskCache: TtsEdgeDiskCache get() = cacheManager.edgeCache
+    private val edgeActiveOwnerId = "edge_${System.identityHashCode(this)}"
+    private val edgeDeletionListener = TtsCacheDeletionListener { provider, deletedKeys ->
+        if (provider != TtsCacheProvider.EDGE) return@TtsCacheDeletionListener
+        // Purge matching RAM/in-flight entries even while Edge is playing;
+        // active-session keys are blocked from deletion, so matches are
+        // prefetched/previous-chapter chunks that must not replay from RAM.
+        val deleted = deletedKeys.toSet()
+        val matchingIdx = segments.indices.filter { idx ->
+            TtsEdgeDiskCache.buildCacheKey(
+                settings.ttsEdgeVoiceName, settings.ttsSpeed, settings.ttsPitch,
+                segments[idx].speakText
+            ) in deleted
+        }
+        matchingIdx.forEach { idx ->
+            edgeMp3Cache.remove(idx)
+            edgePcmCache.remove(idx)
+            inFlightMp3.remove(idx)?.cancel()
+            inFlightDecode.remove(idx)?.cancel()
+        }
+        if (matchingIdx.isEmpty() && (settings.ttsEngine != "EDGE" || !_uiState.value.isPlaying)) {
+            // Deleted audio belongs to another chapter/settings variant whose
+            // RAM indices cannot be mapped; safe to clear when not playing Edge.
+            edgeMp3Cache.clear()
+            edgePcmCache.clear()
+        }
+    }
+
+    init {
+        cacheManager.registerDeletionListener(edgeDeletionListener)
+    }
+
     private val edgeMp3Cache = ConcurrentHashMap<Int, RawEdgeChunk>()
     private val edgePcmCache = ConcurrentHashMap<Int, DecodedEdgeChunk>()
     private val inFlightMp3 = ConcurrentHashMap<Int, Deferred<RawEdgeChunk?>>()
@@ -225,14 +261,20 @@ class ReaderTtsController(
         else -> true
     }
 
+    fun setPlaybackContext(context: TtsPlaybackContext?) {
+        currentPlaybackContext = context
+    }
+
     fun startFromBlock(
         blocks: List<EpubBlock>,
         startBlockIndex: Int,
         initialSettings: ReaderThemeSettings,
         replaceRules: List<CompiledReplaceRule>,
         ttsFilters: List<CompiledReplaceRule>,
-        fishGenerationConfirmed: Boolean = false
+        fishGenerationConfirmed: Boolean = false,
+        playbackContext: TtsPlaybackContext? = null
     ) {
+        if (playbackContext != null) currentPlaybackContext = playbackContext
         currentBlocks = blocks
         currentReplaceRules = replaceRules
         currentTtsFilters = ttsFilters
@@ -262,8 +304,15 @@ class ReaderTtsController(
         startBlockIndex: Int,
         replaceRules: List<CompiledReplaceRule>,
         ttsFilters: List<CompiledReplaceRule>,
-        autoContinueIfActive: Boolean
+        autoContinueIfActive: Boolean,
+        playbackContext: TtsPlaybackContext? = null
     ) {
+        // Only adopt the new chapter identity when TTS is actually advancing/
+        // restarting into it; browsing another chapter while paused must not
+        // relabel cache rows for the chapter TTS is still on.
+        if (playbackContext != null && (autoContinueIfActive || _uiState.value.isPlaying)) {
+            currentPlaybackContext = playbackContext
+        }
         val unchangedWhileActive = !autoContinueIfActive &&
             _uiState.value.isActive &&
             blocks === currentBlocks &&
@@ -796,6 +845,10 @@ class ReaderTtsController(
 
     fun release() {
         stop()
+        TtsActivePlaybackRegistry.clearOwner(edgeActiveOwnerId)
+        cacheManager.unregisterDeletionListener(edgeDeletionListener)
+        if (modalDriverLazy.isInitialized()) runCatching { modalDriver.release() }
+        if (fishApiDriverLazy.isInitialized()) runCatching { fishApiDriver.release() }
         runCatching { pcmPlayer.release() }
         runCatching { EdgeTtsClient.closePersistentSession() }
         runCatching {
@@ -878,6 +931,7 @@ class ReaderTtsController(
         edgeTimelineJob?.cancel()
         edgeTimelineJob = null
         timelineEntries.clear()
+        TtsActivePlaybackRegistry.clearOwner(edgeActiveOwnerId)
         modalDriver.cancelAll(clearMemory = cancelAllFetches)
         fishApiDriver.cancelAll(clearMemory = cancelAllFetches)
         if (cancelAllFetches) {
@@ -939,7 +993,8 @@ class ReaderTtsController(
                 startSegmentIndex = currentSegIndex,
                 settings = settings,
                 playGen = playGen,
-                currentPlayGen = { playbackGeneration.get() }
+                currentPlayGen = { playbackGeneration.get() },
+                playbackContext = currentPlaybackContext
             )
         } else if (settings.ttsEngine == "FISH_API") {
             fishApiDriver.startPlayback(
@@ -949,7 +1004,8 @@ class ReaderTtsController(
                 playGen = playGen,
                 currentPlayGen = { playbackGeneration.get() },
                 clearFailedErrors = clearFishFailedErrors,
-                generationConfirmed = fishGenerationConfirmed
+                generationConfirmed = fishGenerationConfirmed,
+                playbackContext = currentPlaybackContext
             )
         } else {
             pcmPlayer.setPlaybackSpeedPitch(1f, 1f)
@@ -1068,6 +1124,19 @@ class ReaderTtsController(
                         edgeMp3Cache[idx] = raw
                         circuitBreaker.recordSuccess()
                         refreshBufferTelemetry(currentSegIndex)
+                        cacheManager.index.recordRead(
+                            provider = TtsCacheProvider.EDGE,
+                            cacheKey = cacheKey,
+                            playbackContext = currentPlaybackContext,
+                            voice = settings.ttsEdgeVoiceDisplay.ifBlank { targetVoice },
+                            model = "edge-neural",
+                            settingsFingerprint = "$targetSpeed|$targetPitch|${settings.ttsDivideBy}",
+                            settingsSummary = "${targetSpeed / 10f}x · pitch $targetPitch",
+                            bytes = diskHit.mp3Bytes.size.toLong(),
+                            durationMs = (raw.estDurationSec * 1000f).toLong(),
+                            partIndex = idx,
+                            totalParts = segments.size
+                        )
                         AppLogger.d("ReaderTTS", "TTS chunk #$idx DISK HIT (${diskHit.mp3Bytes.size}B)")
                         return@async raw
                     }
@@ -1105,6 +1174,19 @@ class ReaderTtsController(
                     )
                     edgeMp3Cache[idx] = raw
                     diskCache.put(cacheKey, synth.mp3Bytes, synth.wordTimings)
+                    cacheManager.index.recordWrite(
+                        provider = TtsCacheProvider.EDGE,
+                        cacheKey = cacheKey,
+                        playbackContext = currentPlaybackContext,
+                        voice = settings.ttsEdgeVoiceDisplay.ifBlank { targetVoice },
+                        model = "edge-neural",
+                        settingsFingerprint = "$targetSpeed|$targetPitch|${settings.ttsDivideBy}",
+                        settingsSummary = "${targetSpeed / 10f}x · pitch $targetPitch",
+                        bytes = synth.mp3Bytes.size.toLong(),
+                        durationMs = (raw.estDurationSec * 1000f).toLong(),
+                        partIndex = idx,
+                        totalParts = segments.size
+                    )
                     refreshBufferTelemetry(currentSegIndex)
                     AppLogger.d("ReaderTTS", "TTS chunk #$idx synth ready (${synthMs}ms, mp3=${synth.mp3Bytes.size}B, words=${synth.wordTimings.size})")
                     raw
@@ -1166,6 +1248,12 @@ class ReaderTtsController(
         val targetVoice = settings.ttsEdgeVoiceName
         val targetSpeed = settings.ttsSpeed
         val targetPitch = settings.ttsPitch
+        // Protect whole session (prefetch/queued too), not just audible segment.
+        TtsActivePlaybackRegistry.setActiveKeys(
+            edgeActiveOwnerId,
+            TtsCacheProvider.EDGE,
+            segments.map { TtsEdgeDiskCache.buildCacheKey(targetVoice, targetSpeed, targetPitch, it.speakText) }
+        )
 
         // Dual-worker adaptive keep-alive prefetch pool:
         // Worker 0 drives prioritySlot (playIdx / playIdx+1 immediately);
@@ -1260,6 +1348,15 @@ class ReaderTtsController(
                             lastWordIdx = -1
                             wordCursor = 0
                             currentSegIndex = entry.segIndex
+                            val activeEdgeKey = TtsEdgeDiskCache.buildCacheKey(
+                                targetVoice,
+                                targetSpeed,
+                                targetPitch,
+                                seg.speakText
+                            )
+                            // Whole-session keys already registered in beginEdgePlayback;
+                            // audible key kept for telemetry parity, do not shrink set.
+                            @Suppress("UNUSED_VARIABLE") val audibleEdgeKey = activeEdgeKey
                             refreshBufferTelemetry(currentSegIndex)
                             _uiState.value = _uiState.value.copy(
                                 isBuffering = false,

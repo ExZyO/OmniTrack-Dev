@@ -21,7 +21,9 @@ data class CachedEdgeMp3Entry(
  */
 class TtsEdgeDiskCache(
     private val cacheDir: File,
-    private val maxBytes: Long = DEFAULT_MAX_BYTES
+    private val maxBytes: Long = DEFAULT_MAX_BYTES,
+    private val isProtectedKey: (String) -> Boolean = { false },
+    private val onEntryEvicted: (String) -> Unit = {}
 ) {
     private val lock = Any()
     private val entries = LinkedHashMap<String, Long>(128, 0.75f, true) // key -> file bytes
@@ -106,6 +108,22 @@ class TtsEdgeDiskCache(
         }
     }
 
+    fun deleteKeys(keys: Collection<String>): Long = synchronized(lock) {
+        ensureIndexedLocked()
+        var freed = 0L
+        for (key in keys) {
+            val file = File(cacheDir, "$key.tcache")
+            val fileLen = if (file.exists()) file.length() else 0L
+            val deleted = !file.exists() || runCatching { file.delete() }.getOrDefault(false)
+            if (deleted) {
+                val tracked = entries.remove(key) ?: fileLen
+                totalBytes = (totalBytes - tracked).coerceAtLeast(0L)
+                freed += maxOf(fileLen, tracked)
+            }
+        }
+        freed
+    }
+
     private fun ensureIndexedLocked() {
         if (indexed) return
         indexed = true
@@ -126,12 +144,18 @@ class TtsEdgeDiskCache(
     private fun evictOverflowLocked() {
         if (totalBytes <= maxBytes) return
         val it = entries.entries.iterator()
+        val evicted = ArrayList<String>()
         while (totalBytes > maxBytes && it.hasNext()) {
             val oldest = it.next()
-            runCatching { File(cacheDir, "${oldest.key}.tcache").delete() }
-            totalBytes = (totalBytes - oldest.value).coerceAtLeast(0L)
-            it.remove()
+            if (isProtectedKey(oldest.key)) continue
+            val file = File(cacheDir, "${oldest.key}.tcache")
+            if (!file.exists() || runCatching { file.delete() }.getOrDefault(false)) {
+                totalBytes = (totalBytes - oldest.value).coerceAtLeast(0L)
+                it.remove()
+                evicted.add(oldest.key)
+            }
         }
+        evicted.forEach { onEntryEvicted(it) }
     }
 
     companion object {

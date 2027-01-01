@@ -23,7 +23,9 @@ data class ModalCachedWindowMeta(
  */
 class TtsModalDiskCache(
     private val cacheDir: File,
-    private val maxBytes: Long = DEFAULT_MAX_BYTES
+    private val maxBytes: Long = DEFAULT_MAX_BYTES,
+    private val isProtectedKey: (String) -> Boolean = { false },
+    private val onEntryEvicted: (String) -> Unit = {}
 ) {
     private val lock = Any()
     private val entries = LinkedHashMap<String, Long>(64, 0.75f, true)
@@ -171,13 +173,40 @@ class TtsModalDiskCache(
         }.getOrDefault(0L)
     }
 
-    fun clearAll() = synchronized(lock) {
-        if (cacheDir.exists()) {
-            cacheDir.listFiles()?.forEach { runCatching { it.delete() } }
+    fun deleteKeys(keys: Collection<String>): Long = synchronized(lock) {
+        ensureIndexedLocked()
+        var freed = 0L
+        for (key in keys) {
+            val file = File(cacheDir, "$key.mcache")
+            val fileLen = if (file.exists()) file.length() else 0L
+            val deleted = !file.exists() || runCatching { file.delete() }.getOrDefault(false)
+            if (deleted) {
+                val tracked = entries.remove(key) ?: fileLen
+                totalBytes = (totalBytes - tracked).coerceAtLeast(0L)
+                freed += maxOf(fileLen, tracked)
+            }
         }
-        entries.clear()
-        totalBytes = 0L
-        indexed = true
+        freed
+    }
+
+    fun clearAll() = synchronized(lock) {
+        ensureIndexedLocked()
+        val evicted = ArrayList<String>()
+        if (cacheDir.exists()) {
+            cacheDir.listFiles()?.forEach { f ->
+                if (f.name.endsWith(".mcache")) {
+                    val key = f.name.removeSuffix(".mcache")
+                    if (isProtectedKey(key)) return@forEach
+                    if (runCatching { f.delete() }.getOrDefault(false)) {
+                        entries.remove(key)?.let { totalBytes = (totalBytes - it).coerceAtLeast(0L) }
+                        evicted.add(key)
+                    }
+                } else {
+                    runCatching { f.delete() }
+                }
+            }
+        }
+        evicted.forEach { onEntryEvicted(it) }
     }
 
     private fun ensureIndexedLocked() {
@@ -202,12 +231,18 @@ class TtsModalDiskCache(
     private fun evictOverflowLocked() {
         if (totalBytes <= maxBytes) return
         val it = entries.entries.iterator()
+        val evicted = ArrayList<String>()
         while (totalBytes > maxBytes && it.hasNext()) {
             val oldest = it.next()
-            runCatching { File(cacheDir, "${oldest.key}.mcache").delete() }
-            totalBytes = (totalBytes - oldest.value).coerceAtLeast(0L)
-            it.remove()
+            if (isProtectedKey(oldest.key)) continue
+            val file = File(cacheDir, "${oldest.key}.mcache")
+            if (!file.exists() || runCatching { file.delete() }.getOrDefault(false)) {
+                totalBytes = (totalBytes - oldest.value).coerceAtLeast(0L)
+                it.remove()
+                evicted.add(oldest.key)
+            }
         }
+        evicted.forEach { onEntryEvicted(it) }
     }
 
     companion object {

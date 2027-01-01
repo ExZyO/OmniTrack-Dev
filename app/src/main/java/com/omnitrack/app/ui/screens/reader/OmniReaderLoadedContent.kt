@@ -8,12 +8,17 @@ import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
@@ -55,6 +60,7 @@ import com.omnitrack.app.util.AppLogger
 import com.omnitrack.app.data.reader.ReaderSearchMatch
 import com.omnitrack.app.data.reader.SearchHitTable
 import com.omnitrack.app.data.reader.tts.ReaderTtsController
+import com.omnitrack.app.data.reader.tts.TtsPlaybackContext
 import com.omnitrack.app.data.reader.tts.ReaderTtsUiState
 import com.omnitrack.app.data.repository.MediaRepository
 import com.omnitrack.app.ui.screens.audiobook.AudiobookInReaderHost
@@ -347,6 +353,87 @@ internal fun BoxScope.OmniReaderLoadedContent(
     var readerBottomOverlayHeightDp by remember { mutableStateOf(0.dp) }
     var readerFooterHeightDp by remember { mutableStateOf(44.dp) }
     var modalStartCheckInFlight by remember { mutableStateOf(false) }
+    var showTtsEngineChooser by remember { mutableStateOf(false) }
+
+    fun buildCurrentTtsPlaybackContext(chapterIdx: Int): TtsPlaybackContext {
+        val chMeta = data.activeSession.chapters.getOrNull(chapterIdx)
+        return TtsPlaybackContext.create(
+            mediaId = data.mediaId,
+            epubUri = data.epubUri,
+            mediaTitle = data.mediaItem?.title,
+            sessionTitle = data.activeSession.title,
+            chapterIndex = chapterIdx,
+            chapterHref = chMeta?.href,
+            chapterTitle = chMeta?.title ?: data.activeChapter.title
+        )
+    }
+
+    // Tapping Read Aloud (menu, Listen chooser, dock entry) always asks which engine
+    // first, unless a session is already active (then it just focuses the controls;
+    // play/pause of the active session never shows the chooser).
+    fun startReadAloudWithEngine(engine: String) {
+        val chosenSettings = data.liveReaderSettings.copy(ttsEngine = engine)
+        data.onUpdateLiveSettings(chosenSettings)
+        data.scope.launch { deps.prefManager.setReaderThemeSettings(chosenSettings) }
+        fun startNow(startBlocks: List<EpubBlock>, startBlock: Int, chapterIdx: Int) {
+            ui.showTtsControls = true
+            deps.ttsController.startFromBlock(
+                blocks = startBlocks,
+                startBlockIndex = startBlock,
+                initialSettings = chosenSettings,
+                replaceRules = data.compiledReplaceRules,
+                ttsFilters = data.compiledTtsFilters,
+                playbackContext = buildCurrentTtsPlaybackContext(chapterIdx)
+            )
+        }
+        fun maybeConfirmThenStart(startBlocks: List<EpubBlock>, startBlock: Int, chapterIdx: Int) {
+            when {
+                chosenSettings.ttsConfirmBeforeSpeak -> {
+                    ui.showTtsConfirmDialog = true
+                }
+                engine == "MODAL" || engine == "FISH_API" -> {
+                    if (modalStartCheckInFlight) return
+                    modalStartCheckInFlight = true
+                    // Cached external start is instant; uncached generation confirms first.
+                    data.scope.launch {
+                        try {
+                            val cached = deps.ttsController.isExternalTtsStartCached(
+                                blocks = startBlocks,
+                                startBlockIndex = startBlock,
+                                initialSettings = chosenSettings,
+                                replaceRules = data.compiledReplaceRules,
+                                ttsFilters = data.compiledTtsFilters
+                            )
+                            if (cached) {
+                                startNow(startBlocks, startBlock, chapterIdx)
+                            } else {
+                                ui.showTtsConfirmDialog = true
+                            }
+                        } finally {
+                            modalStartCheckInFlight = false
+                        }
+                    }
+                }
+                else -> startNow(startBlocks, startBlock, chapterIdx)
+            }
+        }
+        if (readium.readiumEnabled) {
+            data.scope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    data.activeSession.loadChapter(readium.readiumChapterIndex)
+                }
+                canvas.onLoadedChapter(readium.readiumChapterIndex, loaded, 0)
+                val startBlock = com.omnitrack.app.data.reader.ReadiumParityLogic.blockIndexForProgression(
+                    readium.readiumChapterProgression(), loaded.blocks.size
+                )
+                maybeConfirmThenStart(loaded.blocks, startBlock, readium.readiumChapterIndex)
+            }
+        } else {
+            val startBlock = (canvas.listState.firstVisibleItemIndex - canvas.continuousLeadingOffset)
+                .coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
+            maybeConfirmThenStart(blocks, startBlock, data.currentChapterIndex)
+        }
+    }
 
     val startOrFocusReadAloud: () -> Unit = {
         ui.showOverlay = false
@@ -355,64 +442,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
         if (deps.ttsState.isActive) {
             ui.showTtsControls = true
         } else {
-            fun startNow(startBlocks: List<EpubBlock>, startBlock: Int) {
-                ui.showTtsControls = true
-                deps.ttsController.startFromBlock(
-                    blocks = startBlocks,
-                    startBlockIndex = startBlock,
-                    initialSettings = data.liveReaderSettings,
-                    replaceRules = data.compiledReplaceRules,
-                    ttsFilters = data.compiledTtsFilters
-                )
-            }
-            fun maybeConfirmThenStart(startBlocks: List<EpubBlock>, startBlock: Int) {
-                when {
-                    data.liveReaderSettings.ttsConfirmBeforeSpeak -> {
-                        ui.showTtsConfirmDialog = true
-                    }
-                    data.liveReaderSettings.ttsEngine == "MODAL" ||
-                        data.liveReaderSettings.ttsEngine == "FISH_API" -> {
-                        if (modalStartCheckInFlight) return
-                        modalStartCheckInFlight = true
-                        // Cached external start is instant; uncached generation confirms first.
-                        data.scope.launch {
-                            try {
-                            val cached = deps.ttsController.isExternalTtsStartCached(
-                                blocks = startBlocks,
-                                startBlockIndex = startBlock,
-                                initialSettings = data.liveReaderSettings,
-                                replaceRules = data.compiledReplaceRules,
-                                ttsFilters = data.compiledTtsFilters
-                            )
-                            if (cached) {
-                                startNow(startBlocks, startBlock)
-                            } else {
-                                ui.showTtsConfirmDialog = true
-                            }
-                            } finally {
-                                modalStartCheckInFlight = false
-                            }
-                        }
-                    }
-                    else -> startNow(startBlocks, startBlock)
-                }
-            }
-            if (readium.readiumEnabled) {
-                data.scope.launch {
-                    val loaded = withContext(Dispatchers.IO) {
-                        data.activeSession.loadChapter(readium.readiumChapterIndex)
-                    }
-                    canvas.onLoadedChapter(readium.readiumChapterIndex, loaded, 0)
-                    val startBlock = com.omnitrack.app.data.reader.ReadiumParityLogic.blockIndexForProgression(
-                        readium.readiumChapterProgression(), loaded.blocks.size
-                    )
-                    maybeConfirmThenStart(loaded.blocks, startBlock)
-                }
-            } else {
-                val startBlock = (canvas.listState.firstVisibleItemIndex - canvas.continuousLeadingOffset)
-                    .coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
-                maybeConfirmThenStart(blocks, startBlock)
-            }
+            showTtsEngineChooser = true
         }
     }
 
@@ -433,6 +463,68 @@ internal fun BoxScope.OmniReaderLoadedContent(
             ui.isAutoScrolling -> ui.isAutoScrolling = false
             else -> ui.showOverlay = !ui.showOverlay
         }
+    }
+
+    if (showTtsEngineChooser) {
+        AlertDialog(
+            onDismissRequest = { showTtsEngineChooser = false },
+            containerColor = Color(0xFF141416),
+            title = { Text("Read Aloud", color = Color.White) },
+            text = {
+                Column {
+                    listOf(
+                        "EDGE" to ("Edge TTS" to data.liveReaderSettings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }),
+                        "MODAL" to ("Modal Fish" to data.liveReaderSettings.ttsModalVoiceName.ifBlank { "No voice selected" }),
+                        "FISH_API" to ("Fish API" to data.liveReaderSettings.ttsFishApiVoiceDisplay.ifBlank {
+                            data.liveReaderSettings.ttsFishApiVoiceId.ifBlank { "Default Voice" }
+                        }),
+                        "SYSTEM" to ("System TTS" to "Android System TTS")
+                    ).forEach { (engine, labels) ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (data.liveReaderSettings.ttsEngine == engine) {
+                                        Color(0xFFE2B747).copy(alpha = 0.16f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.06f)
+                                    }
+                                )
+                                .clickable {
+                                    showTtsEngineChooser = false
+                                    startReadAloudWithEngine(engine)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Text(labels.first, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(labels.second, color = Color.White.copy(alpha = 0.70f), fontSize = 12.sp)
+                        }
+                        androidx.compose.foundation.layout.Spacer(Modifier.padding(4.dp))
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.06f))
+                            .clickable {
+                                showTtsEngineChooser = false
+                                showMenuEditor = true
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Text("Reader Editor", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Edit Reader Menu", color = Color.White.copy(alpha = 0.70f), fontSize = 12.sp)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTtsEngineChooser = false }) {
+                    Text("Cancel", color = Color.White.copy(alpha = 0.78f))
+                }
+            },
+            confirmButton = {}
+        )
     }
 
     OmniReaderLoadedCanvasArea(
@@ -1106,6 +1198,8 @@ private fun OmniReaderLoadedOverlaysArea(
             ui.showOverlay = false
             ui.showTtsControls = true
             ui.isTtsScreenLocked = false
+            val activeChIdx = if (readium.readiumEnabled) readium.readiumChapterIndex else data.currentChapterIndex
+            val chMeta = data.activeSession.chapters.getOrNull(activeChIdx)
             deps.ttsController.startFromBlock(
                 blocks = blocks,
                 startBlockIndex = if (readium.readiumEnabled) {
@@ -1116,7 +1210,16 @@ private fun OmniReaderLoadedOverlaysArea(
                 initialSettings = data.liveReaderSettings,
                 replaceRules = data.compiledReplaceRules,
                 ttsFilters = data.compiledTtsFilters,
-                fishGenerationConfirmed = true
+                fishGenerationConfirmed = true,
+                playbackContext = TtsPlaybackContext.create(
+                    mediaId = data.mediaId,
+                    epubUri = data.epubUri,
+                    mediaTitle = data.mediaItem?.title,
+                    sessionTitle = data.activeSession.title,
+                    chapterIndex = activeChIdx,
+                    chapterHref = chMeta?.href,
+                    chapterTitle = chMeta?.title ?: data.activeChapter.title
+                )
             )
         },
         previewVoiceShortName = deps.ttsState.previewVoiceShortName,

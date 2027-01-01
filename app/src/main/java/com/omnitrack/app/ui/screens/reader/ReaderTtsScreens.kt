@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -87,6 +88,8 @@ import com.omnitrack.app.data.reader.ReaderTextReplacer
 import com.omnitrack.app.data.reader.tts.EdgeTtsClient
 import com.omnitrack.app.data.reader.tts.EdgeVoice
 import com.omnitrack.app.data.reader.tts.TtsDivideMode
+import com.omnitrack.app.data.reader.tts.TtsCacheManager
+import com.omnitrack.app.data.reader.tts.TtsCacheSnapshotBuilder
 import com.omnitrack.app.data.repository.MediaRepository
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -122,6 +125,7 @@ fun ReaderTtsVoicePickerScreen(
     var selectedGender by remember { mutableStateOf("All") }
     var showLangMenu by remember { mutableStateOf(false) }
     var showGenderMenu by remember { mutableStateOf(false) }
+    var showCacheManager by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         voices = EdgeTtsClient.fetchVoices(context)
@@ -181,6 +185,9 @@ fun ReaderTtsVoicePickerScreen(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
+                IconButton(onClick = { showCacheManager = true }) {
+                    Icon(Icons.Filled.Storage, contentDescription = "TTS Audio Cache", tint = ACCENT_GOLD)
+                }
                 IconButton(onClick = onOpenSystemTtsSettings) {
                     Icon(Icons.Filled.OpenInNew, contentDescription = "Android TTS settings", tint = Color.White)
                 }
@@ -455,6 +462,10 @@ fun ReaderTtsVoicePickerScreen(
                 }
             }
         }
+
+        if (showCacheManager) {
+            ReaderTtsCacheManagerDialog(onDismiss = { showCacheManager = false })
+        }
     }
 }
 
@@ -546,8 +557,18 @@ fun ReaderTtsOptionsScreen(
     onOpenSystemTtsSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     var showDivideMenu by remember { mutableStateOf(false) }
+    var showCacheManager by remember { mutableStateOf(false) }
+    var cacheSummaryText by remember { mutableStateOf("View & manage downloaded chapters") }
     val divideMode = TtsDivideMode.fromKey(settings.ttsDivideBy)
+
+    LaunchedEffect(showCacheManager) {
+        if (!showCacheManager) {
+            val snap = withContext(Dispatchers.IO) { TtsCacheManager.getInstance(context).loadSnapshot() }
+            cacheSummaryText = "${TtsCacheSnapshotBuilder.formatBytes(snap.grandTotal.totalBytes)} · ${snap.grandTotal.entryCount} cached files"
+        }
+    }
 
     ReaderCinematicBackdrop(coverModel = coverModel) {
         Column(
@@ -713,6 +734,21 @@ fun ReaderTtsOptionsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable { showCacheManager = true }
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("TTS Audio Cache", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(cacheSummaryText, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                    }
+                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Color.White)
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
                         .clickable(onClick = onOpenSystemTtsSettings)
                         .padding(horizontal = 16.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -724,6 +760,10 @@ fun ReaderTtsOptionsScreen(
                     Icon(Icons.Filled.OpenInNew, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                 }
             }
+        }
+
+        if (showCacheManager) {
+            ReaderTtsCacheManagerDialog(onDismiss = { showCacheManager = false })
         }
     }
 }
