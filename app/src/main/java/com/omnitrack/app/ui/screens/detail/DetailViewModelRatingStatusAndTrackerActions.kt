@@ -16,6 +16,8 @@ import com.omnitrack.app.data.db.entity.GameEntryEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
+import com.omnitrack.app.data.db.entity.isCustomOnlyEntry
+import com.omnitrack.app.util.AppLogger
 import com.omnitrack.app.data.db.entity.SeasonMetaEntity
 import com.omnitrack.app.data.db.entity.VnRouteEntity
 import com.omnitrack.app.data.fanfic.FanficParsedWork
@@ -497,6 +499,19 @@ fun DetailViewModel.updateCustomEntryDetails(updated: MediaItemEntity) {
             latestRoomItemCache[withTs.id] = withTs
         }
         updatePreviewEntity { withTs }
+        // Breadcrumb: field NAMES only, never values/titles/usernames.
+        val changedFields = buildList {
+            if (prev?.title != withTs.title) add("title")
+            if (prev?.totalProgress != withTs.totalProgress) add("total")
+            if (prev?.currentProgress != withTs.currentProgress) add("progress")
+            if (prev?.synopsis != withTs.synopsis) add("synopsis")
+            if (prev?.coverUrl != withTs.coverUrl) add("cover")
+            if (prev?.isCustomEntry != withTs.isCustomEntry) add("protection")
+        }
+        AppLogger.i(
+            "OmniTrack-Edit",
+            "editSave fields=${changedFields.joinToString(",")} protected=${withTs.isCustomEntry} customOnly=${withTs.isCustomOnlyEntry()}"
+        )
         val totalChanged = prev != null && prev.totalProgress != withTs.totalProgress
         val protectionTurnedOff = prev?.isCustomEntry == true && !withTs.isCustomEntry
         if ((totalChanged || withTs.isCustomEntry || protectionTurnedOff) && withTs.id > 0L) {
@@ -534,9 +549,7 @@ fun DetailViewModel.updateCustomEntryDetails(updated: MediaItemEntity) {
                 enrichmentRepository.clearNovelSeriesCacheFor(withTs)
                 activeSeriesFetchKey = null
                 loadedAuxKeys.removeAll { it.startsWith("${withTs.id}_") }
-                if (withTs.isCustomEntry && withTs.anilistId == null && withTs.malId == null &&
-                    withTs.mangadexId.isNullOrBlank() && withTs.mangaUpdatesId.isNullOrBlank() &&
-                    withTs.bangumiId == null && withTs.kitsuId == null && withTs.comickId.isNullOrBlank()) {
+                if (withTs.isCustomOnlyEntry()) {
                     if (withTs.mediaType == MediaType.NOVEL || withTs.mediaType == MediaType.MANGA) {
                         withContext(Dispatchers.Main) {
                             populateLocalCustomSeries(withTs)
@@ -544,10 +557,19 @@ fun DetailViewModel.updateCustomEntryDetails(updated: MediaItemEntity) {
                     }
                 } else {
                     when (withTs.mediaType) {
-                        MediaType.NOVEL -> launchNovelSeriesFetch(withTs, allowCustomOnline = withTs.isCustomEntry)
-                        MediaType.MANGA -> launchMangaSeriesFetch(withTs, allowCustomOnline = withTs.isCustomEntry)
+                        MediaType.NOVEL -> launchNovelSeriesFetch(withTs)
+                        MediaType.MANGA -> launchMangaSeriesFetch(withTs)
                         else -> Unit
                     }
+                }
+            }
+            // Editing must never blank detail sections, for ANY media type:
+            // reload aux/enrichment when external metadata sources remain.
+            // Also heals entries blanked by the old whole-record gate.
+            if (!withTs.isCustomOnlyEntry()) {
+                withContext(Dispatchers.Main) {
+                    loadRecommendationsAndReviews(withTs)
+                    maybeEnrich(withTs)
                 }
             }
         }

@@ -2,6 +2,7 @@ package com.omnitrack.app.ui.screens.detail
 
 import androidx.lifecycle.viewModelScope
 import com.omnitrack.app.data.db.entity.MediaItemEntity
+import com.omnitrack.app.data.db.entity.isCustomOnlyEntry
 import com.omnitrack.app.data.enrichment.EnrichmentRepository
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.preferences.CachedMultiRatings
@@ -78,7 +79,7 @@ internal fun DetailViewModel.maybeEnrich(item: MediaItemEntity, force: Boolean =
         hasStaleRatings
     )
     val gen = activeTransitionGen
-    if (item.isCustomEntry && !force) {
+    if (item.isCustomOnlyEntry() && !force) {
         markTransitionEnrichReady(gen)
         return
     }
@@ -122,8 +123,8 @@ internal fun DetailViewModel.maybeEnrich(item: MediaItemEntity, force: Boolean =
                 )
                 val live = if (workingItem.id > 0L) repository.getMediaByIdOnce(workingItem.id) ?: workingItem else workingItem
                 val patched = live.copy(
-                    nativeTitle = live.nativeTitle ?: bridged.nativeTitle,
-                    synopsis = live.synopsis?.takeIf { it.isNotBlank() } ?: bridged.synopsis,
+                    nativeTitle = if (live.isCustomEntry) live.nativeTitle else live.nativeTitle ?: bridged.nativeTitle,
+                    synopsis = if (live.isCustomEntry) live.synopsis else live.synopsis?.takeIf { it.isNotBlank() } ?: bridged.synopsis,
                     anilistId = live.anilistId ?: bridged.anilistId,
                     malId = live.malId ?: bridged.malId,
                     bangumiId = live.bangumiId ?: bridged.bangumiId,
@@ -153,11 +154,11 @@ internal fun DetailViewModel.maybeEnrich(item: MediaItemEntity, force: Boolean =
                 if (addonMeta != null) {
                     val live = if (workingItem.id > 0L) repository.getMediaByIdOnce(workingItem.id) ?: workingItem else workingItem
                     val patched = live.copy(
-                        synopsis = live.synopsis?.takeIf { it.isNotBlank() } ?: addonMeta.synopsis,
-                        bannerUrl = live.bannerUrl?.takeIf { it.isNotBlank() } ?: addonMeta.bannerUrl,
-                        clearartUrl = live.clearartUrl?.takeIf { it.isNotBlank() } ?: addonMeta.clearartUrl,
+                        synopsis = if (live.isCustomEntry) live.synopsis else live.synopsis?.takeIf { it.isNotBlank() } ?: addonMeta.synopsis,
+                        bannerUrl = if (live.isCustomEntry) live.bannerUrl else live.bannerUrl?.takeIf { it.isNotBlank() } ?: addonMeta.bannerUrl,
+                        clearartUrl = if (live.isCustomEntry) live.clearartUrl else live.clearartUrl?.takeIf { it.isNotBlank() } ?: addonMeta.clearartUrl,
                         imdbId = if (autoBind) (live.imdbId?.takeIf { it.isNotBlank() } ?: addonMeta.imdbId) else live.imdbId,
-                        releaseYear = live.releaseYear?.takeIf { it.isNotBlank() } ?: addonMeta.releaseYear,
+                        releaseYear = if (live.isCustomEntry) live.releaseYear else live.releaseYear?.takeIf { it.isNotBlank() } ?: addonMeta.releaseYear,
                         communityScore = live.communityScore ?: addonMeta.communityScore
                     )
                     if (patched != live) {
@@ -207,7 +208,7 @@ internal fun DetailViewModel.maybeEnrich(item: MediaItemEntity, force: Boolean =
                         _heroClearLogoUrl.value = earlyLogo
                     }
                     val curr = repository.getMediaById(item.id).firstOrNull() ?: item
-                    if (curr.clearartUrl != earlyLogo && isAllowedLogo) {
+                    if (!curr.isCustomEntry && curr.clearartUrl != earlyLogo && isAllowedLogo) {
                         repository.updateMedia(curr.copy(clearartUrl = earlyLogo))
                     }
                 } else if (isStillCurrentItem()) {
@@ -241,7 +242,7 @@ internal fun DetailViewModel.maybeEnrich(item: MediaItemEntity, force: Boolean =
             val currentPref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
             val latestHasStaleTvdb = latest.clearartUrl?.contains("thetvdb.com") == true &&
                 currentPref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
-            val nextClearartUrl = enrichment.clearartUrl ?: if (latestHasStaleTvdb) null else latest.clearartUrl
+            val nextClearartUrl = if (latest.isCustomEntry) latest.clearartUrl else enrichment.clearartUrl ?: if (latestHasStaleTvdb) null else latest.clearartUrl
             val nextBannerUrl = resolveUpgradedTmdbBanner(latest, enrichment.tmdbBackdropUrl)
             val updated = latest.copy(
                 tmdbId = if (autoBind) (enrichment.resolvedTmdbId ?: latest.tmdbId) else latest.tmdbId,
@@ -254,9 +255,9 @@ internal fun DetailViewModel.maybeEnrich(item: MediaItemEntity, force: Boolean =
                 metacriticScore = enrichment.metacriticScore ?: latest.metacriticScore,
                 traktScore = enrichment.traktScore ?: latest.traktScore,
                 audienceScore = enrichment.audienceScore ?: latest.audienceScore,
-                releaseYear = enrichment.releaseYear ?: latest.releaseYear,
+                releaseYear = if (latest.isCustomEntry) latest.releaseYear else enrichment.releaseYear ?: latest.releaseYear,
                 trailerYoutubeKey = enrichment.trailerYoutubeKey ?: latest.trailerYoutubeKey,
-                studioOrNetwork = enrichment.studioOrNetwork ?: latest.studioOrNetwork,
+                studioOrNetwork = if (latest.isCustomEntry) latest.studioOrNetwork else enrichment.studioOrNetwork ?: latest.studioOrNetwork,
                 runtimeMinutes = enrichment.runtimeMinutes ?: latest.runtimeMinutes,
                 contentRating = enrichment.contentRating ?: latest.contentRating,
                 airStatus = enrichment.airStatus ?: latest.airStatus,
@@ -277,16 +278,16 @@ internal fun DetailViewModel.maybeEnrich(item: MediaItemEntity, force: Boolean =
                 tmdbId = if (autoBind) (enrichment.resolvedTmdbId ?: currentPreview.tmdbId) else currentPreview.tmdbId,
                 imdbId = if (autoBind) (enrichment.resolvedImdbId ?: currentPreview.imdbId) else currentPreview.imdbId,
                 bannerUrl = nextPreviewBanner,
-                clearartUrl = enrichment.clearartUrl ?: currentPreview.clearartUrl,
+                clearartUrl = if (currentPreview.isCustomEntry) currentPreview.clearartUrl else enrichment.clearartUrl ?: currentPreview.clearartUrl,
                 communityScore = enrichment.communityScore ?: currentPreview.communityScore,
                 imdbScore = enrichment.imdbScore ?: currentPreview.imdbScore,
                 rtScore = enrichment.rtScore ?: currentPreview.rtScore,
                 metacriticScore = enrichment.metacriticScore ?: currentPreview.metacriticScore,
                 traktScore = enrichment.traktScore ?: currentPreview.traktScore,
                 audienceScore = enrichment.audienceScore ?: currentPreview.audienceScore,
-                releaseYear = enrichment.releaseYear ?: currentPreview.releaseYear,
+                releaseYear = if (currentPreview.isCustomEntry) currentPreview.releaseYear else enrichment.releaseYear ?: currentPreview.releaseYear,
                 trailerYoutubeKey = enrichment.trailerYoutubeKey ?: currentPreview.trailerYoutubeKey,
-                studioOrNetwork = enrichment.studioOrNetwork ?: currentPreview.studioOrNetwork,
+                studioOrNetwork = if (currentPreview.isCustomEntry) currentPreview.studioOrNetwork else enrichment.studioOrNetwork ?: currentPreview.studioOrNetwork,
                 runtimeMinutes = enrichment.runtimeMinutes ?: currentPreview.runtimeMinutes,
                 contentRating = enrichment.contentRating ?: currentPreview.contentRating,
                 airStatus = enrichment.airStatus ?: currentPreview.airStatus,

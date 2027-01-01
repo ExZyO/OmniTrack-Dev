@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Fixed Detail Sections Disappearing After Editing Title or Chapters:**
+  - Editing the title or total chapters of an entry added from Discover no longer makes the overview, characters, staff, genres, and editions disappear from its detail page.
+  - Entries already affected heal automatically the next time their detail page is opened, and your edited title and chapter total stay protected.
+
 - **Report a Bug From Inside the App (No Account Needed):**
   - New **Settings → Report a Bug** lets anyone describe a problem in a few taps, optionally attach a screenshot, preview exactly what device info and scrubbed logs would be sent, and send it without creating any account.
   - File paths, book names, and API keys are stripped from logs before upload, and diagnostics can be turned off entirely.
@@ -570,6 +574,10 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Edit Detail Metadata Fix (`MediaItemEntity.hasExternalMetadataIds/isCustomOnlyEntry`, `DetailViewModelAuxPipeline`, `DetailViewModelEnrichment`, `DetailViewModelMangaNovelSeries`, `DetailViewModelRatingStatusAndTrackerActions`, `MediaItemCustomOnlyTest`):**
+  - Manual Protection reuses `isCustomEntry`; aux/enrichment/series gates now use `isCustomOnlyEntry()` so protected entries with external IDs keep loading detail sections, with field-scoped guards for protected synopsis/native title/banner/clearart/release year/studio and unchanged total lock.
+  - Post-save aux/enrichment reload runs for all media types; already-blanked entries heal on detail open. Edit breadcrumb logs field names only; Dantotsu session-restore log no longer includes username.
 
 - **In-App Bug Reporting (`BugReportSheet`, `BugReportClient`, `BugReportDiagnostics`, `RouteBreadcrumbs`, `BugReportFeedbackTest`):**
   - Settings **Report a Bug** row (Send icon, above Diagnostics & Live Logcat) opens a bottom sheet with area chips, description validation (10-2000 chars), optional PickVisualMedia screenshot downsampled to max 1280px and JPEG-compressed to <=500KB, diagnostics toggle (default ON) with preview, and send state that blocks dismiss while uploading.

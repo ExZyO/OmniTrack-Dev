@@ -147,3 +147,19 @@ data class MediaItemEntity(
     val localEpubFolderId: String? = null,
     val lastUpdated: Long = System.currentTimeMillis()
 )
+
+/** True when any external metadata source can still enrich this entry. */
+fun MediaItemEntity.hasExternalMetadataIds(): Boolean =
+    listOf<Number?>(anilistId, malId, traktId, simklId, tmdbId, bangumiId, igdbId, steamAppId, comicVineId, metronId, kitsuId, chimanewMangaId)
+        .any { (it?.toLong() ?: 0L) > 0L } ||
+        listOf(imdbId, vndbId, comickId, hardcoverId, mangadexId, openLibraryId, fanficWorkId, mangaUpdatesId)
+            .any { !it.isNullOrBlank() }
+
+/**
+ * Manual Protection reuses [MediaItemEntity.isCustomEntry], so a protected
+ * Discover/tracker entry also has the flag set. Only entries with no external
+ * metadata source are truly custom-only; protected entries WITH external ids
+ * must keep loading detail sections (overview/characters/genres/...), with
+ * protection applied field-by-field (title/total locks), not whole-record.
+ */
+fun MediaItemEntity.isCustomOnlyEntry(): Boolean = isCustomEntry && !hasExternalMetadataIds()

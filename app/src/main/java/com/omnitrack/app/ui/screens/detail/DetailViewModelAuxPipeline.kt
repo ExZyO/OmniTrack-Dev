@@ -2,6 +2,7 @@ package com.omnitrack.app.ui.screens.detail
 
 import androidx.lifecycle.viewModelScope
 import com.omnitrack.app.data.db.entity.MediaItemEntity
+import com.omnitrack.app.data.db.entity.isCustomOnlyEntry
 import com.omnitrack.app.data.enrichment.EnrichmentRepository
 import com.omnitrack.app.data.model.BookDetailMeta
 import com.omnitrack.app.data.model.ComicDetailMeta
@@ -114,7 +115,7 @@ internal fun DetailViewModel.quickHasAuxCacheForPreview(
 }
 
 internal fun DetailViewModel.loadRecommendationsAndReviews(item: MediaItemEntity, force: Boolean = false) {
-    if (item.isCustomEntry && !force) {
+    if (item.isCustomOnlyEntry() && !force) {
         if (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.MANGA) {
             populateLocalCustomSeries(item)
         }

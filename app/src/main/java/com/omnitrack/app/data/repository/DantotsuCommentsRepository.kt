@@ -159,7 +159,7 @@ class DantotsuCommentsRepository(
                     cachedUserId = prefs.getString("user_id", null)
                     cachedUsername = prefs.getString("username", null)
                     cachedUserAvatar = prefs.getString("avatar", null)
-                    AppLogger.d(TAG, "Restored active Dantotsu session from persistent storage for user $cachedUsername")
+                    AppLogger.d(TAG, "Restored active Dantotsu session from persistent storage")
                     return@withLock true
                 }
             }
