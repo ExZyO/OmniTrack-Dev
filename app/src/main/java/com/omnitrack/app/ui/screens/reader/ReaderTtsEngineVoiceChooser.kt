@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -107,24 +107,27 @@ internal fun ReaderTtsEngineVoiceChooserDialog(
         text = {
             val engine = pendingEngine
             if (engine == null) {
-                Column {
+                // Fixed height for both steps: the dialog window must not resize
+                // between engine and voice lists (that resize stretches/overlaps text).
+                Column(modifier = Modifier.height(384.dp)) {
                     listOf("EDGE", "MODAL", "FISH_API", "SYSTEM").forEachIndexed { idx, e ->
                         ChooserRow(
                             title = engineLabel(e),
                             subtitle = currentVoiceLabel(e, settings),
                             selected = settings.ttsEngine == e,
                             enabled = true,
-                            onClick = { pendingEngine = e }
+                            onClick = { pendingEngine = e },
+                            modifier = Modifier.weight(1f)
                         )
                         if (idx < 3) HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                     }
                 }
             } else {
-                Column {
+                Column(modifier = Modifier.height(384.dp)) {
                     val loaded = voices
                     when {
                         loaded == null -> Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                            modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 24.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), color = AccentGold, strokeWidth = 2.dp)
@@ -139,7 +142,7 @@ internal fun ReaderTtsEngineVoiceChooserDialog(
                             },
                             color = Color.White.copy(alpha = 0.7f),
                             fontSize = 13.sp,
-                            modifier = Modifier.padding(vertical = 16.dp)
+                            modifier = Modifier.weight(1f).padding(vertical = 16.dp)
                         )
                         else -> {
                             if (loaded.size > 8) {
@@ -167,7 +170,7 @@ internal fun ReaderTtsEngineVoiceChooserDialog(
                                 it.title.contains(query, ignoreCase = true) ||
                                     it.subtitle.contains(query, ignoreCase = true)
                             }
-                            LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                            LazyColumn(modifier = Modifier.weight(1f)) {
                                 itemsIndexed(filtered, key = { idx, v -> "$idx|${v.title}|${v.subtitle}" }) { _, voice ->
                                     ChooserRow(
                                         title = voice.title,
@@ -192,6 +195,9 @@ internal fun ReaderTtsEngineVoiceChooserDialog(
                     TextButton(onClick = { pendingEngine = null }) {
                         Text("Back", color = Color.White.copy(alpha = 0.78f))
                     }
+                } else {
+                    // Reserve Back's space so Cancel does not jump between steps.
+                    Spacer(Modifier.width(72.dp))
                 }
                 TextButton(onClick = onDismiss) {
                     Text("Cancel", color = Color.White.copy(alpha = 0.78f))
@@ -208,10 +214,11 @@ private fun ChooserRow(
     subtitle: String,
     selected: Boolean,
     enabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 12.dp),
