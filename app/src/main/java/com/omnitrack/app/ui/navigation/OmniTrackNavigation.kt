@@ -32,6 +32,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.omnitrack.app.OmniTrackApplication
+import com.omnitrack.app.data.feedback.RouteBreadcrumbs
 import com.omnitrack.app.data.repository.MediaRepository
 import com.omnitrack.app.ui.screens.detail.DetailScreen
 import com.omnitrack.app.ui.screens.detail.DetailViewModel
@@ -101,6 +102,12 @@ fun OmniTrackNavigation(
     repository: MediaRepository,
     startDestination: String = Routes.HOME
 ) {
+    LaunchedEffect(navController) {
+        navController.currentBackStackEntryFlow.collect { entry ->
+            // Route pattern only (e.g. detail/{mediaId}); never arguments or titles.
+            RouteBreadcrumbs.record(entry.destination.route)
+        }
+    }
     var lastNavTimeMs by remember { mutableLongStateOf(0L) }
     val navigateDebounced: (String) -> Unit = { route ->
         val now = SystemClock.elapsedRealtime()

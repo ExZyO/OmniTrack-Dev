@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Report a Bug From Inside the App (No Account Needed):**
+  - New **Settings → Report a Bug** lets anyone describe a problem in a few taps, optionally attach a screenshot, preview exactly what device info and scrubbed logs would be sent, and send it without creating any account.
+  - File paths, book names, and API keys are stripped from logs before upload, and diagnostics can be turned off entirely.
+
 - **Aligned Native Selection Handles Tightly to Highlighted Text (Plus Word-Jump Fix):**
   - **Vertical Handle Alignment:** Moved the blue drag handles (and drag/magnifier centers) from the full line-height box bottom (which included extra spacing below the text and caused handles to hang down over the next line) to the exact bottom edge of the highlighted word using each font's real baseline and glyph size — so handles stay lined up cleanly even with custom fonts or tall line spacing.
   - **Sleeker Handles (Same Easy Touch Area):** Slimmed the visual blue drag handles slightly so they fit comfortably between lines without covering the words underneath, while keeping the same generous invisible grab area.
@@ -566,6 +570,12 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **In-App Bug Reporting (`BugReportSheet`, `BugReportClient`, `BugReportDiagnostics`, `RouteBreadcrumbs`, `BugReportFeedbackTest`):**
+  - Settings **Report a Bug** row (Send icon, above Diagnostics & Live Logcat) opens a bottom sheet with area chips, description validation (10-2000 chars), optional PickVisualMedia screenshot downsampled to max 1280px and JPEG-compressed to <=500KB, diagnostics toggle (default ON) with preview, and send state that blocks dismiss while uploading.
+  - Client POSTs JSON to the Cloudflare Worker relay with `X-OmniTrack-Client: android`; payload fields area/description/screenshotBase64 (NO_WRAP)/logs/appVersion/build/android/device/reader/routes. No secrets in the APK; rate-limit and size errors mapped to plain messages.
+  - Logs scrubbed client-side (CrashRedactor + AppLogger.sanitize + filename/title/token/email/path/URI/username rules incl. spaced and non-ASCII filenames), last 250 lines / 80k chars, collected on Dispatchers.IO; breadcrumbs record route patterns only. Reader field reads `PreferenceManager.cachedReaderThemeSettings.useReadiumBetaEngine`.
+  - Added JVM unit tests for scrubber, route sanitizer, payload shape/escaping, and validation.
 
 - **Search One-Shot Separation & Non-Sparkle Match Icons (`SearchResultItem`, `OmniSearchRepositoryAnimeMangaSearch`, `DetailOptionsMenuSheet`, `DetailLocalEpubSection`, `DetailSecondaryModals`, `OnlineMatchAndChapterCountTest`):**
   - Added `isOneShot: Boolean = false` on `SearchResultItem` populated from AniList (`format == ONE_SHOT`), Jikan (`type == one-shot`), and Kitsu (`subtype == oneshot`).

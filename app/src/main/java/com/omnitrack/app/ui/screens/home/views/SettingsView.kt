@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoStories
@@ -79,6 +80,7 @@ import com.omnitrack.app.data.preferences.PresentationSettings
 import com.omnitrack.app.data.sync.TrackerTokens
 import com.omnitrack.app.ui.components.ApiKeyConfigSheet
 import com.omnitrack.app.ui.components.BackupRestoreSheet
+import com.omnitrack.app.ui.components.BugReportSheet
 import com.omnitrack.app.ui.components.PerformanceSettingsSheet
 import com.omnitrack.app.ui.components.PosterCustomizationSheet
 import com.omnitrack.app.ui.components.ReleaseAlertsSheet
@@ -184,6 +186,7 @@ fun SettingsView(
     var showEpisodeLayoutSheet by remember { mutableStateOf(false) }
     var showPerformanceSheet by remember { mutableStateOf(false) }
     var showReleaseAlertsSheet by remember { mutableStateOf(false) }
+    var showBugReportSheet by remember { mutableStateOf(false) }
 
     val appearanceRows = listOf(
         SettingRowEntry(
@@ -303,6 +306,13 @@ fun SettingsView(
             trailingText = if (perfSettings.performanceModeEnabled) "Perf Mode" else "Balanced",
             accentIcon = perfSettings.performanceModeEnabled,
             onClick = { showPerformanceSheet = true }
+        ),
+        SettingRowEntry(
+            icon = Icons.AutoMirrored.Filled.Send,
+            title = "Report a Bug",
+            keywords = "report bug feedback problem crash broken send",
+            accentIcon = true,
+            onClick = { showBugReportSheet = true }
         ),
         SettingRowEntry(
             icon = Icons.Default.BugReport,
@@ -601,6 +611,12 @@ fun SettingsView(
             preferenceManager = prefManager,
             settings = perfSettings,
             onDismiss = { showPerformanceSheet = false }
+        )
+    }
+
+    if (showBugReportSheet) {
+        BugReportSheet(
+            onDismiss = { showBugReportSheet = false }
         )
     }
 
