@@ -24,12 +24,13 @@ concurrency:
 
 jobs:
   build:
-    name: Build & Release OmniTrack APK
-    needs: test
+    name: Build OmniTrack APK
+    outputs:
+      tag: ${{ steps.release_info.outputs.tag }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
-      contents: write
+      contents: read
 
     steps:
       - name: Checkout Code
@@ -155,21 +156,37 @@ jobs:
             echo "- **Engine:** Room SQLite WAL, Coil 3 32-Bit Artwork + Saliency Focus, Fast Dual-Channel Update Stream"
           } > release-output/notes.md
 
-      - name: Upload APK Artifacts
+      - name: Upload APK & Release Metadata Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OmniTrackPlus-${{ steps.release_info.outputs.tag }}
-          path: release-output/*.apk
+          path: |
+            release-output/*.apk
+            release-output/version.json
+            release-output/notes.md
           if-no-files-found: error
 
+  release:
+    name: Publish GitHub Release
+    needs: [build, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download APK & Release Metadata Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: OmniTrackPlus-${{ needs.build.outputs.tag }}
+          path: release-output
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.release_info.outputs.tag }}
-          name: OmniTrack+ ${{ steps.release_info.outputs.tag }}
+          tag_name: ${{ needs.build.outputs.tag }}
+          name: OmniTrack+ ${{ needs.build.outputs.tag }}
           files: |
-            release-output/OmniTrackPlus-${{ steps.release_info.outputs.tag }}.apk
-            release-output/OmniTrackPlus-${{ steps.release_info.outputs.tag }}-debug.apk
+            release-output/OmniTrackPlus-${{ needs.build.outputs.tag }}.apk
+            release-output/OmniTrackPlus-${{ needs.build.outputs.tag }}-debug.apk
             release-output/version.json
           body_path: release-output/notes.md
           draft: false
