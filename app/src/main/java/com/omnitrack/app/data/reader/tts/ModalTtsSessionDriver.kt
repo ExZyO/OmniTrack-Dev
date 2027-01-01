@@ -2,6 +2,8 @@ package com.omnitrack.app.data.reader.tts
 
 import android.content.Context
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
+import com.omnitrack.app.data.reader.CompiledReplaceRule
+import com.omnitrack.app.data.reader.EpubBlock
 import com.omnitrack.app.util.AppLogger
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -129,6 +131,7 @@ internal class ModalTtsSessionDriver(
     private val sprintCoordinator = ModalSprintCoordinator()
     private val sprintLifecycleLock = Any()
     private val sprintGeneration = AtomicInteger(0)
+    private val setupGeneration = AtomicInteger(0)
 
     @Volatile
     private var activeSessionFingerprint: String = ""
@@ -147,7 +150,51 @@ internal class ModalTtsSessionDriver(
 
     fun isPlaybackActive(): Boolean = playbackJob?.isActive == true
 
+    /**
+     * True only when the exact start window is already in memory/disk, so starting will not
+     * wake the GPU for that window. Call on IO: config, planning, hashing and disk peek.
+     * Invalid config returns false, so UI confirms first and existing start path surfaces error.
+     * Empty chapter returns true because no GPU generation is needed.
+     */
+    fun isStartWindowCached(
+        blocks: List<EpubBlock>,
+        startBlockIndex: Int,
+        settings: ReaderThemeSettings,
+        replaceRules: List<CompiledReplaceRule>,
+        ttsFilters: List<CompiledReplaceRule>
+    ): Boolean {
+        val serverConfig = configStore.load()
+        if (validateRuntimeConfig(serverConfig, settings) != null) return false
+        val segments = ReaderTtsSegmenter.buildSegments(
+            blocks,
+            TtsDivideMode.fromKey(settings.ttsDivideBy),
+            replaceRules,
+            ttsFilters
+        )
+        if (segments.isEmpty()) return true
+        val planned = ModalTtsBatchPlanner.planSegments(segments)
+        val builtWindows = ModalTtsBatchPlanner.buildWindows(planned)
+        if (planned.isEmpty() || builtWindows.isEmpty()) return true
+        val startSegmentIndex = ReaderTtsSegmenter.findSegmentForBlock(segments, startBlockIndex)
+        val startPlanIdx = ModalTtsBatchPlanner.findFirstPlanIndexForSegment(planned, startSegmentIndex)
+        val startWindow = builtWindows.firstOrNull { w ->
+            startPlanIdx >= w.startPlanIndex && startPlanIdx < w.startPlanIndex + w.chunks.size
+        } ?: builtWindows.first()
+        val cacheKey = TtsModalDiskCache.buildWindowCacheKey(
+            ttsUrl = serverConfig.ttsUrl,
+            voice = settings.ttsModalVoiceName,
+            bitrateKbps = settings.ttsModalBitrateKbps,
+            temperature = settings.ttsModalTemperature,
+            topP = settings.ttsModalTopP,
+            maxNewTokens = settings.ttsModalMaxNewTokens,
+            chunkTexts = startWindow.chunks.map { it.text }
+        )
+        return memoryBuffer.get(cacheKey) != null ||
+            diskCache.peekMeta(cacheKey, startWindow.chunks.size) != null
+    }
+
     fun cancelAll(clearMemory: Boolean) {
+        setupGeneration.incrementAndGet()
         elapsedTickerJob?.cancel()
         elapsedTickerJob = null
         playbackJob?.cancel()
@@ -190,7 +237,16 @@ internal class ModalTtsSessionDriver(
         currentPlayGen: () -> Int
     ) {
         cancelAll(clearMemory = false)
+        val setupGen = setupGeneration.get()
+        // Config load (SharedPrefs + Keystore decrypt), planning and cache-key hashing
+        // run on IO, never the caller/main thread. playbackJob covers setup too, so
+        // cancelAll/stop during setup cancels this job; setupGen + playGen checks after
+        // each non-cancellable step stop a cancelled setup from starting playback.
+        playbackJob = scope.launch(Dispatchers.IO) {
+        fun setupStillValid() = isActive && setupGeneration.get() == setupGen && currentPlayGen() == playGen
+        try {
         val serverConfig = configStore.load()
+        if (!setupStillValid()) return@launch
         val configError = validateRuntimeConfig(serverConfig, settings)
         if (configError != null) {
             cancelSprintAndInFlight()
@@ -205,7 +261,7 @@ internal class ModalTtsSessionDriver(
                 )
             }
             onReleaseWakeLock()
-            return
+            return@launch
         }
 
         val planned = ModalTtsBatchPlanner.planSegments(segments)
@@ -221,7 +277,7 @@ internal class ModalTtsSessionDriver(
                     statusNote = "Nothing to read in this chapter"
                 )
             }
-            return
+            return@launch
         }
 
         val computedKeys = builtWindows.map { w ->
@@ -237,6 +293,7 @@ internal class ModalTtsSessionDriver(
         }
         val sessionFingerprint = buildSessionFingerprint(serverConfig, settings, computedKeys)
 
+        if (!setupStillValid()) return@launch
         val sessionChanged = memoryBuffer.syncSessionFingerprint(sessionFingerprint) ||
             sessionFingerprint != activeSessionFingerprint
         if (sessionChanged) {
@@ -257,6 +314,7 @@ internal class ModalTtsSessionDriver(
         activePlaybackWindowIndex = startWindow.windowIndex
         currentPlanCursor = startPlanIdx
 
+        if (!setupStillValid()) return@launch
         // 16ms acoustic timeline tracker — drives exact segment highlighting (no faked word sync)
         timelineJob = scope.launch(Dispatchers.IO) {
             var lastAudibleSeg = -1
@@ -293,7 +351,6 @@ internal class ModalTtsSessionDriver(
             }
         }
 
-        playbackJob = scope.launch(Dispatchers.IO) {
             var planCursor = startPlanIdx
             var lastQueuedEntry: QueuedTtsTimelineEntry? = null
             try {
@@ -442,6 +499,24 @@ internal class ModalTtsSessionDriver(
                 elapsedTickerJob?.cancel()
                 elapsedTickerJob = null
             }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (err: Throwable) {
+            if (!setupStillValid()) return@launch
+            val msg = (err as? ModalTtsException)?.userMessage
+                ?: "Modal voice generation failed. Try again or switch engine."
+            AppLogger.w("ModalTTS", "Setup error: ${err.javaClass.simpleName}: $msg")
+            onStateUpdate {
+                it.copy(
+                    isBuffering = false,
+                    bufferingNote = null,
+                    isPlaying = false,
+                    statusNote = msg,
+                    showModalFallbackActions = true
+                )
+            }
+            onReleaseWakeLock()
+        }
         }
     }
 

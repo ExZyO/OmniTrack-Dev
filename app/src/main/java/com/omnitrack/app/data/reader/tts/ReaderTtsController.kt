@@ -179,6 +179,16 @@ class ReaderTtsController(
         }
     }
 
+    suspend fun isModalStartCached(
+        blocks: List<EpubBlock>,
+        startBlockIndex: Int,
+        initialSettings: ReaderThemeSettings,
+        replaceRules: List<CompiledReplaceRule>,
+        ttsFilters: List<CompiledReplaceRule>
+    ): Boolean = withContext(Dispatchers.IO) {
+        modalDriver.isStartWindowCached(blocks, startBlockIndex, initialSettings, replaceRules, ttsFilters)
+    }
+
     fun startFromBlock(
         blocks: List<EpubBlock>,
         startBlockIndex: Int,

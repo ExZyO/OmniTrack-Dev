@@ -346,6 +346,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
     var audiobookDockedHeightDp by remember { mutableStateOf(0.dp) }
     var readerBottomOverlayHeightDp by remember { mutableStateOf(0.dp) }
     var readerFooterHeightDp by remember { mutableStateOf(44.dp) }
+    var modalStartCheckInFlight by remember { mutableStateOf(false) }
 
     val startOrFocusReadAloud: () -> Unit = {
         ui.showOverlay = false
@@ -353,39 +354,64 @@ internal fun BoxScope.OmniReaderLoadedContent(
         ui.isAutoScrolling = false
         if (deps.ttsState.isActive) {
             ui.showTtsControls = true
-        } else if (readium.readiumEnabled) {
-            data.scope.launch {
-                val loaded = withContext(Dispatchers.IO) {
-                    data.activeSession.loadChapter(readium.readiumChapterIndex)
-                }
-                canvas.onLoadedChapter(readium.readiumChapterIndex, loaded, 0)
-                val startBlock = com.omnitrack.app.data.reader.ReadiumParityLogic.blockIndexForProgression(
-                    readium.readiumChapterProgression(), loaded.blocks.size
+        } else {
+            fun startNow(startBlocks: List<EpubBlock>, startBlock: Int) {
+                ui.showTtsControls = true
+                deps.ttsController.startFromBlock(
+                    blocks = startBlocks,
+                    startBlockIndex = startBlock,
+                    initialSettings = data.liveReaderSettings,
+                    replaceRules = data.compiledReplaceRules,
+                    ttsFilters = data.compiledTtsFilters
                 )
-                if (data.liveReaderSettings.ttsConfirmBeforeSpeak) {
-                    ui.showTtsConfirmDialog = true
-                } else {
-                    ui.showTtsControls = true
-                    deps.ttsController.startFromBlock(
-                        blocks = loaded.blocks,
-                        startBlockIndex = startBlock,
-                        initialSettings = data.liveReaderSettings,
-                        replaceRules = data.compiledReplaceRules,
-                        ttsFilters = data.compiledTtsFilters
-                    )
+            }
+            fun maybeConfirmThenStart(startBlocks: List<EpubBlock>, startBlock: Int) {
+                when {
+                    data.liveReaderSettings.ttsConfirmBeforeSpeak -> {
+                        ui.showTtsConfirmDialog = true
+                    }
+                    data.liveReaderSettings.ttsEngine == "MODAL" -> {
+                        if (modalStartCheckInFlight) return
+                        modalStartCheckInFlight = true
+                        // Cached Modal start is instant; uncached would wake GPU, so confirm first.
+                        data.scope.launch {
+                            try {
+                            val cached = deps.ttsController.isModalStartCached(
+                                blocks = startBlocks,
+                                startBlockIndex = startBlock,
+                                initialSettings = data.liveReaderSettings,
+                                replaceRules = data.compiledReplaceRules,
+                                ttsFilters = data.compiledTtsFilters
+                            )
+                            if (cached) {
+                                startNow(startBlocks, startBlock)
+                            } else {
+                                ui.showTtsConfirmDialog = true
+                            }
+                            } finally {
+                                modalStartCheckInFlight = false
+                            }
+                        }
+                    }
+                    else -> startNow(startBlocks, startBlock)
                 }
             }
-        } else if (data.liveReaderSettings.ttsConfirmBeforeSpeak) {
-            ui.showTtsConfirmDialog = true
-        } else {
-            ui.showTtsControls = true
-            deps.ttsController.startFromBlock(
-                blocks = blocks,
-                startBlockIndex = (canvas.listState.firstVisibleItemIndex - canvas.continuousLeadingOffset).coerceIn(0, (blocks.size - 1).coerceAtLeast(0)),
-                initialSettings = data.liveReaderSettings,
-                replaceRules = data.compiledReplaceRules,
-                ttsFilters = data.compiledTtsFilters
-            )
+            if (readium.readiumEnabled) {
+                data.scope.launch {
+                    val loaded = withContext(Dispatchers.IO) {
+                        data.activeSession.loadChapter(readium.readiumChapterIndex)
+                    }
+                    canvas.onLoadedChapter(readium.readiumChapterIndex, loaded, 0)
+                    val startBlock = com.omnitrack.app.data.reader.ReadiumParityLogic.blockIndexForProgression(
+                        readium.readiumChapterProgression(), loaded.blocks.size
+                    )
+                    maybeConfirmThenStart(loaded.blocks, startBlock)
+                }
+            } else {
+                val startBlock = (canvas.listState.firstVisibleItemIndex - canvas.continuousLeadingOffset)
+                    .coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
+                maybeConfirmThenStart(blocks, startBlock)
+            }
         }
     }
 

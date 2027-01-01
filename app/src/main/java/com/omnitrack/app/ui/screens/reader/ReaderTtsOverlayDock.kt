@@ -445,7 +445,6 @@ fun ReaderTtsOverlayDock(
                     .padding(bottom = 6.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color.White.copy(alpha = 0.06f))
-                    .border(1.dp, Color(0xFFEF5350).copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
