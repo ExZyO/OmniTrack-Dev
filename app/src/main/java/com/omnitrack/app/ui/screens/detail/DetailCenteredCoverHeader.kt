@@ -22,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,6 +93,16 @@ internal fun DetailCenteredCoverHeroSection(
     onAddToLibrary: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    // Same source as UnboxedStatsRow (0/8 VOLUMES) so subtitle unit cannot disagree.
+    val headerPrefManager = remember(context) {
+        (context.applicationContext as com.omnitrack.app.OmniTrackApplication).preferenceManager
+    }
+    val perEntryProgressUnits by remember(headerPrefManager) {
+        headerPrefManager.perEntryProgressUnits
+    }.collectAsState(initial = emptyMap())
+    val entryProgressUnit = remember(item.id, perEntryProgressUnits) {
+        item.id.takeIf { it > 0L }?.let { perEntryProgressUnits[it] }
+    }
     val isEditorialBookLike = item.mediaType in setOf(MediaType.BOOK, MediaType.COMIC, MediaType.FANFICTION)
     Column(
         modifier = Modifier
@@ -410,7 +421,11 @@ internal fun DetailCenteredCoverHeroSection(
                     MediaType.BOOK -> listOfNotNull(
                         centeredTypeBadge,
                         item.releaseYear?.takeIf { it.isNotBlank() },
-                        item.totalProgress?.toInt()?.takeIf { it > 0 }?.let { "$it PAGES" }
+                        // totalProgress is in the chosen progress unit (e.g. 8 VOLUMES);
+                        // pageCount/lineCount fallbacks are real metadata, always pages/lines.
+                        item.totalProgress?.toInt()?.takeIf { it > 0 }?.let {
+                            "$it ${com.omnitrack.app.data.model.normalizeProgressUnit(entryProgressUnit)}"
+                        }
                             ?: bookDetailMeta.pageCount?.takeIf { it > 0 }?.let { "$it PAGES" }
                             ?: bookDetailMeta.lineCount?.takeIf { it > 0 }?.let { "$it LINES" }
                     )
@@ -419,7 +434,11 @@ internal fun DetailCenteredCoverHeroSection(
                         item.originCountry?.uppercase(),
                         item.releaseYear?.takeIf { it.isNotBlank() },
                         item.totalProgress?.toInt()?.takeIf { it > 0 }?.let {
-                            if (centeredTypeBadge == "LIGHT NOVEL") "$it VOL" else "$it CH"
+                            val novelUnit = com.omnitrack.app.data.model.normalizeProgressUnit(
+                                entryProgressUnit,
+                                defaultUnit = if (centeredTypeBadge == "LIGHT NOVEL") "VOLUMES" else "CHAPTERS"
+                            )
+                            if (novelUnit == "VOLUMES") "$it VOL" else "$it CH"
                         }
                     )
                     else -> listOfNotNull(

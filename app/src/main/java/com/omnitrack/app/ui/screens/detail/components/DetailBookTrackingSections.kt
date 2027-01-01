@@ -179,16 +179,22 @@ internal fun BookSpecsAndFormatStrip(
     bookDetailMeta: BookDetailMeta,
     activeFormat: BookFormat,
     activeMode: BookTrackingMode,
+    activeUnit: String = "PAGES",
+    unitAbbrev: String = "pg",
     totalPages: Double?,
     totalAudioMins: Int?,
     bookTranslator: String?,
     onUpdateFormat: (BookFormat) -> Unit
 ) {
-    val col1Val = formatEstimatedReadTime(totalPages?.toInt()) ?: "—"
+    // totalPages is totalProgress in the chosen unit; only estimate read time
+    // from it when that unit is pages (else use real page-count metadata).
+    val col1Val = formatEstimatedReadTime(
+        if (activeUnit == "PAGES") totalPages?.toInt() else bookDetailMeta.pageCount
+    ) ?: "—"
     val col2Val = when {
         bookDetailMeta.lineCount != null && bookDetailMeta.lineCount > 0 ->
             "${String.format(Locale.US, "%,d", bookDetailMeta.lineCount)} lines"
-        totalPages != null && totalPages > 0 -> "${totalPages.toInt()} pg"
+        totalPages != null && totalPages > 0 -> "${totalPages.toInt()} $unitAbbrev"
         else -> "—"
     }
     val col3Val = when {

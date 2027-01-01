@@ -227,6 +227,24 @@ fun inferBookCategoryGroup(title: String, platform: String?, categoryNames: Stri
     }
 }
 
+/**
+ * Per-entry progress unit override (PreferenceManager.perEntryProgressUnits).
+ * Values are "PAGES" / "CHAPTERS" / "VOLUMES"; anything else falls back to [defaultUnit].
+ * Every surface that labels totalProgress/currentProgress must resolve through here
+ * so the subtitle, stats row, and details rows never disagree.
+ */
+fun normalizeProgressUnit(raw: String?, defaultUnit: String = "PAGES"): String =
+    when (raw?.uppercase()?.trim()) {
+        "PAGES", "CHAPTERS", "VOLUMES" -> raw.uppercase().trim()
+        else -> defaultUnit
+    }
+
+fun progressUnitLabel(unit: String): String = when (normalizeProgressUnit(unit)) {
+    "CHAPTERS" -> "Chapters"
+    "VOLUMES" -> "Volumes"
+    else -> "Pages"
+}
+
 fun formatBookCardBadge(
     currentProgress: Double,
     totalProgress: Double?,

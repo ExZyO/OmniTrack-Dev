@@ -278,6 +278,8 @@ fun DetailBookTrackingSection(
             bookDetailMeta = bookDetailMeta,
             activeFormat = activeFormat,
             activeMode = activeMode,
+            activeUnit = activeUnit,
+            unitAbbrev = unitAbbrev,
             totalPages = totalPages,
             totalAudioMins = totalAudioMins,
             bookTranslator = item.bookTranslator,

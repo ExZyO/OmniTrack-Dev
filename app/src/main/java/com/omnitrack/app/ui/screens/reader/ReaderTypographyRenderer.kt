@@ -57,32 +57,63 @@ import kotlin.math.min
 class ReaderFontRegistry(
     val primaryBodyFont: FontFamily,
     private val familiesByNormName: Map<String, FontFamily>,
-    private val userOverrodeBodyFont: Boolean
+    private val userOverrodeBodyFont: Boolean,
+    /** Normalized names that came from the book's own `@font-face`, not the custom-font folder. */
+    private val embeddedNormNames: Set<String> = emptySet()
 ) {
     fun resolveFont(cssFamily: String?, fallback: FontFamily = primaryBodyFont): FontFamily {
         if (cssFamily.isNullOrBlank()) return fallback
-        val clean = cssFamily.trim().trim('"', '\'').lowercase()
-        if (clean.isEmpty() || clean in setOf("inherit", "initial", "unset")) return fallback
-        // Monospace semantic fonts still apply to code/terminal spans unless user already chose a font
-        when {
-            "mono" in clean || "courier" in clean || "consolas" in clean || "menlo" in clean || "fira code" in clean ->
-                return if (userOverrodeBodyFont) FontFamily.Monospace else (familiesByNormName[clean] ?: FontFamily.Monospace)
-            "cursive" in clean || "script" in clean || "handwrit" in clean ->
-                return if (userOverrodeBodyFont) fallback else (familiesByNormName[clean] ?: FontFamily.Cursive)
+        // CSS stacks ("Georgia, serif") may arrive unsplit from callers; try each
+        // family in order so a generic later in the stack still resolves.
+        val candidates = cssFamily.split(',')
+            .map { it.trim().trim('"', '\'').lowercase() }
+            .filter { it.isNotEmpty() && it !in setOf("inherit", "initial", "unset") }
+        if (candidates.isEmpty()) return fallback
+        fun isMonoSemantic(clean: String) = "mono" in clean || "courier" in clean ||
+            "consolas" in clean || "menlo" in clean || "fira code" in clean
+        // User-selected font always wins over publisher CSS, except monospace
+        // semantic fonts still apply to code/terminal spans.
+        if (userOverrodeBodyFont) {
+            return if (candidates.any(::isMonoSemantic)) FontFamily.Monospace else fallback
         }
-        // User-selected font (Serif / Sans / Mono / Custom .ttf/.otf) always wins over embedded
-        // publisher CSS font-family rules (e.g. EPUBs that hardcode @font-face on body/p).
-        if (userOverrodeBodyFont) return fallback
-        // Exact or partial match against embedded book @font-face families
+        for (clean in candidates) {
+            resolveSingleFamily(clean, ::isMonoSemantic)?.let { return it }
+        }
+        return fallback
+    }
+
+    private fun resolveSingleFamily(clean: String, isMonoSemantic: (String) -> Boolean): FontFamily? {
+        // Book @font-face exact match first, so a family whose name merely contains
+        // "script"/"mono" is never remapped to Cursive/Monospace.
+        if (clean in embeddedNormNames) familiesByNormName[clean]?.let { return it }
+        // Generic CSS families before custom-folder exact matches, so a custom file
+        // literally named serif.ttf/sans-serif.ttf/monospace.ttf cannot hijack them.
+        when (clean) {
+            "serif", "ui-serif" -> return FontFamily.Serif
+            "sans-serif", "ui-sans-serif", "system-ui" -> return FontFamily.SansSerif
+            "monospace", "ui-monospace" -> return FontFamily.Monospace
+            "cursive" -> return FontFamily.Cursive
+            "fantasy" -> return FontFamily.Serif
+        }
+        // Custom-folder exact match (CSS naming a custom family explicitly).
         familiesByNormName[clean]?.let { return it }
-        familiesByNormName.entries.firstOrNull { (k, _) -> k in clean || clean in k }?.let { return it.value }
-        // Generic CSS family fallbacks
+        if (isMonoSemantic(clean)) return FontFamily.Monospace
+        // Partial match only against the book's own @font-face families (CSS names often
+        // carry weight/style suffixes). Custom-folder fonts must never leak into
+        // publisher rendering unless explicitly selected/named.
+        familiesByNormName.entries
+            .firstOrNull { (k, _) -> k in embeddedNormNames && (k in clean || clean in k) }
+            ?.let { return it.value }
+        // Well-known named families map to their generic class; anything else (including
+        // "script"/"handwriting" names with no @font-face) returns null so the next
+        // family in the CSS stack is tried, else the body-font fallback — never
+        // Android's comic-style Cursive.
         return when {
             "sans" in clean || "helvetica" in clean || "arial" in clean || "roboto" in clean || "inter" in clean || "verdana" in clean ->
                 FontFamily.SansSerif
             "serif" in clean || "georgia" in clean || "garamond" in clean || "palatino" in clean || "times" in clean || "cambria" in clean ->
                 FontFamily.Serif
-            else -> fallback
+            else -> null
         }
     }
 
@@ -100,28 +131,37 @@ class ReaderFontRegistry(
             customFonts: List<EpubEmbeddedFont> = emptyList()
         ): ReaderFontRegistry {
             val map = LinkedHashMap<String, FontFamily>()
+            val embeddedNormNames = HashSet<String>()
+            // Tag each source with its origin so embeddedNormNames is populated at the
+            // exact point an embedded font loads into the map — identical normalization,
+            // and a failed embedded load can never claim a same-named custom font.
             val combinedSources = buildList {
-                if (useEmbeddedFonts && embeddedFonts.isNotEmpty()) addAll(embeddedFonts)
-                if (customFonts.isNotEmpty()) addAll(customFonts)
+                if (useEmbeddedFonts) embeddedFonts.forEach { add(it to true) }
+                customFonts.forEach { add(it to false) }
             }
             if (combinedSources.isNotEmpty()) {
                 val grouped = combinedSources
-                    .filter { File(it.filePath).let { f -> f.exists() && f.length() > 128L } }
-                    .groupBy { it.familyName.trim().lowercase() }
+                    .filter { (src, _) -> File(src.filePath).let { f -> f.exists() && f.length() > 128L } }
+                    .groupBy { (src, _) -> src.familyName.trim().lowercase() }
                 for ((normName, variants) in grouped) {
                     val fonts = ArrayList<Font>(variants.size)
                     val seenSlots = HashSet<Pair<FontWeight, FontStyle>>()
-                    for (v in variants) {
+                    var embeddedLoaded = false
+                    for ((v, isEmbedded) in variants) {
                         val w = if (v.isBold) FontWeight.Bold else FontWeight.Normal
                         val s = if (v.isItalic) FontStyle.Italic else FontStyle.Normal
                         if (seenSlots.add(w to s)) {
                             runCatching { Font(File(v.filePath), weight = w, style = s) }
                                 .getOrNull()
-                                ?.let { fonts.add(it) }
+                                ?.let {
+                                    fonts.add(it)
+                                    if (isEmbedded) embeddedLoaded = true
+                                }
                         }
                     }
                     if (fonts.isNotEmpty()) {
                         map[normName] = FontFamily(fonts)
+                        if (embeddedLoaded) embeddedNormNames.add(normName)
                     }
                 }
             }
@@ -133,21 +173,38 @@ class ReaderFontRegistry(
                 else -> {
                     val exact = map[override.lowercase()]
                     if (exact != null && override != "EPUB_DEFAULT") {
+                        // Explicitly selected custom/embedded family.
                         exact to true
                     } else {
-                        val first = exact ?: map.values.firstOrNull() ?: FontFamily.Serif
-                        first to false
+                        // Publisher default: only the book's own embedded font may become
+                        // the body font. A custom-folder font must never be picked just
+                        // because it is first in the map — fontless EPUBs were rendering
+                        // in whatever comic font sat first in the custom fonts folder.
+                        selectPublisherPrimaryFont(map, embeddedNormNames) to false
                     }
                 }
             }
             return ReaderFontRegistry(
                 primaryBodyFont = primary,
                 familiesByNormName = map,
-                userOverrodeBodyFont = isOverridden
+                userOverrodeBodyFont = isOverridden,
+                embeddedNormNames = embeddedNormNames
             )
         }
     }
 }
+
+/**
+ * Publisher-default body font: the book's first embedded `@font-face` family, or
+ * [FontFamily.Serif] when the book embeds none. Custom-folder families are ignored
+ * here — they apply only when the user explicitly selects one.
+ */
+internal fun selectPublisherPrimaryFont(
+    familiesByNormName: Map<String, FontFamily>,
+    embeddedNormNames: Set<String>
+): FontFamily =
+    familiesByNormName.entries.firstOrNull { (k, _) -> k in embeddedNormNames }?.value
+        ?: FontFamily.Serif
 
 /**
  * Theme-aware WCAG contrast adaptation for publisher CSS colors (text, borders, callout surfaces).

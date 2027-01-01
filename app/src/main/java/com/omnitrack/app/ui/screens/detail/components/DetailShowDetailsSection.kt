@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Label
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,6 +103,17 @@ fun DetailGeneralInfoSection(
     modifier: Modifier = Modifier
 ) {
     val isSeries = item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME
+    // Per-entry progress unit (same source as stats row/subtitle) for total labels.
+    val infoContext = LocalContext.current
+    val infoPrefManager = remember(infoContext) {
+        (infoContext.applicationContext as com.omnitrack.app.OmniTrackApplication).preferenceManager
+    }
+    val perEntryProgressUnits by remember(infoPrefManager) {
+        infoPrefManager.perEntryProgressUnits
+    }.collectAsState(initial = emptyMap())
+    val entryProgressUnit = remember(item.id, perEntryProgressUnits) {
+        item.id.takeIf { it > 0L }?.let { perEntryProgressUnits[it] }
+    }
     val title = when (item.mediaType) {
         MediaType.SHOW, MediaType.ANIME -> "Show Details"
         MediaType.MOVIE -> "Movie Details"
@@ -231,13 +243,28 @@ fun DetailGeneralInfoSection(
         if (item.totalProgress != null && item.totalProgress > 0) {
             when {
                 isSeries -> add("Total Episodes" to "${item.totalProgress.toInt()} Episodes")
-                item.mediaType == MediaType.MANGA -> add("Total Chapters" to "${item.totalProgress.toInt()} Chapters")
-                item.mediaType == MediaType.NOVEL -> {
-                    val isLn = item.platform.equals("LIGHT_NOVEL", ignoreCase = true)
-                    val unit = if (isLn) "Volumes" else "Chapters"
+                item.mediaType == MediaType.MANGA -> {
+                    val unit = com.omnitrack.app.data.model.progressUnitLabel(
+                        com.omnitrack.app.data.model.normalizeProgressUnit(entryProgressUnit, defaultUnit = "CHAPTERS")
+                    )
                     add("Total $unit" to "${item.totalProgress.toInt()} $unit")
                 }
-                item.mediaType == MediaType.BOOK -> add("Total Pages" to "${item.totalProgress.toInt()} Pages")
+                item.mediaType == MediaType.NOVEL -> {
+                    val isLn = item.platform.equals("LIGHT_NOVEL", ignoreCase = true)
+                    val unit = com.omnitrack.app.data.model.progressUnitLabel(
+                        com.omnitrack.app.data.model.normalizeProgressUnit(
+                            entryProgressUnit,
+                            defaultUnit = if (isLn) "VOLUMES" else "CHAPTERS"
+                        )
+                    )
+                    add("Total $unit" to "${item.totalProgress.toInt()} $unit")
+                }
+                item.mediaType == MediaType.BOOK -> {
+                    val unit = com.omnitrack.app.data.model.progressUnitLabel(
+                        com.omnitrack.app.data.model.normalizeProgressUnit(entryProgressUnit)
+                    )
+                    add("Total $unit" to "${item.totalProgress.toInt()} $unit")
+                }
             }
         }
 
@@ -331,7 +358,12 @@ fun DetailGeneralInfoSection(
             (bookDetailMeta?.publisher ?: item.studioOrNetwork)?.takeIf { it.isNotBlank() }?.let {
                 add("Publisher" to it)
             }
-            val effPages = item.totalProgress?.toInt()?.takeIf { it > 0 } ?: bookDetailMeta?.pageCount
+            // totalProgress only counts as pages when the unit is Pages; otherwise
+            // (e.g. 8 volumes) only real page-count metadata belongs in this row.
+            val effPages = bookDetailMeta?.pageCount?.takeIf { it > 0 }
+                ?: item.totalProgress?.toInt()?.takeIf {
+                    it > 0 && com.omnitrack.app.data.model.normalizeProgressUnit(entryProgressUnit) == "PAGES"
+                }
             effPages?.takeIf { it > 0 }?.let { pg ->
                 add("Pages" to "$pg pages")
             }
