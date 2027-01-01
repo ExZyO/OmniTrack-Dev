@@ -189,7 +189,7 @@ internal fun BookSpecsAndFormatStrip(
     // totalPages is totalProgress in the chosen unit; only estimate read time
     // from it when that unit is pages (else use real page-count metadata).
     val col1Val = formatEstimatedReadTime(
-        if (activeUnit == "PAGES") totalPages?.toInt() else bookDetailMeta.pageCount
+        if (com.omnitrack.app.data.model.normalizeProgressUnit(activeUnit) == "PAGES") totalPages?.toInt() else bookDetailMeta.pageCount
     ) ?: "—"
     val col2Val = when {
         bookDetailMeta.lineCount != null && bookDetailMeta.lineCount > 0 ->

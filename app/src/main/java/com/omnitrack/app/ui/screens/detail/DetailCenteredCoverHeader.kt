@@ -95,11 +95,13 @@ internal fun DetailCenteredCoverHeroSection(
     val context = LocalContext.current
     // Same source as UnboxedStatsRow (0/8 VOLUMES) so subtitle unit cannot disagree.
     val headerPrefManager = remember(context) {
-        (context.applicationContext as com.omnitrack.app.OmniTrackApplication).preferenceManager
+        (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.preferenceManager
     }
     val perEntryProgressUnits by remember(headerPrefManager) {
-        headerPrefManager.perEntryProgressUnits
-    }.collectAsState(initial = emptyMap())
+        headerPrefManager?.perEntryProgressUnits ?: kotlinx.coroutines.flow.flowOf(emptyMap())
+    }.collectAsState(
+        initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedPerEntryProgressUnits
+    )
     val entryProgressUnit = remember(item.id, perEntryProgressUnits) {
         item.id.takeIf { it > 0L }?.let { perEntryProgressUnits[it] }
     }
@@ -438,7 +440,11 @@ internal fun DetailCenteredCoverHeroSection(
                                 entryProgressUnit,
                                 defaultUnit = if (centeredTypeBadge == "LIGHT NOVEL") "VOLUMES" else "CHAPTERS"
                             )
-                            if (novelUnit == "VOLUMES") "$it VOL" else "$it CH"
+                            when (novelUnit) {
+                                "VOLUMES" -> "$it VOL"
+                                "PAGES" -> "$it PAGES"
+                                else -> "$it CH"
+                            }
                         }
                     )
                     else -> listOfNotNull(

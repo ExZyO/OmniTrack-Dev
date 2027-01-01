@@ -106,11 +106,13 @@ fun DetailGeneralInfoSection(
     // Per-entry progress unit (same source as stats row/subtitle) for total labels.
     val infoContext = LocalContext.current
     val infoPrefManager = remember(infoContext) {
-        (infoContext.applicationContext as com.omnitrack.app.OmniTrackApplication).preferenceManager
+        (infoContext.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.preferenceManager
     }
     val perEntryProgressUnits by remember(infoPrefManager) {
-        infoPrefManager.perEntryProgressUnits
-    }.collectAsState(initial = emptyMap())
+        infoPrefManager?.perEntryProgressUnits ?: kotlinx.coroutines.flow.flowOf(emptyMap())
+    }.collectAsState(
+        initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedPerEntryProgressUnits
+    )
     val entryProgressUnit = remember(item.id, perEntryProgressUnits) {
         item.id.takeIf { it > 0L }?.let { perEntryProgressUnits[it] }
     }
@@ -360,10 +362,15 @@ fun DetailGeneralInfoSection(
             }
             // totalProgress only counts as pages when the unit is Pages; otherwise
             // (e.g. 8 volumes) only real page-count metadata belongs in this row.
-            val effPages = bookDetailMeta?.pageCount?.takeIf { it > 0 }
-                ?: item.totalProgress?.toInt()?.takeIf {
-                    it > 0 && com.omnitrack.app.data.model.normalizeProgressUnit(entryProgressUnit) == "PAGES"
-                }
+            val effPages = if (
+                com.omnitrack.app.data.model.normalizeProgressUnit(entryProgressUnit) == "PAGES"
+            ) {
+                // Manual total wins over stale metadata in Pages mode.
+                item.totalProgress?.toInt()?.takeIf { it > 0 }
+                    ?: bookDetailMeta?.pageCount?.takeIf { it > 0 }
+            } else {
+                bookDetailMeta?.pageCount?.takeIf { it > 0 }
+            }
             effPages?.takeIf { it > 0 }?.let { pg ->
                 add("Pages" to "$pg pages")
             }

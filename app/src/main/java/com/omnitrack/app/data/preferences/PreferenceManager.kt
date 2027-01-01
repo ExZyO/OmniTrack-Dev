@@ -114,6 +114,9 @@ class PreferenceManager(internal val context: Context) {
         var cachedUnboundTrackerKeys: Map<Long, Set<String>> = emptyMap()
 
         @Volatile
+        var cachedPerEntryProgressUnits: Map<Long, String> = emptyMap()
+
+        @Volatile
         var cachedReaderThemeSettings: ReaderThemeSettings = ReaderThemeSettings()
 
         @Volatile
