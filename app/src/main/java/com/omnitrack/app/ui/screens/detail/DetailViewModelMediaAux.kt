@@ -99,22 +99,24 @@ internal suspend fun DetailViewModel.loadVisualNovelAux(
                     )
                 val allowAutoBindVn = PreferenceManager.cachedTrackerAutoBindEnabled
                 val updated = latest.copy(
-                    title = resolveUpdatedTitle(latest.title),
+                    // Manual Protection locks the stored title (see DetailDisplayTitle);
+                    // aux reload after an edit save must not rewrite it back.
+                    title = if (latest.isCustomEntry) latest.title else resolveUpdatedTitle(latest.title),
                     vndbId = if (allowAutoBindVn) (vnData.resolvedVndbId ?: latest.vndbId) else latest.vndbId,
                     bangumiId = if (allowAutoBindVn) (vnData.resolvedBangumiId ?: latest.bangumiId) else latest.bangumiId,
-                    nativeTitle = latest.nativeTitle ?: vnData.nativeTitle,
+                    nativeTitle = if (latest.isCustomEntry) latest.nativeTitle else latest.nativeTitle ?: vnData.nativeTitle,
                     originCountry = vnData.originCountry ?: latest.originCountry,
                     runtimeMinutes = vnData.runtimeMinutes ?: latest.runtimeMinutes,
                     contentRating = vnData.contentRating ?: latest.contentRating,
-                    releaseYear = vnData.releaseYear ?: latest.releaseYear,
+                    releaseYear = if (latest.isCustomEntry) latest.releaseYear else vnData.releaseYear ?: latest.releaseYear,
                     airStatus = vnData.airStatus ?: latest.airStatus,
-                    studioOrNetwork = vnData.studioOrNetwork ?: latest.studioOrNetwork,
+                    studioOrNetwork = if (latest.isCustomEntry) latest.studioOrNetwork else vnData.studioOrNetwork ?: latest.studioOrNetwork,
                     platforms = vnData.platformsSummary ?: latest.platforms,
-                    clearartUrl = vnData.clearLogoUrl ?: latest.clearartUrl,
+                    clearartUrl = if (latest.isCustomEntry) latest.clearartUrl else vnData.clearLogoUrl ?: latest.clearartUrl,
                     communityScore = vnData.communityScore ?: latest.communityScore,
                     metacriticScore = vnData.metacriticScore ?: latest.metacriticScore,
-                    synopsis = latest.synopsis?.takeIf { it.isNotBlank() } ?: vnData.synopsis,
-                    bannerUrl = if (shouldUpgradeBanner) allowedVnBanner else latest.bannerUrl
+                    synopsis = if (latest.isCustomEntry) latest.synopsis else latest.synopsis?.takeIf { it.isNotBlank() } ?: vnData.synopsis,
+                    bannerUrl = if (latest.isCustomEntry) latest.bannerUrl else if (shouldUpgradeBanner) allowedVnBanner else latest.bannerUrl
                 )
                 if (isStillCurrentItem() && updated != latest) {
                     repository.updateMedia(updated)

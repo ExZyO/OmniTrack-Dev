@@ -82,7 +82,7 @@ object LosslessCoverMapper {
         }
         // TMDb: w500 is ideal for mobile grid posters vs /original/ (often 2000x3000+)
         if (clean.contains("image.tmdb.org/t/p/")) {
-            clean = clean.replace(Regex("/t/p/(?:w(?:92|154|185|300|342)|original)/"), "/t/p/w500/")
+            clean = clean.replace(Regex("/t/p/(?:w(?:92|154|185|300|342|500|780)|original)/"), "/t/p/w500/")
         }
         // IGDB: t_cover_big is crisp for grids vs t_1080p
         if (clean.contains("images.igdb.com/igdb/image/upload/")) {

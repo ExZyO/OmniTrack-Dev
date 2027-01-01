@@ -4,6 +4,12 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Fixed Edited Title Not Changing Inside the Detail Page:**
+  - Editing the title of an entry added from Discover now shows your edited title inside its detail page too, not just in the Library, and it stays after reopening the app.
+
+- **Fixed Screen Adaptation Covers Not Loading:**
+  - Covers in the Screen Adaptations row now fall back to the banner (then a letter placeholder) when a cover fails to load, instead of staying blank forever, for every media type.
+
 - **Fixed Detail Sections Disappearing After Editing Title or Chapters:**
   - Editing the title or total chapters of an entry added from Discover no longer makes the overview, characters, staff, genres, and editions disappear from its detail page.
   - Entries already affected heal automatically the next time their detail page is opened, and your edited title and chapter total stay protected.

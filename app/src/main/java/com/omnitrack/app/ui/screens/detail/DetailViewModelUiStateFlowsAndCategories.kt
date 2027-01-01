@@ -141,16 +141,10 @@ internal fun DetailViewModel.buildUiStateFlow(): StateFlow<DetailUiState> = comb
     val hasFillers = realEpisodesSnapshot.any { it.isFiller } || (selectedSeasonEpisodesSnapshot?.any { it.isFiller } == true)
     val pref = _preferredTitleLanguage.value
     if (aux.previewItem != null) {
-        val resolvedPreviewTitle = when (pref) {
-            PreferredTitleLanguage.ENGLISH -> aux.englishTitle ?: aux.previewItem.title
-            PreferredTitleLanguage.ROMAJI -> aux.romajiTitle ?: aux.previewItem.title
-            PreferredTitleLanguage.NATIVE -> aux.previewItem.nativeTitle ?: aux.romajiTitle ?: aux.previewItem.title
-        }
-        val resolvedPreviewNative = if (resolvedPreviewTitle == aux.previewItem.nativeTitle) {
-            aux.englishTitle ?: aux.romajiTitle ?: aux.previewItem.title
-        } else {
-            aux.previewItem.nativeTitle
-        }
+        // Protected (edited) entries show their stored title; see DetailDisplayTitle.
+        val (resolvedPreviewTitle, resolvedPreviewNative) = resolveDetailDisplayTitles(
+            aux.previewItem, aux.englishTitle, aux.romajiTitle, pref
+        )
         val displayPreviewItem = aux.previewItem.copy(title = resolvedPreviewTitle, nativeTitle = resolvedPreviewNative)
         val progressList = when {
             aux.previewItem.id > 0L && room.isPreview && room.currentId == aux.previewItem.id -> room.progressList
@@ -328,16 +322,10 @@ internal fun DetailViewModel.buildUiStateFlow(): StateFlow<DetailUiState> = comb
             val watchedSet = progressList.filter { it.isWatched }
                 .map { it.seasonNumber to it.episodeNumber }.toSet() + aux.siblingSeasonWatched
             val metaMap = progressList.associateBy { it.seasonNumber to it.episodeNumber }
-            val resolvedTitle = when (pref) {
-                PreferredTitleLanguage.ENGLISH -> aux.englishTitle ?: effectiveItem.title
-                PreferredTitleLanguage.ROMAJI -> aux.romajiTitle ?: effectiveItem.title
-                PreferredTitleLanguage.NATIVE -> effectiveItem.nativeTitle ?: aux.romajiTitle ?: effectiveItem.title
-            }
-            val resolvedNative = if (resolvedTitle == effectiveItem.nativeTitle) {
-                aux.englishTitle ?: aux.romajiTitle ?: effectiveItem.title
-            } else {
-                effectiveItem.nativeTitle
-            }
+            // Protected (edited) entries show their stored title; see DetailDisplayTitle.
+            val (resolvedTitle, resolvedNative) = resolveDetailDisplayTitles(
+                effectiveItem, aux.englishTitle, aux.romajiTitle, pref
+            )
             val displayItem = effectiveItem.copy(title = resolvedTitle, nativeTitle = resolvedNative)
             DetailUiState(
                 item = displayItem,

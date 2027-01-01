@@ -297,8 +297,12 @@ internal fun DetailViewModel.loadRecommendationsAndReviews(item: MediaItemEntity
                         aliasCandidate,
                         latest.title
                     )
+                    // Re-check protection on the fresh row: shouldUpdateLibraryTitle
+                    // was computed from the item captured when aux loading started,
+                    // which may predate a title edit that turned protection on.
                     val nextTitle = if (
                         shouldUpdateLibraryTitle &&
+                        !latest.isCustomEntry &&
                         resolvedEngForLibrary != null &&
                         !latest.title.equals(resolvedEngForLibrary, ignoreCase = true)
                     ) {

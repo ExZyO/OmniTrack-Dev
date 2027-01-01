@@ -136,20 +136,19 @@ internal suspend fun EnrichmentRepository.fetchAniListAdaptationBridgeImpl(
             "story" in r || "original" in r || "creator" in r || "author" in r
         }
         val combinedRelations = buildList {
-            if (matchedCover != null) {
-                add(
-                    AnimeRelationItem(
-                        id = matchedId,
-                        title = matchedTitle,
-                        relationType = "ADAPTATION",
-                        format = matchedFormat,
-                        coverUrl = matchedCover,
-                        bannerUrl = matchedBanner,
-                        year = matchedYear,
-                        mediaType = matchedType
-                    )
+            // Keep coverless adaptations too: rail falls back cover -> banner -> letter.
+            add(
+                AnimeRelationItem(
+                    id = matchedId,
+                    title = matchedTitle,
+                    relationType = "ADAPTATION",
+                    format = matchedFormat,
+                    coverUrl = matchedCover,
+                    bannerUrl = matchedBanner,
+                    year = matchedYear,
+                    mediaType = matchedType
                 )
-            }
+            )
             addAll(full.relations.filter { it.id != matchedId })
         }.distinctBy { it.id }
 

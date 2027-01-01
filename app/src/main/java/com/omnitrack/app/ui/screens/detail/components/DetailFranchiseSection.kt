@@ -17,7 +17,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,8 +106,6 @@ private fun RelationRailGroup(
     onRelationClick: (AnimeRelationItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -151,24 +153,7 @@ private fun RelationRailGroup(
                             .border(1.dp, GlassBorder, RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (!item.coverUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(ArtworkModelResolver.toCoilModel(item.coverUrl))
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = item.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.matchParentSize()
-                            )
-                        } else {
-                            Text(
-                                text = item.title.take(1).uppercase(),
-                                color = TextSecondary,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        RelationCover(item = item, modifier = Modifier.matchParentSize())
                     }
 
                     Text(
@@ -209,5 +194,62 @@ private fun RelationRailGroup(
                 }
             }
         }
+    }
+}
+
+/**
+ * Ordered cover candidates for a relation/adaptation card: grid-size cover,
+ * original cover (in case a thumbnail transform 404s), then banner the same
+ * way. Unusable values (blank, "NONE", dead local paths) are dropped so a
+ * broken library overlay can never blank out a working remote cover.
+ */
+internal fun relationCoverCandidates(coverUrl: String?, bannerUrl: String?): List<Any> {
+    val models = mutableListOf<Any>()
+    for (raw in listOf(coverUrl, bannerUrl)) {
+        val grid = ArtworkModelResolver.toCoilModel(raw, preferGridThumbnail = true)
+        val original = ArtworkModelResolver.toCoilModel(raw)
+        if (grid != null && models.none { it.toString() == grid.toString() }) models.add(grid)
+        if (original != null && models.none { it.toString() == original.toString() }) models.add(original)
+    }
+    return models
+}
+
+@Composable
+private fun RelationCover(item: AnimeRelationItem, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val candidates = remember(item.id, item.coverUrl, item.bannerUrl) {
+        relationCoverCandidates(item.coverUrl, item.bannerUrl)
+    }
+    var candidateIndex by remember(item.id, item.coverUrl, item.bannerUrl) { mutableIntStateOf(0) }
+    val model = candidates.getOrNull(candidateIndex)
+    if (model != null) {
+        val currentIdx = candidateIndex
+        val request = remember(context, model) {
+            ImageRequest.Builder(context)
+                .data(model)
+                .crossfade(true)
+                .build()
+        }
+        // Keyed so Coil cleanly restarts when advancing to the next candidate
+        // instead of holding a stale error state; the index guard stops a
+        // duplicate error callback from skipping a candidate.
+        key(model) {
+            AsyncImage(
+                model = request,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                // A failed load (404, hotlink block, dead CDN transform) advances
+                // to the next candidate instead of a silent empty box forever.
+                onError = { if (candidateIndex == currentIdx) candidateIndex = currentIdx + 1 },
+                modifier = modifier
+            )
+        }
+    } else {
+        Text(
+            text = item.title.take(1).uppercase(),
+            color = TextSecondary,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }

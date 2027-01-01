@@ -112,9 +112,12 @@ object ArtworkModelResolver {
         summary.customCoverPath?.takeIf { isUsableArtworkPath(it) }?.let { return it }
         if (summary.artworkRole == "BANNER_AS_COVER") {
             summary.customBannerPath?.takeIf { isUsableArtworkPath(it) }?.let { return it }
-            summary.bannerUrl?.takeIf { it.isNotBlank() }?.let { return it }
+            summary.bannerUrl?.takeIf { isUsableArtworkPath(it) }?.let { return it }
         }
-        return summary.coverUrl
+        // Never hand back a dead local path / "NONE" sentinel: callers overlay this
+        // over a working remote cover (e.g. Screen Adaptations) and the dead path
+        // then renders as a permanently blank box. Blank lets them keep their cover.
+        return summary.coverUrl.takeIf { isUsableArtworkPath(it) }.orEmpty()
     }
 
     /**

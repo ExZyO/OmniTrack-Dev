@@ -112,16 +112,10 @@ internal fun SiblingDetailPreview(
         !it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
     }
 
-    val resolvedTitle = when (pref) {
-        com.omnitrack.app.data.preferences.PreferredTitleLanguage.ENGLISH -> cachedAux?.englishTitle ?: item.title
-        com.omnitrack.app.data.preferences.PreferredTitleLanguage.ROMAJI -> cachedAux?.romajiTitle ?: item.title
-        com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE -> item.nativeTitle ?: cachedAux?.romajiTitle ?: item.title
-    }
-    val resolvedNative = if (resolvedTitle == item.nativeTitle) {
-        cachedAux?.englishTitle ?: cachedAux?.romajiTitle ?: item.title
-    } else {
-        item.nativeTitle
-    }
+    // Protected (edited) entries show their stored title; see DetailDisplayTitle.
+    val (resolvedTitle, resolvedNative) = resolveDetailDisplayTitles(
+        item, cachedAux?.englishTitle, cachedAux?.romajiTitle, pref
+    )
     val displayItem = remember(item, resolvedTitle, resolvedNative) {
         item.copy(title = resolvedTitle, nativeTitle = resolvedNative)
     }
