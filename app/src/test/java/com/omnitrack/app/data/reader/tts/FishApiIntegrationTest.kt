@@ -268,4 +268,24 @@ class FishApiIntegrationTest {
         assertTrue("middle segment collapsed: $offsets", offsets[2] - offsets[1] > sr.toLong())
         assertTrue(offsets[2] < sr * 9L)
     }
+
+    @Test
+    fun segmentOffsetsHandlesPauseSpanningBoundaryAndIgnoresTrailingSilence() {
+        val sr = 48_000
+        // 4s, equal weights => expected 2.0s, radius 0.9s => searchStart=1.1s, searchEnd=2.9s.
+        // Real 160ms pause starts at 1.02s (before searchStart) and ends at 1.18s (inside window);
+        // trailing silence 2.6s..4.0s must not be mistaken for a speech onset.
+        val samples = ShortArray(sr * 4) { i ->
+            val t = i.toFloat() / sr
+            when {
+                t < 1.02f -> 8_000
+                t < 1.18f -> 0
+                t < 2.60f -> 8_000
+                else -> 0
+            }
+        }
+        val offsets = FishApiProtocol.detectSegmentStartOffsets(samples, sr, 1, listOf(100, 100))
+        assertEquals(2, offsets.size)
+        assertTrue(kotlin.math.abs(offsets[1] - (sr * 118L / 100L)) <= sr / 50L)
+    }
 }

@@ -413,12 +413,15 @@ object FishApiProtocol {
             val wEnd = (searchEnd / windowFrames).toInt().coerceAtMost(windowCount - 1)
             while (w <= wEnd) {
                 if (peaks[w] < silenceThreshold) {
+                    var runStart = w
+                    while (runStart > 0 && peaks[runStart - 1] < silenceThreshold) runStart--
                     var runEnd = w
-                    while (runEnd + 1 <= wEnd && peaks[runEnd + 1] < silenceThreshold) runEnd++
-                    if (runEnd - w + 1 >= minPauseWindows) {
-                        val onset = minOf((runEnd + 1).toLong() * windowFrames, totalFrames)
+                    while (runEnd + 1 < windowCount && peaks[runEnd + 1] < silenceThreshold) runEnd++
+                    // Only snap to silence followed by real speech (never mid-pause or trailing end silence).
+                    if (runEnd + 1 < windowCount && runEnd - runStart + 1 >= minPauseWindows) {
+                        val onset = (runEnd + 1).toLong() * windowFrames
                         if (onset in searchStart..searchEnd) {
-                            val pauseFrames = (runEnd - w + 1).toLong() * windowFrames
+                            val pauseFrames = (runEnd - runStart + 1).toLong() * windowFrames
                             val score = kotlin.math.abs(onset - exp) -
                                 minOf(pauseFrames, sampleRate.toLong() * 3L / 5L) / 2L
                             if (score < bestScore) {

@@ -136,7 +136,10 @@ object FishApiClient {
         val audioBytes = readBoundedAudioBytes(context, audioUri)
         if (audioBytes.isEmpty()) throw FishApiException("Selected audio file is empty.")
         val fileName = queryDisplayName(context, audioUri) ?: "reference.wav"
-        val mime = context.contentResolver.getType(audioUri)?.toMediaTypeOrNull()
+        val resolvedType = context.contentResolver.getType(audioUri)?.trim()?.lowercase()
+        val mime = resolvedType
+            ?.takeIf { it.startsWith("audio/") || it == "application/ogg" }
+            ?.toMediaTypeOrNull()
             ?: mimeForFileName(fileName).toMediaType()
         val body = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
