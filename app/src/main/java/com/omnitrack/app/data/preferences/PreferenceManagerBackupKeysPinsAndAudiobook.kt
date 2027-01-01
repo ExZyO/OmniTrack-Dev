@@ -202,7 +202,7 @@ internal fun PreferenceManager.buildImportedBackupBookTitlesFlow(): Flow<Map<Str
     .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
     .map { prefs ->
         val raw = prefs[PreferencesKeys.IMPORTED_BACKUP_BOOK_TITLES_JSON]
-        val parsed = if (raw.isNullOrBlank()) emptyMap()
+        if (raw.isNullOrBlank()) emptyMap()
         else runCatching { prefJson.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
     }
 
@@ -254,7 +254,7 @@ internal fun PreferenceManager.buildPerEntryProgressUnitsFlow(): Flow<Map<Long, 
     .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
     .map { prefs ->
         val raw = prefs[PreferencesKeys.PER_ENTRY_PROGRESS_UNIT_JSON]
-        if (raw.isNullOrBlank()) emptyMap()
+        val parsed = if (raw.isNullOrBlank()) emptyMap()
         else runCatching {
             prefJson.decodeFromString<Map<String, String>>(raw)
                 .mapNotNull { (k, v) -> k.toLongOrNull()?.let { id -> id to v } }
