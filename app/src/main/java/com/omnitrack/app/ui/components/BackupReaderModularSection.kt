@@ -58,7 +58,7 @@ internal fun BackupReaderModularSection(
     isBusy: Boolean,
     onSetLocalStatus: (String?) -> Unit,
     onSetLocalError: (String?) -> Unit,
-    onRefreshReaderCounts: () -> Unit
+    onRefreshReaderCounts: suspend () -> Unit
 ) {
     var pendingExportText by remember { mutableStateOf<String?>(null) }
     var pendingExportLabel by remember { mutableStateOf("") }
