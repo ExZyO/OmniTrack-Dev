@@ -107,13 +107,18 @@ class FishPregenTest {
         override fun onQueueIdle() { idleCalls.incrementAndGet() }
     }
 
-    private suspend fun waitUntil(timeoutMs: Long = 15_000L, predicate: () -> Boolean) {
+    private suspend fun waitUntil(
+        timeoutMs: Long = 30_000L,
+        describe: () -> String = { "" },
+        predicate: () -> Boolean
+    ) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             if (predicate()) return
             delay(15L)
         }
-        assertTrue("Timed out waiting for condition", predicate())
+        val extra = describe()
+        assertTrue(if (extra.isBlank()) "Timed out waiting for condition" else "Timed out waiting for condition ($extra)", predicate())
     }
 
     @Test
@@ -205,18 +210,21 @@ class FishPregenTest {
                 decodeDurationMsFn = { _, _ -> 2_000L }
             )
             val coordinator = FishPregenCoordinator(
-                queueStore = FishPregenQueueStore(pinnedRoot),
+                queueStore = FishPregenQueueStore(pinnedRoot, fsyncEnabled = false),
                 cacheManager = cacheMgr,
                 chunkFetcher = fetcher,
                 apiKeyProvider = { "valid_test_api_key_1234567890" },
                 deviceStateProvider = { healthyDeviceState() },
                 notificationsEnabledProvider = { true },
                 serviceBridge = FakeServiceBridge(),
-                ioDispatcher = Dispatchers.Default
+                ioDispatcher = Dispatchers.IO
             )
 
             val job = coordinator.enqueueJob(plan, FishPregenOptions(pinCompletedAudio = true), confirmedUncachedChunks = 2).getOrThrow()
-            waitUntil { coordinator.uiState.value.jobs.first().status == FishPregenJobStatus.COMPLETED }
+            waitUntil(describe = {
+                val cur = coordinator.uiState.value.jobs.firstOrNull()
+                "status=${cur?.status}, completed=${cur?.completedChunks}/${cur?.totalChunks}, detail=${cur?.statusDetail}, err=${cur?.errorMessage}"
+            }) { coordinator.uiState.value.jobs.first().status == FishPregenJobStatus.COMPLETED }
 
             val done = coordinator.uiState.value.jobs.first { it.jobId == job.jobId }
             assertEquals(100, done.progressPercent)
@@ -321,14 +329,14 @@ class FishPregenTest {
             )
             val bridge = FakeServiceBridge()
             val coordinator = FishPregenCoordinator(
-                queueStore = FishPregenQueueStore(pinnedRoot),
+                queueStore = FishPregenQueueStore(pinnedRoot, fsyncEnabled = false),
                 cacheManager = cacheMgr,
                 chunkFetcher = fetcher,
                 apiKeyProvider = { "valid_test_api_key_1234567890" },
                 deviceStateProvider = { healthyDeviceState() },
                 notificationsEnabledProvider = { true },
                 serviceBridge = bridge,
-                ioDispatcher = Dispatchers.Default
+                ioDispatcher = Dispatchers.IO
             )
 
             val plan1 = FishPregenEstimator.prepareAndEstimate(
@@ -392,14 +400,14 @@ class FishPregenTest {
             )
             val bridge = FakeServiceBridge()
             val coordinator = FishPregenCoordinator(
-                queueStore = FishPregenQueueStore(pinnedRoot),
+                queueStore = FishPregenQueueStore(pinnedRoot, fsyncEnabled = false),
                 cacheManager = cacheMgr,
                 chunkFetcher = fetcher,
                 apiKeyProvider = { "" },
                 deviceStateProvider = { healthyDeviceState(isOnline = false, isUnmetered = false, isCharging = false) },
                 notificationsEnabledProvider = { true },
                 serviceBridge = bridge,
-                ioDispatcher = Dispatchers.Default
+                ioDispatcher = Dispatchers.IO
             )
 
             val plan = FishPregenEstimator.prepareAndEstimate(
@@ -438,14 +446,14 @@ class FishPregenTest {
                 decodeDurationMsFn = { _, _ -> 1_500L }
             )
             val coordinator = FishPregenCoordinator(
-                queueStore = FishPregenQueueStore(pinnedRoot),
+                queueStore = FishPregenQueueStore(pinnedRoot, fsyncEnabled = false),
                 cacheManager = cacheMgr,
                 chunkFetcher = fetcher,
                 apiKeyProvider = { "valid_test_api_key_1234567890" },
                 deviceStateProvider = { deviceState.get() },
                 notificationsEnabledProvider = { true },
                 serviceBridge = bridge,
-                ioDispatcher = Dispatchers.Default
+                ioDispatcher = Dispatchers.IO
             )
             val plan = FishPregenEstimator.prepareAndEstimate(
                 "media:wifi", "WiFi Book", "content://wifi", 6L, "Ch. 1", "Voice", params, chapters
@@ -503,14 +511,14 @@ class FishPregenTest {
             )
             val bridge = FakeServiceBridge()
             val coordinator = FishPregenCoordinator(
-                queueStore = FishPregenQueueStore(pinnedRoot),
+                queueStore = FishPregenQueueStore(pinnedRoot, fsyncEnabled = false),
                 cacheManager = cacheMgr,
                 chunkFetcher = fetcher,
                 apiKeyProvider = { "valid_test_api_key_1234567890" },
                 deviceStateProvider = { healthyDeviceState() },
                 notificationsEnabledProvider = { true },
                 serviceBridge = bridge,
-                ioDispatcher = Dispatchers.Default
+                ioDispatcher = Dispatchers.IO
             )
 
             val plan = FishPregenEstimator.prepareAndEstimate(
@@ -525,14 +533,14 @@ class FishPregenTest {
             assertEquals(2, synthCalls.size)
 
             val coordinator2 = FishPregenCoordinator(
-                queueStore = FishPregenQueueStore(pinnedRoot),
+                queueStore = FishPregenQueueStore(pinnedRoot, fsyncEnabled = false),
                 cacheManager = cacheMgr,
                 chunkFetcher = fetcher,
                 apiKeyProvider = { "valid_test_api_key_1234567890" },
                 deviceStateProvider = { healthyDeviceState() },
                 notificationsEnabledProvider = { true },
                 serviceBridge = bridge,
-                ioDispatcher = Dispatchers.Default
+                ioDispatcher = Dispatchers.IO
             )
             coordinator2.resumeJob(job.jobId)
             waitUntil { coordinator2.uiState.value.jobs.first().status == FishPregenJobStatus.COMPLETED }

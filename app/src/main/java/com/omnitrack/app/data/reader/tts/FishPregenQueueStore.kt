@@ -23,7 +23,8 @@ import kotlinx.serialization.json.Json
  * - Rolls back in-memory state if disk persistence fails.
  */
 internal class FishPregenQueueStore(
-    private val baseDir: File
+    private val baseDir: File,
+    private val fsyncEnabled: Boolean = true
 ) {
     private val lock = Any()
 
@@ -265,7 +266,7 @@ internal class FishPregenQueueStore(
             FileOutputStream(tmp).use { fos ->
                 fos.write(bytes)
                 fos.flush()
-                runCatching { fos.fd.sync() }
+                if (fsyncEnabled) runCatching { fos.fd.sync() }
             }
             val srcPath = tmp.toPath()
             val dstPath = dst.toPath()
