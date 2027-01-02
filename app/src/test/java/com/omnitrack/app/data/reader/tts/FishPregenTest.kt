@@ -634,3 +634,4 @@ class FishPregenTest {
             pinnedRoot.deleteRecursively()
         }
     }
+}
