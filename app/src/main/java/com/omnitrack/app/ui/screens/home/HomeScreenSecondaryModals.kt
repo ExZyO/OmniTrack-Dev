@@ -410,6 +410,14 @@ internal fun HomeScreenSecondaryModalsHost(
         )
     }
 
+    modalState.ttsQueuePreselectedMediaIds?.let { preIds ->
+        com.omnitrack.app.ui.screens.reader.VmTtsMultiBookEnqueueDialog(
+            preselectedMediaIds = preIds,
+            onDismiss = { modalState.ttsQueuePreselectedMediaIds = null },
+            onSubmitted = { modalState.ttsQueuePreselectedMediaIds = null }
+        )
+    }
+
     modalState.pendingOrganizeAdded?.let { (addedMediaId, addedTitle, isFromQueue) ->
         val showCats = if (isFromQueue) promptCategoriesInQueue else promptCategoriesOnAdd
         val showGrps = if (isFromQueue) promptGroupInQueue else promptGroupOnAdd

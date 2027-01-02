@@ -6,6 +6,7 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -196,10 +197,16 @@ fun FishPregenEnqueueDialog(
         )
     }
 
+    var lastPlanSignature by remember { mutableStateOf("") }
     LaunchedEffect(selectedEngine, selectedIndices, params, modalParams, replaceRules, ttsFilters, liveSettings.ttsDivideBy, useVmWorker) {
-        isEstimating = true
-        preparedPlan = null
-        preparedModalPlan = null
+        val sig = "$selectedEngine|${selectedIndices.hashCode()}|$params|$modalParams|${liveSettings.ttsDivideBy}"
+        val targetOnlyChanged = sig == lastPlanSignature && (preparedPlan != null || preparedModalPlan != null)
+        lastPlanSignature = sig
+        if (!targetOnlyChanged) {
+            isEstimating = true
+            preparedPlan = null
+            preparedModalPlan = null
+        }
         configError = null
         if (selectedIndices.isEmpty()) {
             configError = "No chapters available to pre-generate."
@@ -566,6 +573,7 @@ fun FishPregenEnqueueDialog(
                 }
 
                 item(key = "estimate_section") {
+                    Column(modifier = Modifier.fillMaxWidth().animateContentSize()) {
                     SectionLabel("ESTIMATE & CONFIRMATION")
                     if (isEstimating) {
                         Row(
@@ -639,38 +647,47 @@ fun FishPregenEnqueueDialog(
                         }
                     }
                     HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+                    }
                 }
 
                 item(key = "options_section") {
-                    SectionLabel("BACKGROUND OPTIONS")
+                    Column(modifier = Modifier.fillMaxWidth().animateContentSize()) {
+                    SectionLabel(if (useVmWorker) "REMOTE VM OPTIONS" else "BACKGROUND OPTIONS")
                     OptionToggleRow(
                         title = "Pin completed audio",
                         subtitle = "Stores finished chunks in protected storage so clearing cache or LRU limits won't erase them",
                         checked = options.pinCompletedAudio,
                         onCheckedChange = { options = options.copy(pinCompletedAudio = it) }
                     )
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                    OptionToggleRow(
-                        title = "Wi-Fi only",
-                        subtitle = "Pauses automatically on metered mobile data and resumes on Wi-Fi",
-                        checked = options.wifiOnly,
-                        onCheckedChange = { options = options.copy(wifiOnly = it) }
-                    )
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                    OptionToggleRow(
-                        title = "Charging only",
-                        subtitle = "Runs only while plugged in; pauses automatically when unplugged",
-                        checked = options.chargingOnly,
-                        onCheckedChange = { options = options.copy(chargingOnly = it) }
-                    )
+                    if (!useVmWorker) {
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        OptionToggleRow(
+                            title = "Wi-Fi only",
+                            subtitle = "Pauses automatically on metered mobile data and resumes on Wi-Fi",
+                            checked = options.wifiOnly,
+                            onCheckedChange = { options = options.copy(wifiOnly = it) }
+                        )
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        OptionToggleRow(
+                            title = "Charging only",
+                            subtitle = "Runs only while plugged in; pauses automatically when unplugged",
+                            checked = options.chargingOnly,
+                            onCheckedChange = { options = options.copy(chargingOnly = it) }
+                        )
+                    }
                     HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                     Text(
-                        text = "Runs in a background foreground service so leaving the reader or turning the screen off won't stop generation. Live playback always takes priority and shares cached chunks.",
+                        text = if (useVmWorker) {
+                            "Generates off-phone on your Remote VM worker while the app is closed or locked, then imports into this phone's audio cache according to your VM download policy."
+                        } else {
+                            "Runs in a background foreground service so leaving the reader or turning the screen off won't stop generation. Live playback always takes priority and shares cached chunks."
+                        },
                         color = Color.White.copy(alpha = 0.54f),
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                     )
+                    }
                 }
             }
 
@@ -720,41 +737,23 @@ fun FishPregenEnqueueDialog(
     if (showVmSettings) {
         VmTtsSettingsDialog(
             onDismiss = { showVmSettings = false },
-            onSaved = {
-                scope.launch {
-                    vmConfig = vmStore.loadAsync()
-                    if (vmConfig.isConfigured) useVmWorker = true
-                }
-            }
+            onSaved = { scope.launch { vmConfig = vmStore.loadAsync(); if (vmConfig.isConfigured) useVmWorker = true } }
         )
     }
 
     if (showTocRangePicker) {
         TtsTocChapterPickerDialog(
-            bookTitle = bookTitle,
-            chapters = chapters,
-            currentChapterIndex = safeCurrentIdx,
-            initialSelectedIndices = selectedIndices.toSet(),
-            onDismiss = { showTocRangePicker = false },
-            onConfirm = { picked ->
-                customTocIndices = picked
-                selectedScope = FishPregenScope.CHAPTER_RANGE
-                showTocRangePicker = false
-            }
+            bookTitle = bookTitle, chapters = chapters, currentChapterIndex = safeCurrentIdx,
+            initialSelectedIndices = selectedIndices.toSet(), onDismiss = { showTocRangePicker = false },
+            onConfirm = { picked -> customTocIndices = picked; selectedScope = FishPregenScope.CHAPTER_RANGE; showTocRangePicker = false }
         )
     }
 
     if (showVoicesAndEngine) {
-        ReaderTtsVoicePickerScreen(
-            coverModel = null,
-            settings = liveSettings,
-            onUpdateSettings = { next ->
-                scope.launch { app.preferenceManager.setReaderThemeSettings(next) }
-            },
-            onPreviewVoice = {},
-            onStopPreview = {},
-            onOpenSystemTtsSettings = { openAndroidTtsSettings(context) },
-            onDismiss = { showVoicesAndEngine = false }
+        ReaderTtsVoicePickerDialog(
+            coverModel = null, settings = liveSettings,
+            onUpdateSettings = { next -> scope.launch { app.preferenceManager.setReaderThemeSettings(next) } },
+            onOpenSystemTtsSettings = { openAndroidTtsSettings(context) }, onDismiss = { showVoicesAndEngine = false }
         )
     }
 
@@ -769,26 +768,18 @@ fun FishPregenEnqueueDialog(
             text = {
                 Text(
                     text = "You selected paid model ${est?.modelLabel ?: ""} across ${est?.chapterCount ?: 0} chapters (${est?.formattedCostSummary() ?: ""}). Switch to S3 Pro Free for \$0.00, or confirm to spend from your Fish Audio balance.",
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
+                    fontSize = 13.sp, lineHeight = 18.sp
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     showPaidLargeConfirm = false
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        !FishPregenBatteryHelper.areNotificationsAllowed(context)
-                    ) {
-                        pendingEnqueueAfterNotifPerm = true
-                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        submitEnqueue()
-                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !FishPregenBatteryHelper.areNotificationsAllowed(context)) {
+                        pendingEnqueueAfterNotifPerm = true; notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else submitEnqueue()
                 }) { Text("Confirm Paid Spend", color = palette.danger, fontWeight = FontWeight.Bold) }
             },
-            dismissButton = {
-                TextButton(onClick = { showPaidLargeConfirm = false }) { Text("Cancel", color = palette.textSecondary) }
-            }
+            dismissButton = { TextButton(onClick = { showPaidLargeConfirm = false }) { Text("Cancel", color = palette.textSecondary) } }
         )
     }
 }

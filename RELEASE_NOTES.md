@@ -4,6 +4,16 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Crash Fix, Library EPUB TTS Queueing, Discover AI Tap Fix & Reader/TTS Polish:**
+  - **Fixed Voices & Engine Crash & Opening in Queue Books / Pre-generate:** Tapping the model/voice name or top-right settings button in **Queue Books** no longer crashes, and **All Voice & Engine Settings** inside **Pre-generate Audio** now opens cleanly on top.
+  - **Android Back in Read Aloud Engine Picker:** Pressing Back after selecting an engine (such as Edge-TTS) now steps back one layer to the engine list instead of closing the entire Read Aloud popup.
+  - **TTS Cache Right in the Reader Bottom Bar:** Placed **TTS Cache** directly in the default and Audio Focus reader bottom bars (moving Art to the 3-dot menu).
+  - **Queue TTS Audio Directly from Your Library:** Select one or more books/EPUBs in Library multi-select and tap **More → Queue TTS Audio** to open **Queue Books** with those exact books pre-selected at the top so you can pick whole books, chapter counts, or TOC ranges right from the Library.
+  - **Queue Books & TOC Polish:** Pinned **Batch Estimate** directly above the bottom Confirm bar so tapping **Check Estimate** shows results immediately; made **+20 Ch.** in the TOC picker add 20 more chapters on every tap; fixed the scope cycle button so it keeps cycling cleanly on every tap; removed the duplicate Refresh button next to Queue Books (top-right Refresh now syncs both phone cache and Remote VM); gave long chapter ranges 2 full lines so they stop truncating; and renamed **Priority +** to **Run Next** with confirmation feedback.
+  - **Smoother Pre-generate Target Switching:** Switching between **This Phone** and **Remote VM Worker** now animates smoothly without wiping the estimate card or jumping the scroll position.
+  - **Easier Discover AI Button Tap:** Separated the **AI** toggle button from the model dropdown pill so tapping **AI** cleanly turns AI Search on or off without accidentally opening the model menu.
+  - **Cleaner Icons:** Replaced the sparkle icons on **Welcome Guide & Tutorial** (Settings) and **Cinematic** (Reader Menu) with clean guide and backdrop icons.
+
 - **Single Unified Voices & Engine Screen, Cleaner Read Aloud Navigation & Consistent Naming:**
   - Removed the duplicate Fish API, Modal, Edge-TTS, and System TTS voice controls from **Built-in Reader Settings (Beta)** and replaced them with a single clean **Voices & Engine** row that opens the exact same tabbed **Voices & Engine** screen used by Read Aloud. Both entry points now stay 100% in sync.
   - Fixed Android Back from **Voices & Engine** so it steps back one menu level to **Read Aloud Options** instead of dropping all the way back to the book page.
@@ -642,6 +652,11 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Follow-up Crash, Back-Stack, Queue Books, Library TTS Entry & Discover AI Tap Fixes (`ReaderTtsScreens`, `VmTtsMultiBookEnqueueSheet`, `FishPregenEnqueueSheet`, `ReaderTtsEngineVoiceChooser`, `TtsTocChapterPickerDialog`, `ReaderTtsCacheManagerScreen`, `VmTtsQueueSection`, `ReaderMenuLayoutConfig`, `ReaderMenuEditorSheet`, `SettingsView`, `DiscoverSearchHeader`, `MultiSelectBatchBar`, `HomeScreen`, `HomeScreenSecondaryModals`):**
+  - Added fullscreen `ReaderTtsVoicePickerDialog` wrapper so `Voices & Engine` never measures inside a parent `LazyColumn` (`IllegalStateException` infinite-height crash) or renders behind `FishPregenEnqueueSheet`'s `Dialog`.
+  - Fixed `ReaderTtsEngineVoiceChooserDialog` `onDismissRequest` to step back from voice selection (`pendingEngine != null`) to engine selection before closing.
+  - Moved `TTS_CACHE` into `ReaderMenuLayoutConfig.DEFAULT_BOTTOM_SLOTS` and `AUDIO_FOCUS.bottomGridSlots`, replaced `AutoAwesome` on `SettingsView` Welcome Guide (`Icons.Default.Explore`) and `ReaderMenuAction.CINEMATIC` (`Icons.Filled.Wallpaper`), unified `ReaderTtsCacheManagerScreen` top-bar Refresh with `VmTtsQueueSection(refreshTrigger)`, pinned `MultiBookBatchEstimateBlock` above the bottom bar, made `TtsTocSelectionHelpers.extendNextChapters` progressive (+20 per tap), preserved estimate state + `animateContentSize` across `This Phone` <-> `Remote VM Worker`, split Discover `AI` toggle from the model picker chip, and wired Library multi-select `onQueueTtsAudio` -> `VmTtsMultiBookEnqueueDialog(preselectedMediaIds)`.
 
 - **VM Audio Bug-Fix Wave, Unified Voices & Engine, Live FGS Notification, TOC Multi-Range Picker & Fast AI Search (`vm-tts-worker/`, `TtsMenuTheme`, `ReaderTtsFishApiSections`, `ReaderTtsRegenerateSection`, `TtsTocChapterPickerDialog`, `VmTtsMultiBookRows`, `ReaderTtsPlaybackService`, `AiQueryEngine`, `TtsBugFixWaveTest`):**
   - **VM Worker (`storage.py`, `runner.py`, `providers.py`, `server.py`, `test_worker.py`):** Fixed `PAUSING` deadlock (`pause_job` transitions straight to `PAUSED` when `RUNNING` chunk count is 0, `reconcile_stalled_pausing_jobs`, and `runningChunks` summary telemetry); replaced serial runner loop with independent `_run_fish_loop` (honoring `fish_concurrency` 1..4 with shared 429 cooldown + adaptive throttle + single-flight dedup) and `_run_modal_loop` (warm-GPU same-job sprinting, strict priority tier ordering); reused persistent `aiohttp.ClientSession`; verified 8/8 `pytest` passing.

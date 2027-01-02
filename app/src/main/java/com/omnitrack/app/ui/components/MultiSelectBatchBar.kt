@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material.icons.filled.SelectAll
@@ -194,6 +195,7 @@ fun MultiSelectBottomActionDock(
     onOpenDetails: (() -> Unit)? = null,
     onCustomizeArtwork: (() -> Unit)? = null,
     onUnlinkOnlineMetadata: (() -> Unit)? = null,
+    onQueueTtsAudio: (() -> Unit)? = null,
     isSelectionPinned: Boolean = false,
     onTogglePin: (() -> Unit)? = null,
     singleMediaType: MediaType? = null,
@@ -528,30 +530,24 @@ fun MultiSelectBottomActionDock(
                     }
                 )
 
+                if (onQueueTtsAudio != null) {
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                    SheetActionRow(Icons.Default.RecordVoiceOver, "Queue TTS Audio", AccentGold) {
+                        showMoreSheet = false; onQueueTtsAudio()
+                    }
+                }
                 if (onSyncTrackers != null) {
                     HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-                    SheetActionRow(
-                        icon = Icons.Default.Sync,
-                        label = "Sync to Trackers",
-                        tint = AccentGold,
-                        onClick = {
-                            showMoreSheet = false
-                            onSyncTrackers()
-                        }
-                    )
+                    SheetActionRow(Icons.Default.Sync, "Sync to Trackers", AccentGold) {
+                        showMoreSheet = false; onSyncTrackers()
+                    }
                 }
 
                 if (onOpenCategories != null && onHideFromHistory != null) {
                     HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-                    SheetActionRow(
-                        icon = Icons.Default.VisibilityOff,
-                        label = "Hide from History",
-                        tint = AccentGold,
-                        onClick = {
-                            showMoreSheet = false
-                            onHideFromHistory()
-                        }
-                    )
+                    SheetActionRow(Icons.Default.VisibilityOff, "Hide from History", AccentGold) {
+                        showMoreSheet = false; onHideFromHistory()
+                    }
                 }
 
                 if (onUnlinkOnlineMetadata != null) {

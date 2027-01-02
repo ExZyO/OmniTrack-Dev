@@ -98,6 +98,24 @@ object TtsTocSelectionHelpers {
         return selected + (lo..hi)
     }
 
+    /**
+     * Progressively selects the next [step] chapters:
+     * - If nothing is selected yet (or only a single chapter before [currentIndex]), selects [currentIndex]..+step-1.
+     * - On repeated taps, extends by another [step] chapters past the highest currently selected chapter.
+     */
+    fun extendNextChapters(selected: Set<Int>, currentIndex: Int, maxIndex: Int, step: Int = 20): Set<Int> {
+        if (maxIndex < 0 || step <= 0) return selected
+        val safeCur = currentIndex.coerceIn(0, maxIndex)
+        if (selected.isEmpty()) {
+            val end = (safeCur + step - 1).coerceAtMost(maxIndex)
+            return (safeCur..end).toSet()
+        }
+        val highest = selected.maxOrNull() ?: safeCur
+        val start = if (highest < safeCur) safeCur else (highest + 1).coerceAtMost(maxIndex)
+        val end = (start + step - 1).coerceAtMost(maxIndex)
+        return selected + (start..end)
+    }
+
     private fun compactTitle(title: String, maxLen: Int): String =
         if (title.length <= maxLen) title else title.take(maxLen - 1).trimEnd() + "\u2026"
 }
@@ -249,9 +267,8 @@ fun TtsTocChapterPickerDialog(
                 }) { Text("Current", color = palette.accent, fontSize = 12.sp, maxLines = 1, softWrap = false) }
                 TextButton(onClick = {
                     rangeAnchor = null
-                    val end = (safeCur + 19).coerceAtMost(maxIdx)
-                    selected = (safeCur..end).toSet()
-                }) { Text("Next 20", color = palette.accent, fontSize = 12.sp, maxLines = 1, softWrap = false) }
+                    selected = TtsTocSelectionHelpers.extendNextChapters(selected, safeCur, maxIdx, step = 20)
+                }) { Text("+20 Ch.", color = palette.accent, fontSize = 12.sp, maxLines = 1, softWrap = false) }
                 TextButton(onClick = {
                     rangeAnchor = null
                     selected = chapters.map { it.chapterIndex }.toSet()

@@ -344,7 +344,7 @@ fun SettingsView(
             }
         ),
         SettingRowEntry(
-            icon = Icons.Default.AutoAwesome,
+            icon = Icons.Default.Explore,
             title = "Welcome Guide & Tutorial",
             keywords = "welcome onboarding tutorial guide setup getting started help",
             onClick = onOpenOnboarding

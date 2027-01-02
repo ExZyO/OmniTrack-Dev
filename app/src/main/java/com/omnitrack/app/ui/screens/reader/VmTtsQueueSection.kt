@@ -78,6 +78,7 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VmTtsQueueSection(
+    refreshTrigger: Int = 0,
     onJobImportedRefreshCache: () -> Unit
 ) {
     val context = LocalContext.current
@@ -241,6 +242,11 @@ fun VmTtsQueueSection(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Sync whenever the parent TTS Audio Cache top-right Refresh button is tapped (single unified Refresh!)
+    LaunchedEffect(refreshTrigger) {
+        if (refreshTrigger > 0) refreshVmState()
+    }
+
     // Gentle foreground polling while TTS Audio Cache is open — recovers automatically after transient drops
     LaunchedEffect(cfgLoaded, localCfg.isConfigured, localCfg.autoPollWhileOpen) {
         if (!cfgLoaded) {
@@ -317,14 +323,14 @@ fun VmTtsQueueSection(
             }
         }
 
-        // Row 2: Dedicated non-cramped action bar (only when configured) — never wraps vertically
+        // Row 2: Dedicated non-cramped action bar (only when configured; top-right Refresh syncs both cache & VM)
         if (localCfg.isConfigured) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 TextButton(onClick = {
                     focusManager.clearFocus(force = true)
@@ -346,20 +352,12 @@ fun VmTtsQueueSection(
                         softWrap = false
                     )
                 }
-                TextButton(enabled = !isRefreshing, onClick = { refreshVmState() }) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = null,
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
+                if (isRefreshing) {
                     Text(
-                        text = if (isRefreshing) "Syncing…" else "Refresh",
-                        color = palette.textPrimary,
-                        fontSize = 12.5.sp,
-                        maxLines = 1,
-                        softWrap = false
+                        text = "Syncing VM…",
+                        color = palette.textMuted,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(end = 8.dp)
                     )
                 }
             }
@@ -440,6 +438,8 @@ fun VmTtsQueueSection(
                         onPriority = { dir ->
                             scope.launch {
                                 runCatching { client.changeJobPriority(localCfg.baseUrl, localCfg.bearerToken, job.jobId, dir) }
+                                    .onSuccess { Toast.makeText(context, "Moved \"${job.bookTitle}\" higher in VM queue", Toast.LENGTH_SHORT).show() }
+                                    .onFailure { Toast.makeText(context, it.message ?: "Priority update failed", Toast.LENGTH_SHORT).show() }
                                 refreshVmState()
                             }
                         },
@@ -550,12 +550,22 @@ private fun VmBookJobRow(
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = "$engLabel · ${job.voiceDisplay} · ${job.scopeLabel}",
+            text = "$engLabel · ${job.voiceDisplay}",
             color = palette.textSecondary,
             fontSize = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        if (job.scopeLabel.isNotBlank()) {
+            Text(
+                text = job.scopeLabel,
+                color = palette.textSecondary,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         if (chapterLine != null) {
             Text(
                 text = "Current: $chapterLine",
@@ -609,7 +619,7 @@ private fun VmBookJobRow(
             }
             if (job.status == "QUEUED") {
                 TextButton(onClick = { onPriority("UP") }) {
-                    Text("Priority +", color = palette.textSecondary, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    Text("Run Next", color = palette.textSecondary, fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
             }
             if ((job.status == "DOWNLOAD_READY" || job.downloadState == "READY" || job.completedChunks > job.importedChunks) && !isDownloadingThis) {

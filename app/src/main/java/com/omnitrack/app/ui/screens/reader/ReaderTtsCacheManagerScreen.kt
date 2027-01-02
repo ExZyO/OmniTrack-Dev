@@ -137,6 +137,7 @@ fun ReaderTtsCacheManagerDialog(
     var includePinnedOnBulkClear by remember { mutableStateOf(false) }
     val expandedBooks = remember { mutableStateMapOf<String, Boolean>() }
     var reloadGeneration by remember { mutableIntStateOf(0) }
+    var vmRefreshTrigger by remember { mutableIntStateOf(0) }
 
     fun reloadCache(
         provider: TtsCacheProvider? = filterProvider,
@@ -227,9 +228,12 @@ fun ReaderTtsCacheManagerDialog(
                 }
                 IconButton(
                     enabled = !isLoading && !isMutating,
-                    onClick = { reloadCache(silent = true) }
+                    onClick = {
+                        vmRefreshTrigger++
+                        reloadCache(silent = true)
+                    }
                 ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh cache", tint = palette.textPrimary)
+                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh cache & VM queue", tint = palette.textPrimary)
                 }
             }
             HorizontalDivider(color = palette.dividerStrong)
@@ -245,7 +249,10 @@ fun ReaderTtsCacheManagerDialog(
 
                 // Remote VM background audio worker queue, storage & multi-book submission
                 item(key = "vm_tts_queue_section") {
-                    VmTtsQueueSection(onJobImportedRefreshCache = { reloadCache(silent = true) })
+                    VmTtsQueueSection(
+                        refreshTrigger = vmRefreshTrigger,
+                        onJobImportedRefreshCache = { reloadCache(silent = true) }
+                    )
                 }
 
                 // Storage overview section (flat borderless rows)

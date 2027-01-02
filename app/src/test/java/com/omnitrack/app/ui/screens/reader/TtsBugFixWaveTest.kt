@@ -47,6 +47,16 @@ class TtsBugFixWaveTest {
     }
 
     @Test
+    fun tocNext20Helper_extendsProgressivelyOnRepeatedTaps() {
+        val tap1 = TtsTocSelectionHelpers.extendNextChapters(emptySet(), currentIndex = 5, maxIndex = 50, step = 20)
+        assertEquals((5..24).toSet(), tap1)
+        val tap2 = TtsTocSelectionHelpers.extendNextChapters(tap1, currentIndex = 5, maxIndex = 50, step = 20)
+        assertEquals((5..44).toSet(), tap2)
+        val tap3 = TtsTocSelectionHelpers.extendNextChapters(tap2, currentIndex = 5, maxIndex = 50, step = 20)
+        assertEquals((5..50).toSet(), tap3)
+    }
+
+    @Test
     fun highlightTransparencyMemory_preservesUserSelectedTransparencyAcrossOpens() {
         // Untouched slot defaults to 0% before any user pick, then preserves user's last pick
         val untouched = PRESET_HIGHLIGHT_COLORS.first()

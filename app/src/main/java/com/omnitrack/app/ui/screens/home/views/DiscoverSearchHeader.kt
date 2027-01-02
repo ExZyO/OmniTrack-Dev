@@ -265,35 +265,56 @@ internal fun DiscoverSearchHeaderAndFilters(
                         .replace("-preview", "")
                         .replace("flash-lite", "FL")
                         .replace("flash", "F")
-                        .take(12)
+                        .take(10)
                 }
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (useAiSearch) AccentGold.copy(alpha = 0.22f) else AccentGold.copy(alpha = 0.08f))
-                        .combinedClickable(
-                            onClick = { onToggleAiSearch(!useAiSearch) },
-                            onLongClick = onOpenModelPicker
-                        )
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = if (useAiSearch) "AI \u00B7 $shortModelLabel" else "AI",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (useAiSearch) AccentGold else AccentGold.copy(alpha = 0.85f)
-                    )
-                    Icon(
-                        imageVector = Icons.Default.ExpandMore,
-                        contentDescription = "Select AI Model",
-                        tint = if (useAiSearch) AccentGold else AccentGold.copy(alpha = 0.85f),
+                    // Dedicated roomy tap target for toggling AI Search (never opens menu on tap)
+                    Row(
                         modifier = Modifier
-                            .size(14.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onOpenModelPicker)
-                    )
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (useAiSearch) AccentGold.copy(alpha = 0.24f) else AccentGold.copy(alpha = 0.10f))
+                            .combinedClickable(
+                                onClick = { onToggleAiSearch(!useAiSearch) },
+                                onLongClick = onOpenModelPicker
+                            )
+                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "AI",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (useAiSearch) AccentGold else AccentGold.copy(alpha = 0.88f)
+                        )
+                    }
+                    // Separate model-picker pill shown only when AI Search is active so taps never collide
+                    if (useAiSearch) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(AccentGold.copy(alpha = 0.14f))
+                                .clickable(onClick = onOpenModelPicker)
+                                .padding(horizontal = 7.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = shortModelLabel,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AccentGold
+                            )
+                            Icon(
+                                imageVector = Icons.Default.ExpandMore,
+                                contentDescription = "Select AI Model",
+                                tint = AccentGold,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
                 }
             }
 

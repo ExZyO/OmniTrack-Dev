@@ -173,6 +173,7 @@ internal class HomeScreenUiModalState(private val viewModel: HomeViewModel) {
     var showLibraryPosterStyleSheet by mutableStateOf(false)
     var showMultiSelectCategoriesSheet by mutableStateOf(false)
     var showBatchGroupSheet by mutableStateOf(false)
+    var ttsQueuePreselectedMediaIds by mutableStateOf<Set<Long>?>(null)
     var pendingOrganizeAdded by mutableStateOf<Triple<Long, String, Boolean>?>(null)
     var showCustomEntrySheet by mutableStateOf(false)
     var customEntryInitTitle by mutableStateOf("")
@@ -1020,17 +1021,13 @@ fun HomeScreen(
                     val ids = modalState.selectedLibraryIds
                     viewModel.batchMarkCompleted(ids)
                     Toast.makeText(context, "Marked ${ids.size} items completed", Toast.LENGTH_SHORT).show()
-                    modalState.isLibraryMultiSelect = false
-                    modalState.selectedLibraryIds = emptySet()
-                    modalState.selectedGroupIds = emptySet()
+                    modalState.isLibraryMultiSelect = false; modalState.selectedLibraryIds = emptySet(); modalState.selectedGroupIds = emptySet()
                 },
                 onMarkUnread = {
                     val ids = modalState.selectedLibraryIds
                     viewModel.batchMarkUnread(ids)
                     Toast.makeText(context, "Reset ${ids.size} items to unread (0)", Toast.LENGTH_SHORT).show()
-                    modalState.isLibraryMultiSelect = false
-                    modalState.selectedLibraryIds = emptySet()
-                    modalState.selectedGroupIds = emptySet()
+                    modalState.isLibraryMultiSelect = false; modalState.selectedLibraryIds = emptySet(); modalState.selectedGroupIds = emptySet()
                 },
                 onIncrementProgress = {
                     val ids = modalState.selectedLibraryIds
@@ -1042,20 +1039,23 @@ fun HomeScreen(
                     val ids = modalState.selectedLibraryIds
                     viewModel.batchSetStatus(ids, st)
                     Toast.makeText(context, "Updated ${ids.size} items to ${st.labelFor(singleSelectedType)}", Toast.LENGTH_SHORT).show()
-                    modalState.isLibraryMultiSelect = false
-                    modalState.selectedLibraryIds = emptySet()
-                    modalState.selectedGroupIds = emptySet()
+                    modalState.isLibraryMultiSelect = false; modalState.selectedLibraryIds = emptySet(); modalState.selectedGroupIds = emptySet()
                 },
                 onSyncTrackers = {
                     val ids = modalState.selectedLibraryIds
                     Toast.makeText(context, "Syncing ${ids.size} items...", Toast.LENGTH_SHORT).show()
-                    viewModel.batchSyncToTrackers(ids) { count ->
-                        Toast.makeText(context, "Synced $count / ${ids.size} items to trackers", Toast.LENGTH_SHORT).show()
-                    }
-                    modalState.isLibraryMultiSelect = false
-                    modalState.selectedLibraryIds = emptySet()
-                    modalState.selectedGroupIds = emptySet()
+                    viewModel.batchSyncToTrackers(ids) { count -> Toast.makeText(context, "Synced $count / ${ids.size} items to trackers", Toast.LENGTH_SHORT).show() }
+                    modalState.isLibraryMultiSelect = false; modalState.selectedLibraryIds = emptySet(); modalState.selectedGroupIds = emptySet()
                 },
+                onQueueTtsAudio = if (uiState.allMediaSummaries.any {
+                        it.id in modalState.selectedLibraryIds && (it.mediaType == MediaType.NOVEL || it.mediaType == MediaType.BOOK || it.platform.equals("Local EPUB", true))
+                    }) {
+                    {
+                        val ids = modalState.selectedLibraryIds
+                        modalState.isLibraryMultiSelect = false; modalState.selectedLibraryIds = emptySet(); modalState.selectedGroupIds = emptySet()
+                        modalState.ttsQueuePreselectedMediaIds = ids
+                    }
+                } else null,
                 onUnlinkOnlineMetadata = if (uiState.allMediaSummaries.any {
                         it.id in modalState.selectedLibraryIds &&
                             (it.mediaType == MediaType.NOVEL ||

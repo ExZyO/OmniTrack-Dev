@@ -49,7 +49,7 @@ class ReaderMenuLayoutConfigTest {
             listOf(
                 ReaderMenuAction.KEEP_AWAKE.key,
                 ReaderMenuAction.BOOK_INFO.key,
-                ReaderMenuAction.TTS_CACHE.key,
+                ReaderMenuAction.ART.key,
                 ReaderMenuAction.HISTORY.key,
                 ReaderMenuAction.SETTINGS.key
             ),
@@ -61,8 +61,8 @@ class ReaderMenuLayoutConfigTest {
 
     @Test
     fun ttsCacheAction_isAvailableAndAudioFocusDoesNotDuplicateReadAloud() {
-        assertTrue(ReaderMenuAction.TTS_CACHE.key in ReaderMenuLayoutConfig.STANDARD.overflowActions)
-        assertTrue(ReaderMenuAction.TTS_CACHE.key in ReaderMenuLayoutConfig.AUDIO_FOCUS.topBarActions)
+        assertTrue(ReaderMenuAction.TTS_CACHE.key in ReaderMenuLayoutConfig.STANDARD.bottomGridSlots)
+        assertTrue(ReaderMenuAction.TTS_CACHE.key in ReaderMenuLayoutConfig.AUDIO_FOCUS.bottomGridSlots)
         assertTrue(ReaderMenuAction.LISTEN.key !in ReaderMenuLayoutConfig.AUDIO_FOCUS.overflowActions)
     }
 

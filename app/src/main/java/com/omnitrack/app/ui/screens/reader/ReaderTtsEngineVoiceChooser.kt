@@ -88,7 +88,9 @@ internal fun ReaderTtsEngineVoiceChooserDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (pendingEngine != null) pendingEngine = null else onDismiss()
+        },
         containerColor = Color(0xFF141416),
         title = {
             Text(

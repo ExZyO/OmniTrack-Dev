@@ -2,6 +2,7 @@ package com.omnitrack.app.ui.screens.reader
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -95,6 +96,7 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun VmTtsMultiBookEnqueueDialog(
+    preselectedMediaIds: Set<Long> = emptySet(),
     onDismiss: () -> Unit,
     onSubmitted: () -> Unit
 ) {
@@ -141,9 +143,13 @@ fun VmTtsMultiBookEnqueueDialog(
                     ?: epub.displayTitle.ifBlank { epub.fileName }
                 val cover = resolveReaderCinematicCoverModel(media, epub.coverPath)
                 QueueableBookItem(epub = epub, title = title, coverModel = cover)
-            }
+            }.sortedByDescending { it.epub.mediaId != null && it.epub.mediaId in preselectedMediaIds }
         }
         books = loadedBooks
+        if (preselectedMediaIds.isNotEmpty() && selectedUris.isEmpty()) {
+            loadedBooks.filter { it.epub.mediaId != null && it.epub.mediaId in preselectedMediaIds }
+                .forEach { selectedUris[it.epub.uri] = MultiBookScopeOption.NEXT_20 }
+        }
     }
 
     val filteredBooks = remember(books, searchQuery) {
@@ -586,33 +592,36 @@ fun VmTtsMultiBookEnqueueDialog(
                                 MultiBookScopeOption.NEXT_20,
                                 MultiBookScopeOption.WHOLE_BOOK
                             )
-                            val idx = cycle.indexOf(chosenScope)
+                            val cur = selectedUris[epub.uri]
+                            val idx = cycle.indexOf(cur)
                             selectedUris[epub.uri] = cycle[(idx + 1) % cycle.size]
                             prepared = null
                         },
                         onOpenTocPicker = { openTocPickerFor(item) }
                     )
                 }
+            }
 
+            // Pinned Estimate / Status / Error panel right above the bottom action bar so it's always visible!
+            Column(modifier = Modifier.fillMaxWidth().animateContentSize()) {
                 statusText?.let { st ->
-                    item(key = "status_row") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = palette.accent, strokeWidth = 2.dp)
-                            Text(st, color = palette.textSecondary, fontSize = 13.sp)
-                        }
+                    HorizontalDivider(color = palette.divider)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = palette.accent, strokeWidth = 2.dp)
+                        Text(st, color = palette.textSecondary, fontSize = 12.5.sp)
                     }
                 }
                 errorText?.let { err ->
-                    item(key = "error_row") {
-                        Text(err, color = palette.danger, fontSize = 12.5.sp, modifier = Modifier.padding(16.dp))
-                    }
+                    HorizontalDivider(color = palette.divider)
+                    Text(err, color = palette.danger, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
                 }
                 prepared?.let { p ->
-                    item(key = "estimate_summary") { MultiBookBatchEstimateBlock(prepared = p, palette = palette) }
+                    HorizontalDivider(color = palette.dividerStrong)
+                    MultiBookBatchEstimateBlock(prepared = p, palette = palette)
                 }
             }
 
@@ -672,7 +681,7 @@ fun VmTtsMultiBookEnqueueDialog(
     }
 
     if (showVoicesAndEngine) {
-        ReaderTtsVoicePickerScreen(
+        ReaderTtsVoicePickerDialog(
             coverModel = null,
             settings = readerSettings,
             onUpdateSettings = { next ->

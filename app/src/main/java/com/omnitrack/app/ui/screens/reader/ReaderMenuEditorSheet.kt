@@ -28,7 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AllInclusive
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -105,7 +105,7 @@ internal fun iconForReaderMenuAction(action: ReaderMenuAction): ImageVector = wh
     ReaderMenuAction.READ_ALOUD -> Icons.Filled.RecordVoiceOver
     ReaderMenuAction.TTS_CACHE -> Icons.Filled.Storage
     ReaderMenuAction.AUDIOBOOK -> Icons.Filled.Headphones
-    ReaderMenuAction.CINEMATIC -> Icons.Filled.AutoAwesome
+    ReaderMenuAction.CINEMATIC -> Icons.Filled.Wallpaper
     ReaderMenuAction.CONTINUOUS -> Icons.Filled.AllInclusive
     ReaderMenuAction.RSVP -> Icons.Filled.Bolt
     ReaderMenuAction.BOOK_INFO -> Icons.Filled.Info

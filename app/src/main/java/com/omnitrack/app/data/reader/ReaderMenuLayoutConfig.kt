@@ -59,7 +59,7 @@ data class ReaderMenuLayoutConfig(
         val DEFAULT_BOTTOM_SLOTS = listOf(
             ReaderMenuAction.READIUM.key,
             ReaderMenuAction.REPLACE.key,
-            ReaderMenuAction.ART.key,
+            ReaderMenuAction.TTS_CACHE.key,
             ReaderMenuAction.FONT.key,
             ReaderMenuAction.SEARCH.key,
             ReaderMenuAction.LISTEN.key,
@@ -70,7 +70,7 @@ data class ReaderMenuLayoutConfig(
         )
 
         val DEFAULT_OVERFLOW_ACTIONS = listOf(
-            ReaderMenuAction.TTS_CACHE.key,
+            ReaderMenuAction.ART.key,
             ReaderMenuAction.KEEP_AWAKE.key,
             ReaderMenuAction.BOOK_INFO.key,
             ReaderMenuAction.HISTORY.key,
@@ -102,12 +102,12 @@ data class ReaderMenuLayoutConfig(
         )
 
         val AUDIO_FOCUS = ReaderMenuLayoutConfig(
-            topBarActions = listOf(ReaderMenuAction.SEARCH.key, ReaderMenuAction.TTS_CACHE.key),
+            topBarActions = listOf(ReaderMenuAction.SEARCH.key, ReaderMenuAction.BOOKMARKS.key),
             bottomGridSlots = listOf(
                 ReaderMenuAction.READ_ALOUD.key,
                 ReaderMenuAction.AUDIOBOOK.key,
+                ReaderMenuAction.TTS_CACHE.key,
                 ReaderMenuAction.FONT.key,
-                ReaderMenuAction.BOOKMARKS.key,
                 ReaderMenuAction.CONTENTS.key,
                 "", "", "", "", ""
             ),

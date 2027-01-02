@@ -102,6 +102,44 @@ internal val ACCENT_GOLD: Color
     get() = com.omnitrack.app.ui.theme.AccentGold
 
 /**
+ * Full-screen Dialog wrapper around [ReaderTtsVoicePickerScreen] for callers that live inside
+ * another Dialog or scrollable LazyColumn (such as Queue Books and Pre-generate Audio) so
+ * Voices & Engine always renders on top with bounded height constraints and isolated Back handling.
+ */
+@Composable
+fun ReaderTtsVoicePickerDialog(
+    coverModel: String? = null,
+    settings: ReaderThemeSettings,
+    previewVoiceShortName: String? = null,
+    isPreviewLoading: Boolean = false,
+    onUpdateSettings: (ReaderThemeSettings) -> Unit,
+    onPreviewVoice: (String) -> Unit = {},
+    onStopPreview: () -> Unit = {},
+    onOpenSystemTtsSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        ReaderTtsVoicePickerScreen(
+            coverModel = coverModel,
+            settings = settings,
+            previewVoiceShortName = previewVoiceShortName,
+            isPreviewLoading = isPreviewLoading,
+            onUpdateSettings = onUpdateSettings,
+            onPreviewVoice = onPreviewVoice,
+            onStopPreview = onStopPreview,
+            onOpenSystemTtsSettings = onOpenSystemTtsSettings,
+            onDismiss = onDismiss
+        )
+    }
+}
+
+/**
  * Full-screen Voices & Engine picker with cinematic blurred cover backdrop.
  * Zero duplicate Volume/Pitch/Speed sliders (they stay live on the main Read Aloud bar).
  */
