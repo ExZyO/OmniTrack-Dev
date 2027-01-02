@@ -1369,18 +1369,11 @@ class FishPregenCoordinator internal constructor(
                 skippedCachedChunks = skippedCached,
                 currentChapterTitle = activeChapterTitle ?: cur.currentChapterTitle,
                 chapters = updatedChapters,
-                // Full progress is terminal in this same atomic update: the job must
-                // never sit RUNNING/Generating at N/N while workers drain/exit.
-                status = if (allComplete && cur.status == FishPregenJobStatus.RUNNING) {
-                    FishPregenJobStatus.COMPLETED
-                } else {
-                    cur.status
-                },
+                // Full progress is terminal atomically: never RUNNING at N/N.
+                status = if (allComplete && cur.status == FishPregenJobStatus.RUNNING) FishPregenJobStatus.COMPLETED else cur.status,
                 statusDetail = if (allComplete && cur.status == FishPregenJobStatus.RUNNING) {
                     if (cur.options.pinCompletedAudio) "Completed \u00b7 Pinned" else "Completed \u00b7 Cached"
-                } else {
-                    cur.statusDetail
-                },
+                } else cur.statusDetail,
                 errorMessage = if (allComplete) null else cur.errorMessage,
                 updatedAtMs = clockMs()
             )
@@ -1405,26 +1398,18 @@ class FishPregenCoordinator internal constructor(
         // not mark completed on top of a failed write.
         updateProgressFromCompletedKeys(jobId, payload, completedKeys, skippedCached, null) ?: return
         val completed = queueStore.updateJob(jobId) {
-            if (it.status == FishPregenJobStatus.COMPLETED) {
-                it
-            } else {
-                it.copy(
-                    status = FishPregenJobStatus.COMPLETED,
-                    totalChunks = payload.chunks.size,
-                    completedChunks = payload.chunks.size,
-                    statusDetail = if (it.options.pinCompletedAudio) "Completed \u00b7 Pinned" else "Completed \u00b7 Cached",
-                    errorMessage = null,
-                    updatedAtMs = clockMs()
-                )
-            }
+            if (it.status == FishPregenJobStatus.COMPLETED) it else it.copy(
+                status = FishPregenJobStatus.COMPLETED, totalChunks = payload.chunks.size,
+                completedChunks = payload.chunks.size, errorMessage = null, updatedAtMs = clockMs(),
+                statusDetail = if (it.options.pinCompletedAudio) "Completed \u00b7 Pinned" else "Completed \u00b7 Cached"
+            )
         }
         if (completed == null) {
             haltQueueForPersistFailure(jobId, stopActive = true)
             return
         }
         refreshSnapshotFromStore()
-        // Notify exactly once, including when the final progress update already
-        // transitioned the job to COMPLETED before workers drained.
+        // Notify exactly once, even if progress update completed it first.
         if (completedNotifiedJobIds.add(jobId)) {
             AppLogger.i("FishPregen", "Job $jobId completed chunks=${completed.totalChunks}")
             serviceBridge.onJobCompleted(completed)
