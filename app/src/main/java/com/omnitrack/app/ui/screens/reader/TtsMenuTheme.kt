@@ -12,6 +12,10 @@ import com.omnitrack.app.data.reader.tts.VmTtsBatchSummary
 import com.omnitrack.app.data.reader.tts.VmTtsLocalConfig
 import com.omnitrack.app.data.reader.tts.VmTtsStorageSnapshot
 import com.omnitrack.app.ui.theme.AccentGold
+import com.omnitrack.app.ui.theme.AmoledBlack
+import com.omnitrack.app.ui.theme.DarkSurface
+import com.omnitrack.app.ui.theme.DarkSurfaceElevated
+import com.omnitrack.app.ui.theme.OnAccentColor
 
 /**
  * Lightweight in-memory UI snapshot cache so reopening TTS Audio Cache renders the last known
@@ -24,10 +28,6 @@ internal object TtsCacheUiSessionCache {
     @Volatile var lastVmBatches: List<VmTtsBatchSummary>? = null
     @Volatile var lastVmStorage: VmTtsStorageSnapshot? = null
 }
-import com.omnitrack.app.ui.theme.AmoledBlack
-import com.omnitrack.app.ui.theme.DarkSurface
-import com.omnitrack.app.ui.theme.DarkSurfaceElevated
-import com.omnitrack.app.ui.theme.OnAccentColor
 
 /**
  * Shared theme-aware palette for all Read Aloud, Voices & Engine, TTS Cache, and Remote VM screens.
