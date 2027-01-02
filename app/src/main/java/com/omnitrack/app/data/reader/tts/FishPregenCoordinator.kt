@@ -1,5 +1,4 @@
 package com.omnitrack.app.data.reader.tts
-
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -36,7 +35,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-
 internal interface FishPregenServiceBridge {
     /** Starts/syncs the foreground service. Returns false if Android 12+ blocked background FGS start. */
     fun requestStartOrSync(): Boolean
@@ -47,7 +45,6 @@ internal interface FishPregenServiceBridge {
     fun setConstraintMonitoringActive(active: Boolean)
     fun onQueueIdle()
 }
-
 /**
  * Process-wide coordinator for background Fish Audio pre-generation.
  *
@@ -72,10 +69,8 @@ class FishPregenCoordinator internal constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val stateLock = Any()
-
     private val _uiState = MutableStateFlow(FishPregenUiSnapshot())
     val uiState: StateFlow<FishPregenUiSnapshot> = _uiState.asStateFlow()
-
     private var runnerJob: Job? = null
     private var activeExecutionJob: Job? = null
     @Volatile
@@ -92,7 +87,6 @@ class FishPregenCoordinator internal constructor(
     private val inFlightKeys = ConcurrentHashMap.newKeySet<String>()
     private val completedNotifiedJobIds = ConcurrentHashMap.newKeySet<String>()
     private val activeOwnerId = "fish_pregen"
-
     init {
         // Recovery is synchronous and happens exactly once, before the first snapshot is
         // published: no UI, service, or runner can ever observe (or resume/spend on) a
@@ -101,7 +95,6 @@ class FishPregenCoordinator internal constructor(
         recoveryCompleted.set(true)
         refreshSnapshotFromStore()
     }
-
     /**
      * Idempotent and synchronous. Recovery already ran in `init` before the first snapshot,
      * so this never re-recovers (which would wrongly pause jobs queued since startup) and
@@ -113,21 +106,17 @@ class FishPregenCoordinator internal constructor(
         }
         refreshSnapshotFromStore()
     }
-
     fun refreshUiState() {
         refreshSnapshotFromStore()
     }
-
     fun updateDefaultOptions(options: FishPregenOptions) {
         queueStore.updateDefaultOptions(options)
         refreshSnapshotFromStore()
     }
-
     fun dismissBatteryTip() {
         queueStore.setBatteryTipDismissed(true)
         refreshSnapshotFromStore()
     }
-
     fun enqueueJob(
         plan: FishPregenPreparedPlan,
         options: FishPregenOptions,
@@ -193,7 +182,6 @@ class FishPregenCoordinator internal constructor(
         ensureRunnerStarted()
         return Result.success(record)
     }
-
     fun enqueueModalJob(
         plan: ModalPregenPreparedPlan,
         options: FishPregenOptions,
