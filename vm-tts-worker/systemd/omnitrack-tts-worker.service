@@ -1,0 +1,22 @@
+[Unit]
+Description=OmniTrack Dev VM Background TTS Worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=omnitrack-tts
+Group=omnitrack-tts
+WorkingDirectory=/opt/omnitrack-tts-worker
+Environment=VM_TTS_DATA_DIR=/var/lib/omnitrack-tts-worker
+ExecStart=/opt/omnitrack-tts-worker/.venv/bin/python -m vm_tts_worker.cli run
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/omnitrack-tts-worker
+
+[Install]
+WantedBy=multi-user.target

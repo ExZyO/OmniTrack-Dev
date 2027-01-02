@@ -65,7 +65,6 @@ class CodebaseFileSizeGuardrailTest {
             "com/omnitrack/app/ui/screens/home/views/HomeCustomizerSheet.kt" to 1381,
             "com/omnitrack/app/ui/screens/home/views/HomeDashboardView.kt" to 822,
             "com/omnitrack/app/ui/screens/home/views/ReleaseCalendarSheet.kt" to 832,
-            "com/omnitrack/app/ui/screens/reader/FishPregenEnqueueSheet.kt" to 992,
             "com/omnitrack/app/ui/screens/reader/OmniReaderLoadedContent.kt" to 1218,
             "com/omnitrack/app/ui/screens/reader/OmniReaderScreen.kt" to 969,
             "com/omnitrack/app/ui/screens/reader/ReaderCanvasBlockItems.kt" to 1256,

@@ -233,9 +233,14 @@ fun ReaderTtsCacheManagerDialog(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 28.dp)
             ) {
-                // Active / queued / failed Fish background pre-generation jobs
+                // Active / queued / failed Fish & Modal on-phone pre-generation jobs
                 item(key = "fish_pregen_queue_section") {
                     FishPregenQueueSection(onJobCompletedRefreshCache = { reloadCache() })
+                }
+
+                // Oracle VM background audio worker queue, storage & multi-book submission
+                item(key = "vm_tts_queue_section") {
+                    VmTtsQueueSection(onJobImportedRefreshCache = { reloadCache() })
                 }
 
                 // Storage overview section (flat borderless rows)

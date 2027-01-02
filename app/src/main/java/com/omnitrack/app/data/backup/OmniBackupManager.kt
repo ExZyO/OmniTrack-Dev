@@ -107,6 +107,8 @@ object OmniBackupManager {
             k.contains("refresh_token") ||
             k.contains("auth_token") ||
             k.contains("auth_header") ||
+            k.contains("vm_tts") ||
+            k.contains("vm_worker") ||
             k.contains("_password") ||
             k.contains("_username") ||
             k.contains("_credential") ||

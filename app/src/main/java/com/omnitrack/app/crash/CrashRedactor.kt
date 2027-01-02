@@ -10,7 +10,7 @@ object CrashRedactor {
         """(?i)(api[_-]?key|apikey|token|access_token|refresh_token|client_secret|bot[_-]?token|session[_-]?id|webhook|cookie|code|state|password|passwd|auth|authorization)=([^&\s'"\]]+)"""
     )
     private val JSON_SECRET_REGEX = Regex(
-        """(?i)("(?:api[_-]?key|access_token|refresh_token|client_secret|password|passwd|telegramBotToken|discordWebhookUrl|cookie|session_id|bot_token|authorization)"\s*:\s*")([^"]+)(")"""
+        """(?i)("(?:api[_-]?key|access_token|refresh_token|client_secret|password|passwd|telegramBotToken|discordWebhookUrl|cookie|session_id|bot_token|authorization|bearerToken|vmWorkerUrl|vm_tts_url|modalTtsUrl)"\s*:\s*")([^"]+)(")"""
     )
     private val COOKIE_HEADER_REGEX = Regex(
         """(?i)\b(set-cookie|cookie)\s*:\s*[^\r\n]+"""
