@@ -86,7 +86,10 @@ class VmTtsPhoneImporter(
         }
         val engine = VmTtsEngine.fromWire(manifest.engine)
             ?: throw VmTtsApiException("VALIDATION_FAILED", "Unsupported engine in manifest.")
-        val safeVoice = FishPregenEstimator.sanitizeVoiceDisplay(manifest.voiceDisplay, null)
+        val safeVoice = FishPregenEstimator.sanitizeVoiceDisplay(
+            rawDisplay = manifest.voiceDisplay,
+            rawReferenceId = manifest.voiceDisplay.takeIf { FishPregenEstimator.looksLikeRawVoiceId(it) }
+        )
         val ctx = TtsPlaybackContext(
             bookId = manifest.bookId,
             bookTitle = manifest.bookTitle,
