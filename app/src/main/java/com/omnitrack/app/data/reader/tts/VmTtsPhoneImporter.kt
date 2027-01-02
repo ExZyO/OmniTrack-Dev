@@ -2,6 +2,8 @@ package com.omnitrack.app.data.reader.tts
 
 import java.io.File
 import java.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -188,20 +190,20 @@ class VmTtsPhoneImporter(
         token: String,
         jobId: String,
         onItemProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
-    ): VmJobImportOutcome {
+    ): VmJobImportOutcome = withContext(Dispatchers.IO) {
         val manifest = client.getJobManifest(baseUrl, token, jobId)
         val engine = VmTtsEngine.fromWire(manifest.engine)
-            ?: return VmJobImportOutcome(failedCount = 1, errorMessage = "Unsupported engine in manifest.")
+            ?: return@withContext VmJobImportOutcome(failedCount = 1, errorMessage = "Unsupported engine in manifest.")
         val pendingItems = manifest.items.filterNot { it.imported }
         if (pendingItems.isEmpty()) {
-            return VmJobImportOutcome(alreadyCachedCount = manifest.items.size)
+            return@withContext VmJobImportOutcome(alreadyCachedCount = manifest.items.size)
         }
 
         // Phone storage precheck for pinned imports (keep >= 150 MiB safety headroom)
         val neededBytes = pendingItems.sumOf { it.bytes }
         val freeBytes = availablePhoneBytesProvider()
         if (manifest.pinCompletedAudio && freeBytes > 0L && freeBytes < neededBytes + MIN_PHONE_FREE_HEADROOM_BYTES) {
-            return VmJobImportOutcome(
+            return@withContext VmJobImportOutcome(
                 errorMessage = "Not enough free phone storage for pinned import — audio stays ready on VM."
             )
         }
@@ -246,7 +248,7 @@ class VmTtsPhoneImporter(
         if (newlyImportedKeys.isNotEmpty()) {
             runCatching { client.markImported(baseUrl, token, jobId, newlyImportedKeys) }
         }
-        return VmJobImportOutcome(
+        VmJobImportOutcome(
             importedCount = imported,
             alreadyCachedCount = alreadyCached,
             failedCount = failed,

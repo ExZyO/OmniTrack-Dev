@@ -123,9 +123,9 @@ fun ReaderTtsCacheManagerDialog(
     val scope = rememberCoroutineScope()
     val manager = remember(context) { TtsCacheManager.getInstance(context) }
 
-    var snapshot by remember { mutableStateOf(TtsCacheSnapshot()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var hasLoadedOnce by remember { mutableStateOf(false) }
+    var snapshot by remember { mutableStateOf(TtsCacheUiSessionCache.lastSnapshot ?: TtsCacheSnapshot()) }
+    var isLoading by remember { mutableStateOf(TtsCacheUiSessionCache.lastSnapshot == null) }
+    var hasLoadedOnce by remember { mutableStateOf(TtsCacheUiSessionCache.lastSnapshot != null) }
     var isMutating by remember { mutableStateOf(false) }
     var filterProvider by remember { mutableStateOf<TtsCacheProvider?>(null) }
     var searchQuery by remember { mutableStateOf("") }
@@ -158,6 +158,7 @@ fun ReaderTtsCacheManagerDialog(
             }
             if (generation != reloadGeneration) return@launch
             snapshot = loaded
+            if (provider == null && query.isEmpty()) TtsCacheUiSessionCache.lastSnapshot = loaded
             hasLoadedOnce = true
             if (expandedBooks.isEmpty() && loaded.books.isNotEmpty()) {
                 expandedBooks[loaded.books.first().bookId] = true

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Visibility
@@ -98,12 +99,12 @@ fun ModalTtsConfigPanel(
     var apiKey by remember { mutableStateOf("") }
     var showApiKey by remember { mutableStateOf(false) }
     var cachedVoices by remember { mutableStateOf<List<String>>(emptyList()) }
-
+    var voiceAliases by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var isTesting by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var statusIsError by remember { mutableStateOf(false) }
-
     var showAddVoiceDialog by remember { mutableStateOf(false) }
+    var pendingRenameVoice by remember { mutableStateOf<String?>(null) }
     var pendingDeleteVoice by remember { mutableStateOf<String?>(null) }
     var showAdvanced by remember { mutableStateOf(false) }
 
@@ -164,11 +165,9 @@ fun ModalTtsConfigPanel(
     }
 
     LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) { store.load() }
-        ttsUrl = loaded.ttsUrl
-        voicesUrl = loaded.voicesUrl
-        apiKey = loaded.apiKey
-        cachedVoices = loaded.cachedVoices
+        val loaded = store.loadAsync()
+        ttsUrl = loaded.ttsUrl; voicesUrl = loaded.voicesUrl; apiKey = loaded.apiKey
+        cachedVoices = loaded.cachedVoices; voiceAliases = loaded.voiceAliases
     }
 
     fun persistInputs(requireTtsUrlValidation: Boolean = false): String? {
@@ -476,25 +475,25 @@ fun ModalTtsConfigPanel(
                             )
                             Spacer(Modifier.width(8.dp))
                         }
-                        Text(
-                            text = voiceName,
-                            color = Color.White,
-                            fontSize = 13.5.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = { pendingDeleteVoice = voiceName },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Delete,
-                                contentDescription = "Delete $voiceName",
-                                tint = Color(0xFFFF8A80).copy(alpha = 0.85f),
-                                modifier = Modifier.size(17.dp)
+                        val displayLabel = voiceAliases[voiceName]?.takeIf { it.isNotBlank() } ?: voiceName
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = displayLabel,
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            if (displayLabel != voiceName) {
+                                Text(voiceName, color = Color.White.copy(alpha = 0.50f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        IconButton(onClick = { pendingRenameVoice = voiceName }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Filled.Edit, contentDescription = "Rename $displayLabel", tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(16.dp))
+                        }
+                        IconButton(onClick = { pendingDeleteVoice = voiceName }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Delete $displayLabel", tint = Color(0xFFFF8A80).copy(alpha = 0.85f), modifier = Modifier.size(17.dp))
                         }
                     }
                     if (idx < cachedVoices.lastIndex) {
@@ -544,43 +543,19 @@ fun ModalTtsConfigPanel(
                 }
             )
             ModalTuningSliderRow(
-                label = "Expressiveness (Temperature)",
-                valueText = String.format(java.util.Locale.US, "%.2f", draftTemperature),
-                value = draftTemperature,
-                range = 0.1f..1.5f,
-                onChange = { v ->
-                    val snapped = ((v * 20f).roundToInt() / 20f).coerceIn(0.1f, 1.5f)
-                    if (snapped != draftTemperature) {
-                        draftTemperature = snapped
-                        scheduleTuningCommit()
-                    }
-                }
+                label = "Expressiveness (Temperature)", valueText = String.format(java.util.Locale.US, "%.2f", draftTemperature),
+                value = draftTemperature, range = 0.1f..1.5f,
+                onChange = { v -> val s = ((v * 20f).roundToInt() / 20f).coerceIn(0.1f, 1.5f); if (s != draftTemperature) { draftTemperature = s; scheduleTuningCommit() } }
             )
             ModalTuningSliderRow(
-                label = "Sampling Focus (Top-P)",
-                valueText = String.format(java.util.Locale.US, "%.2f", draftTopP),
-                value = draftTopP,
-                range = 0.1f..1.0f,
-                onChange = { v ->
-                    val snapped = ((v * 20f).roundToInt() / 20f).coerceIn(0.1f, 1.0f)
-                    if (snapped != draftTopP) {
-                        draftTopP = snapped
-                        scheduleTuningCommit()
-                    }
-                }
+                label = "Sampling Focus (Top-P)", valueText = String.format(java.util.Locale.US, "%.2f", draftTopP),
+                value = draftTopP, range = 0.1f..1.0f,
+                onChange = { v -> val s = ((v * 20f).roundToInt() / 20f).coerceIn(0.1f, 1.0f); if (s != draftTopP) { draftTopP = s; scheduleTuningCommit() } }
             )
             ModalTuningSliderRow(
-                label = "Max Tokens per Chunk",
-                valueText = "$draftMaxTokens",
-                value = draftMaxTokens.toFloat(),
-                range = 128f..2048f,
-                onChange = { v ->
-                    val snapped = ((v / 128f).roundToInt() * 128).coerceIn(128, 2048)
-                    if (snapped != draftMaxTokens) {
-                        draftMaxTokens = snapped
-                        scheduleTuningCommit()
-                    }
-                }
+                label = "Max Tokens per Chunk", valueText = "$draftMaxTokens",
+                value = draftMaxTokens.toFloat(), range = 128f..2048f,
+                onChange = { v -> val s = ((v / 128f).roundToInt() * 128).coerceIn(128, 2048); if (s != draftMaxTokens) { draftMaxTokens = s; scheduleTuningCommit() } }
             )
         }
     }
@@ -607,6 +582,20 @@ fun ModalTtsConfigPanel(
                 }
             },
             onDismiss = { showAddVoiceDialog = false }
+        )
+    }
+
+    pendingRenameVoice?.let { serverName ->
+        ModalVoiceRenameDialog(
+            serverVoiceName = serverName,
+            currentDisplayName = voiceAliases[serverName]?.takeIf { it.isNotBlank() } ?: serverName,
+            onDismiss = { pendingRenameVoice = null },
+            onSave = { newName ->
+                pendingRenameVoice = null
+                scope.launch {
+                    voiceAliases = withContext(Dispatchers.IO) { store.saveVoiceAlias(serverName, newName) }
+                }
+            }
         )
     }
 

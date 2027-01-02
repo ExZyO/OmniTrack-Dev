@@ -55,7 +55,14 @@ import com.omnitrack.app.data.reader.tts.VmTtsLocalConfig
 import com.omnitrack.app.data.reader.tts.VmTtsPayloadBuilder
 import com.omnitrack.app.ui.theme.AccentGold
 import java.text.NumberFormat
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -273,50 +280,38 @@ internal suspend fun prepareModalPregenPlan(
     ttsFilters: List<CompiledReplaceRule>,
     loadChapterBlocks: suspend (Int) -> List<EpubBlock>,
     onProgress: (String) -> Unit,
-    skipPhoneApiKeyCheck: Boolean = false
+    skipPhoneApiKeyCheck: Boolean = false,
+    chapterBlocksCache: MutableMap<Int, List<EpubBlock>>? = null
 ): Pair<ModalPregenPreparedPlan?, String?> {
     if (modalParams.voiceName.isBlank()) {
         return null to "Choose a Modal voice in Voices & Engine settings first."
     }
-    val modalCfg = withContext(Dispatchers.IO) {
-        ModalTtsConfigStore(context.applicationContext).load()
-    }
+    val modalCfg = ModalTtsConfigStore(context.applicationContext).loadAsync()
     if (modalCfg.ttsUrl.isBlank()) {
         return null to "Configure your Modal TTS Server URL in Voices & Engine settings first."
     }
-    val plannedModalChapters = ArrayList<ModalPregenPlannedChapterInput>(selectedIndices.size)
-    for ((pos, chIdx) in selectedIndices.withIndex()) {
-        onProgress(
-            if (selectedIndices.size > 1) {
-                "Scanning chapter ${pos + 1} of ${selectedIndices.size}\u2026"
-            } else {
-                "Scanning chapter text & cache\u2026"
+    val doneCount = AtomicInteger(0)
+    val totalCount = selectedIndices.size
+    val sem = Semaphore(4)
+    val plannedModalChapters = coroutineScope {
+        selectedIndices.map { chIdx ->
+            async(Dispatchers.IO) {
+                sem.withPermit {
+                    val entry = chapters.getOrNull(chIdx) ?: return@withPermit null
+                    val blocks = chapterBlocksCache?.get(chIdx)
+                        ?: loadChapterBlocks(chIdx).also { chapterBlocksCache?.put(chIdx, it) }
+                    val segs = ReaderTtsSegmenter.buildSegments(blocks, divideMode, replaceRules, ttsFilters)
+                    val planned = ModalTtsBatchPlanner.planSegments(segs)
+                    val windows = ModalTtsBatchPlanner.buildWindows(planned)
+                    val done = doneCount.incrementAndGet()
+                    if (done == 1 || done == totalCount || done % 5 == 0) {
+                        onProgress(if (totalCount > 1) "Scanning chapter $done of $totalCount\u2026" else "Scanning chapter text & cache\u2026")
+                    }
+                    val ctx = TtsPlaybackContext.create(mediaId, epubUri, bookTitle, bookTitle, chIdx, entry.href, entry.title)
+                    ModalPregenPlannedChapterInput(chIdx, ctx.chapterId, ctx.chapterTitle, windows)
+                }
             }
-        )
-        val entry = chapters.getOrNull(chIdx) ?: continue
-        val blocks = withContext(Dispatchers.IO) { loadChapterBlocks(chIdx) }
-        val windows = withContext(Dispatchers.IO) {
-            val segs = ReaderTtsSegmenter.buildSegments(blocks, divideMode, replaceRules, ttsFilters)
-            val planned = ModalTtsBatchPlanner.planSegments(segs)
-            ModalTtsBatchPlanner.buildWindows(planned)
-        }
-        val ctx = TtsPlaybackContext.create(
-            mediaId = mediaId,
-            epubUri = epubUri,
-            mediaTitle = bookTitle,
-            sessionTitle = bookTitle,
-            chapterIndex = chIdx,
-            chapterHref = entry.href,
-            chapterTitle = entry.title
-        )
-        plannedModalChapters.add(
-            ModalPregenPlannedChapterInput(
-                chapterIndex = chIdx,
-                chapterId = ctx.chapterId,
-                chapterTitle = ctx.chapterTitle,
-                windows = windows
-            )
-        )
+        }.awaitAll().filterNotNull()
     }
     val builtModal = withContext(Dispatchers.IO) {
         ModalPregenEstimator.prepareAndEstimate(
@@ -360,43 +355,33 @@ internal suspend fun prepareFishPregenPlan(
     ttsFilters: List<CompiledReplaceRule>,
     loadChapterBlocks: suspend (Int) -> List<EpubBlock>,
     onProgress: (String) -> Unit,
-    skipPhoneApiKeyCheck: Boolean = false
+    skipPhoneApiKeyCheck: Boolean = false,
+    chapterBlocksCache: MutableMap<Int, List<EpubBlock>>? = null
 ): Pair<FishPregenPreparedPlan?, String?> {
     if (params == null) {
         return null to "Unsupported Fish Audio model selected. Choose a model in Fish API settings."
     }
-    val plannedInputs = ArrayList<FishPregenPlannedChapterInput>(selectedIndices.size)
-    for ((pos, chIdx) in selectedIndices.withIndex()) {
-        onProgress(
-            if (selectedIndices.size > 1) {
-                "Scanning chapter ${pos + 1} of ${selectedIndices.size}\u2026"
-            } else {
-                "Scanning chapter text & cache\u2026"
+    val doneCount = AtomicInteger(0)
+    val totalCount = selectedIndices.size
+    val sem = Semaphore(4)
+    val plannedInputs = coroutineScope {
+        selectedIndices.map { chIdx ->
+            async(Dispatchers.IO) {
+                sem.withPermit {
+                    val entry = chapters.getOrNull(chIdx) ?: return@withPermit null
+                    val blocks = chapterBlocksCache?.get(chIdx)
+                        ?: loadChapterBlocks(chIdx).also { chapterBlocksCache?.put(chIdx, it) }
+                    val segs = ReaderTtsSegmenter.buildSegments(blocks, divideMode, replaceRules, ttsFilters)
+                    val planned = FishApiChunkPlanner.planSegments(segs)
+                    val done = doneCount.incrementAndGet()
+                    if (done == 1 || done == totalCount || done % 5 == 0) {
+                        onProgress(if (totalCount > 1) "Scanning chapter $done of $totalCount\u2026" else "Scanning chapter text & cache\u2026")
+                    }
+                    val ctx = TtsPlaybackContext.create(mediaId, epubUri, bookTitle, bookTitle, chIdx, entry.href, entry.title)
+                    FishPregenPlannedChapterInput(chIdx, ctx.chapterId, ctx.chapterTitle, planned)
+                }
             }
-        )
-        val entry = chapters.getOrNull(chIdx) ?: continue
-        val blocks = withContext(Dispatchers.IO) { loadChapterBlocks(chIdx) }
-        val planned = withContext(Dispatchers.IO) {
-            val segs = ReaderTtsSegmenter.buildSegments(blocks, divideMode, replaceRules, ttsFilters)
-            FishApiChunkPlanner.planSegments(segs)
-        }
-        val ctx = TtsPlaybackContext.create(
-            mediaId = mediaId,
-            epubUri = epubUri,
-            mediaTitle = bookTitle,
-            sessionTitle = bookTitle,
-            chapterIndex = chIdx,
-            chapterHref = entry.href,
-            chapterTitle = entry.title
-        )
-        plannedInputs.add(
-            FishPregenPlannedChapterInput(
-                chapterIndex = chIdx,
-                chapterId = ctx.chapterId,
-                chapterTitle = ctx.chapterTitle,
-                chunks = planned
-            )
-        )
+        }.awaitAll().filterNotNull()
     }
     val built = withContext(Dispatchers.IO) {
         FishPregenEstimator.prepareAndEstimate(
@@ -427,6 +412,59 @@ internal suspend fun prepareFishPregenPlan(
     return built to null
 }
 
+private const val MAX_CHAPTERS_PER_VM_POST = 100
+
+private suspend fun submitBookChunkedIfLarge(
+    client: VmTtsClient,
+    vmCfg: VmTtsLocalConfig,
+    engine: VmTtsEngine,
+    options: FishPregenOptions,
+    confirmation: VmTtsConfirmationPayload,
+    book: com.omnitrack.app.data.reader.tts.VmTtsBookSubmission
+): VmTtsBatchSummary {
+    val dlOpts = VmTtsDownloadOptions(wifiOnly = options.wifiOnly, chargingOnly = options.chargingOnly)
+    if (book.chapters.size <= MAX_CHAPTERS_PER_VM_POST) {
+        return client.createBatch(
+            vmCfg.baseUrl,
+            vmCfg.bearerToken,
+            VmTtsCreateBatchRequest(
+                engine = engine.wireValue,
+                pinCompletedAudio = options.pinCompletedAudio,
+                downloadOptions = dlOpts,
+                confirmation = confirmation,
+                books = listOf(book)
+            )
+        )
+    }
+    // Split huge books (e.g. 500-2000+ chapters) into <=100-chapter draft uploads so no single
+    // HTTP POST body ever exceeds the VM server's request size limit.
+    val slices = book.chapters.chunked(MAX_CHAPTERS_PER_VM_POST)
+    val draft = client.createBatch(
+        vmCfg.baseUrl,
+        vmCfg.bearerToken,
+        VmTtsCreateBatchRequest(
+            engine = engine.wireValue,
+            pinCompletedAudio = options.pinCompletedAudio,
+            downloadOptions = dlOpts,
+            confirmation = confirmation,
+            draft = true,
+            books = emptyList()
+        )
+    )
+    slices.forEachIndexed { idx, sliceChapters ->
+        val firstTitle = sliceChapters.firstOrNull()?.chapterTitle?.take(24).orEmpty()
+        val lastTitle = sliceChapters.lastOrNull()?.chapterTitle?.take(24).orEmpty()
+        val partLabel = if (slices.size > 1) "Part ${idx + 1}/${slices.size} ($firstTitle – $lastTitle)" else book.scopeLabel
+        client.appendBookToDraft(
+            vmCfg.baseUrl,
+            vmCfg.bearerToken,
+            draft.batchId,
+            book.copy(scopeLabel = partLabel, chapters = sliceChapters)
+        )
+    }
+    return client.startDraftBatch(vmCfg.baseUrl, vmCfg.bearerToken, draft.batchId, confirmation)
+}
+
 internal suspend fun submitSingleBookPlanToVm(
     context: Context,
     vmCfg: VmTtsLocalConfig,
@@ -435,57 +473,47 @@ internal suspend fun submitSingleBookPlanToVm(
     fishPlan: FishPregenPreparedPlan?,
     modalPlan: ModalPregenPreparedPlan?,
     cacheManager: TtsCacheManager
-): Result<VmTtsBatchSummary> = runCatching {
-    if (!vmCfg.isConfigured) {
-        error("Configure your VM Worker URL and token in TTS Audio Cache -> Set Up VM first.")
-    }
-    if (modalPlan != null) {
-        val health = client.getHealth(vmCfg.baseUrl, vmCfg.bearerToken)
-        if (!health.engines.modalFish.configured) {
-            error("Modal is not configured on your VM worker yet.")
+): Result<VmTtsBatchSummary> = withContext(Dispatchers.IO) {
+    runCatching {
+        if (!vmCfg.isConfigured) {
+            error("Configure your VM Worker URL and token in TTS Audio Cache -> Set Up VM first.")
         }
-        val phoneFp = VmTtsPayloadBuilder.modalServiceFingerprint(ModalTtsConfigStore(context.applicationContext).load().ttsUrl)
-        if (phoneFp.isNotBlank() && health.modalServiceFingerprint.isNotBlank() && phoneFp != health.modalServiceFingerprint) {
-            error("Phone and VM point to different Modal endpoints — cache keys would not match.")
-        }
-        val phoneCached = modalPlan.payloadChunks
-            .filter { cacheManager.modalCache.peekMeta(it.cacheKey, it.batchTexts.size.coerceAtLeast(1)) != null }
-            .mapTo(HashSet()) { it.cacheKey }
-        val book = VmTtsPayloadBuilder.buildModalBookSubmission(modalPlan, phoneCached)
-        val req = VmTtsCreateBatchRequest(
-            engine = VmTtsEngine.MODAL_FISH.wireValue,
-            pinCompletedAudio = options.pinCompletedAudio,
-            downloadOptions = VmTtsDownloadOptions(wifiOnly = options.wifiOnly, chargingOnly = options.chargingOnly),
-            confirmation = VmTtsConfirmationPayload(
+        if (modalPlan != null) {
+            val health = client.getHealth(vmCfg.baseUrl, vmCfg.bearerToken)
+            if (!health.engines.modalFish.configured) {
+                error("Modal is not configured on your VM worker yet.")
+            }
+            val phoneFp = VmTtsPayloadBuilder.modalServiceFingerprint(ModalTtsConfigStore(context.applicationContext).load().ttsUrl)
+            if (phoneFp.isNotBlank() && health.modalServiceFingerprint.isNotBlank() && phoneFp != health.modalServiceFingerprint) {
+                error("Phone and VM point to different Modal endpoints — cache keys would not match.")
+            }
+            val phoneCached = modalPlan.payloadChunks
+                .filter { cacheManager.modalCache.peekMeta(it.cacheKey, it.batchTexts.size.coerceAtLeast(1)) != null }
+                .mapTo(HashSet()) { it.cacheKey }
+            val book = VmTtsPayloadBuilder.buildModalBookSubmission(modalPlan, phoneCached)
+            val conf = VmTtsConfirmationPayload(
                 confirmedUncachedChunks = modalPlan.estimate.uncachedWindows,
                 confirmedUncachedUtf8Bytes = modalPlan.estimate.uncachedChars,
                 confirmedEstimatedCostUsd = 0.0
-            ),
-            books = listOf(book)
-        )
-        client.createBatch(vmCfg.baseUrl, vmCfg.bearerToken, req)
-    } else {
-        val plan = fishPlan ?: error("No generation plan ready.")
-        val health = client.getHealth(vmCfg.baseUrl, vmCfg.bearerToken)
-        if (!health.engines.fishApi.configured) {
-            error("Fish API key is not configured on your VM worker yet.")
-        }
-        val fmt = FishApiProtocol.normalizeFormat(plan.params.format)
-        val phoneCached = plan.payloadChunks
-            .filter { cacheManager.fishApiCache.peekMeta(it.cacheKey, fmt) != null }
-            .mapTo(HashSet()) { it.cacheKey }
-        val book = VmTtsPayloadBuilder.buildFishBookSubmission(plan, phoneCached)
-        val req = VmTtsCreateBatchRequest(
-            engine = VmTtsEngine.FISH_API.wireValue,
-            pinCompletedAudio = options.pinCompletedAudio,
-            downloadOptions = VmTtsDownloadOptions(wifiOnly = options.wifiOnly, chargingOnly = options.chargingOnly),
-            confirmation = VmTtsConfirmationPayload(
+            )
+            submitBookChunkedIfLarge(client, vmCfg, VmTtsEngine.MODAL_FISH, options, conf, book)
+        } else {
+            val plan = fishPlan ?: error("No generation plan ready.")
+            val health = client.getHealth(vmCfg.baseUrl, vmCfg.bearerToken)
+            if (!health.engines.fishApi.configured) {
+                error("Fish API key is not configured on your VM worker yet.")
+            }
+            val fmt = FishApiProtocol.normalizeFormat(plan.params.format)
+            val phoneCached = plan.payloadChunks
+                .filter { cacheManager.fishApiCache.peekMeta(it.cacheKey, fmt) != null }
+                .mapTo(HashSet()) { it.cacheKey }
+            val book = VmTtsPayloadBuilder.buildFishBookSubmission(plan, phoneCached)
+            val conf = VmTtsConfirmationPayload(
                 confirmedUncachedChunks = plan.estimate.uncachedChunks,
                 confirmedUncachedUtf8Bytes = plan.estimate.uncachedUtf8Bytes,
                 confirmedEstimatedCostUsd = plan.estimate.estimatedCostUsd
-            ),
-            books = listOf(book)
-        )
-        client.createBatch(vmCfg.baseUrl, vmCfg.bearerToken, req)
+            )
+            submitBookChunkedIfLarge(client, vmCfg, VmTtsEngine.FISH_API, options, conf, book)
+        }
     }
 }

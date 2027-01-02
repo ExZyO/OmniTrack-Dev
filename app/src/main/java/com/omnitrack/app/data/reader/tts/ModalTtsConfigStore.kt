@@ -10,6 +10,8 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -18,8 +20,12 @@ data class ModalTtsServerConfig(
     val voicesUrl: String = "",
     val apiKey: String = "",
     val cachedVoices: List<String> = emptyList(),
+    val voiceAliases: Map<String, String> = emptyMap(),
     val voicesUpdatedAtMs: Long = 0L
-)
+) {
+    fun displayNameFor(serverVoiceName: String): String =
+        voiceAliases[serverVoiceName]?.trim()?.takeIf { it.isNotBlank() } ?: serverVoiceName
+}
 
 /**
  * Local-only storage for Modal Fish TTS server URLs, cached voice names, and the encrypted API key.
@@ -40,12 +46,17 @@ class ModalTtsConfigStore(context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun load(): ModalTtsServerConfig {
+        cachedConfig?.let { return it }
         val ttsUrl = configPrefs.getString(KEY_TTS_URL, "").orEmpty()
         val voicesUrl = configPrefs.getString(KEY_VOICES_URL, "").orEmpty()
         val voicesRaw = configPrefs.getString(KEY_CACHED_VOICES, "[]").orEmpty()
         val cachedVoices = runCatching {
             json.decodeFromString<List<String>>(voicesRaw)
         }.getOrDefault(emptyList())
+        val aliasesRaw = configPrefs.getString(KEY_VOICE_ALIASES, "{}").orEmpty()
+        val voiceAliases = runCatching {
+            json.decodeFromString<Map<String, String>>(aliasesRaw)
+        }.getOrDefault(emptyMap())
         val updatedAt = configPrefs.getLong(KEY_VOICES_UPDATED_MS, 0L)
         val apiKey = readApiKey()
         return ModalTtsServerConfig(
@@ -53,8 +64,14 @@ class ModalTtsConfigStore(context: Context) {
             voicesUrl = voicesUrl,
             apiKey = apiKey,
             cachedVoices = cachedVoices,
+            voiceAliases = voiceAliases,
             voicesUpdatedAtMs = updatedAt
-        )
+        ).also { cachedConfig = it }
+    }
+
+    suspend fun loadAsync(): ModalTtsServerConfig {
+        cachedConfig?.let { return it }
+        return withContext(Dispatchers.IO) { load() }
     }
 
     fun saveUrls(ttsUrl: String, voicesUrl: String) {
@@ -62,6 +79,7 @@ class ModalTtsConfigStore(context: Context) {
             .putString(KEY_TTS_URL, ModalTtsProtocol.normalizeBaseUrl(ttsUrl))
             .putString(KEY_VOICES_URL, ModalTtsProtocol.normalizeBaseUrl(voicesUrl))
             .apply()
+        cachedConfig = null
     }
 
     fun saveCachedVoices(voices: List<String>) {
@@ -70,6 +88,19 @@ class ModalTtsConfigStore(context: Context) {
             .putString(KEY_CACHED_VOICES, json.encodeToString(cleaned))
             .putLong(KEY_VOICES_UPDATED_MS, System.currentTimeMillis())
             .apply()
+        cachedConfig = null
+    }
+
+    fun saveVoiceAlias(serverVoiceName: String, customDisplayName: String): Map<String, String> {
+        val key = serverVoiceName.trim()
+        if (key.isEmpty()) return load().voiceAliases
+        val current = load().voiceAliases.toMutableMap()
+        val cleanAlias = customDisplayName.trim()
+        if (cleanAlias.isEmpty() || cleanAlias == key) current.remove(key)
+        else current[key] = cleanAlias
+        configPrefs.edit().putString(KEY_VOICE_ALIASES, json.encodeToString(current)).apply()
+        cachedConfig = null
+        return current
     }
 
     fun hasApiKey(): Boolean = readApiKey().isNotBlank()
@@ -92,11 +123,13 @@ class ModalTtsConfigStore(context: Context) {
         val encrypted = encryptSecret(cleaned)
             ?: return Result.failure(IllegalStateException("Could not encrypt API key using device keystore"))
         secretPrefs.edit().putString(KEY_API_KEY_ENC, encrypted).apply()
+        cachedConfig = null
         return Result.success(Unit)
     }
 
     fun clearApiKey() {
         secretPrefs.edit().remove(KEY_API_KEY_ENC).apply()
+        cachedConfig = null
     }
 
     private fun getOrCreateKey(): SecretKey? = runCatching {
@@ -156,8 +189,12 @@ class ModalTtsConfigStore(context: Context) {
         private const val KEY_ALIAS = "omnitrack_modal_tts_api_key_v1"
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
 
+        @Volatile
+        private var cachedConfig: ModalTtsServerConfig? = null
+
         private const val KEY_TTS_URL = "tts_url"
         private const val KEY_VOICES_URL = "voices_url"
+        private const val KEY_VOICE_ALIASES = "voice_aliases_json"
         private const val KEY_CACHED_VOICES = "cached_voices_json"
         private const val KEY_VOICES_UPDATED_MS = "voices_updated_ms"
         private const val KEY_API_KEY_ENC = "api_key_enc_v1"

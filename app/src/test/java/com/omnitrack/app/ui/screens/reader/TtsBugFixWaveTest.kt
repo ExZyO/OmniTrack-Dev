@@ -116,5 +116,6 @@ class TtsBugFixWaveTest {
         assertEquals(2, health.activeFishWorkers)
         assertEquals(1, health.activeModalWorkers)
         assertEquals(2, health.effectiveFishConcurrency)
+        assertTrue(com.omnitrack.app.data.preferences.DEFAULT_GEMINI_MODELS.any { it.id == "gemini-helium" })
     }
 }

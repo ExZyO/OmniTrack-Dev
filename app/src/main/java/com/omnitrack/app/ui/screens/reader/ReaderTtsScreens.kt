@@ -233,9 +233,6 @@ fun ReaderTtsVoicePickerScreen(
                 IconButton(onClick = { showCacheManager = true }) {
                     Icon(Icons.Filled.Storage, contentDescription = "TTS Audio Cache", tint = ACCENT_GOLD)
                 }
-                IconButton(onClick = onOpenSystemTtsSettings) {
-                    Icon(Icons.Filled.OpenInNew, contentDescription = "Android TTS settings", tint = Color.White)
-                }
             }
 
             // Engine underline tabs

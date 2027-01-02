@@ -197,13 +197,19 @@ fun FishPregenEnqueueDialog(
         )
     }
 
+    val chapterBlocksCache = remember(epubUri) { java.util.concurrent.ConcurrentHashMap<Int, List<EpubBlock>>() }
     var lastPlanSignature by remember { mutableStateOf("") }
     LaunchedEffect(selectedEngine, selectedIndices, params, modalParams, replaceRules, ttsFilters, liveSettings.ttsDivideBy, useVmWorker) {
+        // Gentle debounce when stepping Next-N chapters so rapid +/- taps don't restart estimation repeatedly
+        if (selectedScope == FishPregenScope.NEXT_N_CHAPTERS && (preparedPlan != null || preparedModalPlan != null)) {
+            kotlinx.coroutines.delay(320L)
+        }
         val sig = "$selectedEngine|${selectedIndices.hashCode()}|$params|$modalParams|${liveSettings.ttsDivideBy}"
-        val targetOnlyChanged = sig == lastPlanSignature && (preparedPlan != null || preparedModalPlan != null)
+        val keepExistingVisible = preparedPlan != null || preparedModalPlan != null
+        val targetOnlyChanged = sig == lastPlanSignature && keepExistingVisible
         lastPlanSignature = sig
-        if (!targetOnlyChanged) {
-            isEstimating = true
+        isEstimating = true
+        if (!keepExistingVisible && !targetOnlyChanged) {
             preparedPlan = null
             preparedModalPlan = null
         }
@@ -231,30 +237,16 @@ fun FishPregenEnqueueDialog(
                     replaceRules = replaceRules,
                     ttsFilters = ttsFilters,
                     loadChapterBlocks = loadChapterBlocks,
-                    onProgress = { scanProgressText = it },
-                    skipPhoneApiKeyCheck = useVmWorker
+                    onProgress = { scanProgressText = it }, skipPhoneApiKeyCheck = useVmWorker, chapterBlocksCache = chapterBlocksCache
                 )
-                preparedModalPlan = plan
-                configError = err
+                preparedModalPlan = plan; configError = err
             } else {
                 val (plan, err) = prepareFishPregenPlan(
-                    context = context,
-                    chunkFetcher = chunkFetcher,
-                    bookId = bookId,
-                    bookTitle = bookTitle,
-                    epubUri = epubUri,
-                    mediaId = mediaId,
-                    scopeLabel = scopeLabel,
-                    safeVoiceDisplay = safeVoiceDisplay,
-                    chapters = chapters,
-                    selectedIndices = selectedIndices,
-                    params = params,
-                    divideMode = divideMode,
-                    replaceRules = replaceRules,
-                    ttsFilters = ttsFilters,
-                    loadChapterBlocks = loadChapterBlocks,
-                    onProgress = { scanProgressText = it },
-                    skipPhoneApiKeyCheck = useVmWorker
+                    context = context, chunkFetcher = chunkFetcher, bookId = bookId, bookTitle = bookTitle,
+                    epubUri = epubUri, mediaId = mediaId, scopeLabel = scopeLabel, safeVoiceDisplay = safeVoiceDisplay,
+                    chapters = chapters, selectedIndices = selectedIndices, params = params, divideMode = divideMode,
+                    replaceRules = replaceRules, ttsFilters = ttsFilters, loadChapterBlocks = loadChapterBlocks,
+                    onProgress = { scanProgressText = it }, skipPhoneApiKeyCheck = useVmWorker, chapterBlocksCache = chapterBlocksCache
                 )
                 preparedPlan = plan
                 configError = err
@@ -574,8 +566,18 @@ fun FishPregenEnqueueDialog(
 
                 item(key = "estimate_section") {
                     Column(modifier = Modifier.fillMaxWidth().animateContentSize()) {
-                    SectionLabel("ESTIMATE & CONFIRMATION")
-                    if (isEstimating) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(end = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        SectionLabel("ESTIMATE & CONFIRMATION")
+                        if (isEstimating && (preparedPlan != null || preparedModalPlan != null)) {
+                            Text(scanProgressText, color = AccentGold, fontSize = 11.sp)
+                        }
+                    }
+                    val hasExistingPlan = if (selectedEngine == TtsCacheProvider.MODAL) preparedModalPlan != null else preparedPlan != null
+                    if (isEstimating && !hasExistingPlan) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

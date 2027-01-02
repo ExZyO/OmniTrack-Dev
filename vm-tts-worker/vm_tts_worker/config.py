@@ -86,8 +86,8 @@ class WorkerEnvConfig:
     modal_tts_url: str = ""
     modal_voices_url: str = ""
     modal_api_key: str = ""
-    max_request_bytes: int = 24 * 1024 * 1024
-    max_chunks_per_batch: int = 25000
+    max_request_bytes: int = 64 * 1024 * 1024
+    max_chunks_per_batch: int = 100000
 
     @property
     def fish_configured(self) -> bool:

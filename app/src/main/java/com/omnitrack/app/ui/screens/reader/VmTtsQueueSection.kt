@@ -104,10 +104,10 @@ fun VmTtsQueueSection(
         )
     }
 
-    var localCfg by remember { mutableStateOf(VmTtsLocalConfig()) }
-    var cfgLoaded by remember { mutableStateOf(false) }
-    var batches by remember { mutableStateOf<List<VmTtsBatchSummary>>(emptyList()) }
-    var vmStorage by remember { mutableStateOf<VmTtsStorageSnapshot?>(null) }
+    var localCfg by remember { mutableStateOf(TtsCacheUiSessionCache.lastVmConfig ?: VmTtsLocalConfig()) }
+    var cfgLoaded by remember { mutableStateOf(TtsCacheUiSessionCache.lastVmConfig != null) }
+    var batches by remember { mutableStateOf(TtsCacheUiSessionCache.lastVmBatches ?: emptyList()) }
+    var vmStorage by remember { mutableStateOf(TtsCacheUiSessionCache.lastVmStorage) }
     var isRefreshing by remember { mutableStateOf(false) }
     var activeDownloadJobId by remember { mutableStateOf<String?>(null) }
     var downloadProgressLabel by remember { mutableStateOf<String?>(null) }
@@ -173,10 +173,13 @@ fun VmTtsQueueSection(
             try {
                 val cfg = store.loadAsync()
                 localCfg = cfg
+                TtsCacheUiSessionCache.lastVmConfig = cfg
                 cfgLoaded = true
                 if (!cfg.isConfigured) {
                     batches = emptyList()
                     vmStorage = null
+                    TtsCacheUiSessionCache.lastVmBatches = emptyList()
+                    TtsCacheUiSessionCache.lastVmStorage = null
                     errorBanner = null
                     errorIsTransientReconnect = false
                     return@launch
@@ -185,6 +188,8 @@ fun VmTtsQueueSection(
                     .onSuccess { res ->
                         batches = res.batches
                         vmStorage = res.storage
+                        TtsCacheUiSessionCache.lastVmBatches = res.batches
+                        TtsCacheUiSessionCache.lastVmStorage = res.storage
                         errorBanner = null
                         errorIsTransientReconnect = false
                         // Honor automatic phone download policy on Dispatchers.IO (zero StrictMode!)

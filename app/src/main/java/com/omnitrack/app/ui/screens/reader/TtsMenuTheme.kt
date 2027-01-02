@@ -7,7 +7,23 @@ import androidx.compose.ui.graphics.luminance
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.tts.FishApiModelOption
 import com.omnitrack.app.data.reader.tts.FishPregenEstimator
+import com.omnitrack.app.data.reader.tts.TtsCacheSnapshot
+import com.omnitrack.app.data.reader.tts.VmTtsBatchSummary
+import com.omnitrack.app.data.reader.tts.VmTtsLocalConfig
+import com.omnitrack.app.data.reader.tts.VmTtsStorageSnapshot
 import com.omnitrack.app.ui.theme.AccentGold
+
+/**
+ * Lightweight in-memory UI snapshot cache so reopening TTS Audio Cache renders the last known
+ * phone cache + Remote VM queue on frame 1 with zero blank reload flash or vertical shift,
+ * while silently refreshing in the background.
+ */
+internal object TtsCacheUiSessionCache {
+    @Volatile var lastSnapshot: TtsCacheSnapshot? = null
+    @Volatile var lastVmConfig: VmTtsLocalConfig? = null
+    @Volatile var lastVmBatches: List<VmTtsBatchSummary>? = null
+    @Volatile var lastVmStorage: VmTtsStorageSnapshot? = null
+}
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.DarkSurface
 import com.omnitrack.app.ui.theme.DarkSurfaceElevated

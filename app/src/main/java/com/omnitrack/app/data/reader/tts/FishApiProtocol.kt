@@ -379,8 +379,10 @@ object FishApiProtocol {
         }
         val sortedPeaks = peaks.sortedArray()
         val p95 = sortedPeaks[((sortedPeaks.size - 1) * 95) / 100]
-        val silenceThreshold = maxOf(260, p95 / 12)
-        val minPauseWindows = 6 // 120ms
+        // Slightly higher silence threshold + 100ms minimum pause catches natural Fish S3 neural
+        // breath/sentence pauses cleanly so highlight transitions stay locked to spoken sentences.
+        val silenceThreshold = maxOf(340, p95 / 9)
+        val minPauseWindows = 5 // 100ms
         val offsets = LongArray(weights.size)
         offsets[0] = 0L
         for (i in 1 until weights.size) {

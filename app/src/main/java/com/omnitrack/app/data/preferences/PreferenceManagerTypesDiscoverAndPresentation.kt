@@ -46,9 +46,11 @@ data class GeminiModelOption(
 )
 
 val DEFAULT_GEMINI_MODELS = listOf(
-    GeminiModelOption("gemini-4-hydrogen", "Gemini 4 Hydrogen", "Recommended Default · Fastest Flagship Gemini 4"),
+    GeminiModelOption("gemini-helium", "Gemini Helium", "Recommended · Fast Next-Gen Workhorse"),
+    GeminiModelOption("gemini-2.5-flash", "Gemini 2.5 Flash", "Fast & Reliable · Low Latency"),
+    GeminiModelOption("gemini-4-hydrogen", "Gemini 4 Hydrogen", "Flagship Gemini 4"),
     GeminiModelOption("gemini-4-argon", "Gemini 4 Argon", "Balanced Gemini 4 Reasoning & Search"),
-    GeminiModelOption("gemini-4-neon", "Gemini 4 Neon", "Lightweight Gemini 4 · High Quota"),
+    GeminiModelOption("gemini-4-neon", "Gemini 4 Neon", "Flagship Deep Reasoning"),
     GeminiModelOption("gemini-4-carbon", "Gemini 4 Carbon", "Deep Gemini 4 Reasoning"),
     GeminiModelOption("gemini-3.8-flash", "Gemini 3.8 Flash", "Flagship Hybrid & Fast"),
     GeminiModelOption("gemini-3.7-flash", "Gemini 3.7 Flash", "Flagship Hybrid & Fast"),
@@ -56,7 +58,6 @@ val DEFAULT_GEMINI_MODELS = listOf(
     GeminiModelOption("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "Highest Free Quota"),
     GeminiModelOption("gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite", "High Quota & Fast"),
     GeminiModelOption("gemini-3.1-pro-preview", "Gemini 3.1 Pro", "Deep Reasoning"),
-    GeminiModelOption("gemini-2.5-flash", "Gemini 2.5 Flash", "Recommended · Fast & Intelligent"),
     GeminiModelOption("gemini-2.5-pro", "Gemini 2.5 Pro", "Deep Reasoning & Analysis"),
     GeminiModelOption("gemini-2.0-flash", "Gemini 2.0 Flash", "Fast Hybrid"),
     GeminiModelOption("gemini-2.0-flash-lite", "Gemini 2.0 Flash-Lite", "High Quota")

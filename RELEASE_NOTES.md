@@ -4,6 +4,15 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Zero-Lag TTS Audio Cache, Instant Reopen, Faster Pre-Generation, Chunked Full-Book VM Upload, Gemini Helium & Modal Voice Renaming:**
+  - **Fixed TTS Audio Cache Lag & 1-Second Freezes:** Moved VM audio importing, audio decoding, and cache writes completely off the main screen thread so importing completed Fish/Modal chunks from your Remote VM stays buttery-smooth with zero frame drops.
+  - **Instant TTS Audio Cache Open (No Reload Jump):** Reopening **TTS Audio Cache** now displays your last known phone cache and Remote VM queue immediately on frame 1 while silently refreshing in the background.
+  - **Much Faster Pre-Generate Estimating & Smooth Chapter Stepping:** Added 4x parallel chapter scanning, in-memory chapter caching so stepping `+1` chapter reuses already-scanned chapters instantly without re-reading the whole range, a gentle stepper debounce, and in-place estimate updates so the estimate card stops wiping and jumping.
+  - **Full-Book VM Uploads Without JSON Body Errors:** Huge books (over 100 chapters, including 1,000+ chapter epics) now upload automatically in clean 100-chapter parts so they never hit VM request-size limits. Also added **Modal Concurrency (1–4)** control inside **VM Settings** to match the v1.1.0 VM worker.
+  - **Added Gemini Helium & Stopped AI Search Timeouts:** Added **Gemini Helium** to the Discover & Settings AI model list and raised AI request timeouts generously so AI Search stops cutting off mid-response.
+  - **Rename Modal Voices:** Added an **Edit** button next to each Modal voice in **Voices & Engine → Modal** so you can give any server voice a friendly display name without touching the server voice or invalidating cached audio.
+  - **Removed Duplicate System TTS Button & Tightened Fish Highlight Sync:** Removed the duplicate top-right Android TTS settings icon from **Voices & Engine** (keeping it neatly inside the System TTS tab) and refined Fish API sentence-pause detection so highlight transitions stay tighter to spoken sentences.
+
 - **Crash Fix, Library EPUB TTS Queueing, Discover AI Tap Fix & Reader/TTS Polish:**
   - **Fixed Voices & Engine Crash & Opening in Queue Books / Pre-generate:** Tapping the model/voice name or top-right settings button in **Queue Books** no longer crashes, and **All Voice & Engine Settings** inside **Pre-generate Audio** now opens cleanly on top.
   - **Android Back in Read Aloud Engine Picker:** Pressing Back after selecting an engine (such as Edge-TTS) now steps back one layer to the engine list instead of closing the entire Read Aloud popup.
@@ -652,6 +661,13 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **VM Importer Off-Main Fix, Instant Cache Session Paint, Parallel Cached Pre-gen Estimator, Chunked Full-Book Upload, Gemini Helium & Modal Aliases (`VmTtsPhoneImporter`, `ModalTtsConfigStore`, `ModalVoiceRenameDialog`, `ReaderTtsModalPanel`, `TtsMenuTheme`, `ReaderTtsCacheManagerScreen`, `VmTtsQueueSection`, `VmTtsSettingsSheet`, `VmTtsProtocolModels`, `FishPregenEnqueueHelpers`, `FishPregenEnqueueSheet`, `FishApiProtocol`, `ReaderTtsScreens`, `AiQueryEngine`, `PreferenceManagerTypesDiscoverAndPresentation`, `vm-tts-worker/config.py`, `vm-tts-worker/server.py`):**
+  - Wrapped `VmTtsPhoneImporter.downloadAndImportJob` and `submitSingleBookPlanToVm` in `Dispatchers.IO` and added `ModalTtsConfigStore` in-memory cache + `loadAsync()` (eliminating the 1018ms Davey! / 120 skipped frames and ~380 StrictMode incidents captured in debug logs).
+  - Added `TtsCacheUiSessionCache` for frame-1 paint of phone cache + VM queue on reopen with background refresh.
+  - Added 4-way `Semaphore(4)` parallel scanning + per-book `chapterBlocksCache` + 320ms stepper debounce + non-blanking estimate header updates in `FishPregenEnqueueHelpers`/`FishPregenEnqueueSheet`.
+  - Added automatic 100-chapter chunked draft-batch upload in `submitBookChunkedIfLarge` so 1,000+ chapter books never exceed the VM HTTP request limit, plus explicit `HTTPRequestEntityTooLarge` (413) handling and 64 MiB limit in `vm-tts-worker`.
+  - Added `modalConcurrency` (`1..4`) to `VmTtsWorkerRuntimeConfig` & `VmTtsSettingsDialog`, `voiceAliases` + `ModalVoiceRenameDialog` for Modal voices, `gemini-helium` (`thinkingLevel = "MINIMAL"`) + 22s/18s/12s timeouts in `AiQueryEngine`, removed duplicate top-right System TTS icon in `ReaderTtsVoicePickerScreen`, and tuned `FishApiProtocol.detectSegmentStartOffsets` (`p95 / 9`, 100ms pause window).
 
 - **Follow-up Crash, Back-Stack, Queue Books, Library TTS Entry & Discover AI Tap Fixes (`ReaderTtsScreens`, `VmTtsMultiBookEnqueueSheet`, `FishPregenEnqueueSheet`, `ReaderTtsEngineVoiceChooser`, `TtsTocChapterPickerDialog`, `ReaderTtsCacheManagerScreen`, `VmTtsQueueSection`, `ReaderMenuLayoutConfig`, `ReaderMenuEditorSheet`, `SettingsView`, `DiscoverSearchHeader`, `MultiSelectBatchBar`, `HomeScreen`, `HomeScreenSecondaryModals`):**
   - Added fullscreen `ReaderTtsVoicePickerDialog` wrapper so `Voices & Engine` never measures inside a parent `LazyColumn` (`IllegalStateException` infinite-height crash) or renders behind `FishPregenEnqueueSheet`'s `Dialog`.

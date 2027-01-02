@@ -99,6 +99,7 @@ fun VmTtsSettingsDialog(
     var readyDays by remember { mutableIntStateOf(14) }
     var downloadedDays by remember { mutableIntStateOf(7) }
     var fishConcurrency by remember { mutableIntStateOf(3) }
+    var modalConcurrency by remember { mutableIntStateOf(1) }
     var modalMaxPerJob by remember { mutableIntStateOf(120) }
     var modalMaxPerDay by remember { mutableIntStateOf(300) }
     var deleteTextOnTerminal by remember { mutableStateOf(true) }
@@ -109,6 +110,7 @@ fun VmTtsSettingsDialog(
         readyDays = cfg.readyRetentionDays.coerceIn(1, 365)
         downloadedDays = cfg.downloadedRetentionDays.coerceIn(1, 365)
         fishConcurrency = cfg.fishConcurrency.coerceIn(1, 4)
+        modalConcurrency = cfg.modalConcurrency.coerceIn(1, 4)
         modalMaxPerJob = cfg.modalMaxWindowsPerJob.coerceIn(1, 1000)
         modalMaxPerDay = cfg.modalMaxWindowsPerDay.coerceIn(1, 5000)
         deleteTextOnTerminal = cfg.deleteTextOnTerminal
@@ -364,7 +366,9 @@ fun VmTtsSettingsDialog(
                     VmStepperRow("Keep Downloaded Audio", "$downloadedDays days", downloadedDays, 1, 365, step = 1) { downloadedDays = it }
                     HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                     VmStepperRow("Fish API Concurrency", "$fishConcurrency workers", fishConcurrency, 1, 4, step = 1) { fishConcurrency = it }
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    HorizontalDivider(color = palette.divider)
+                    VmStepperRow("Modal Concurrency", "$modalConcurrency worker${if (modalConcurrency == 1) "" else "s"}", modalConcurrency, 1, 4, step = 1) { modalConcurrency = it }
+                    HorizontalDivider(color = palette.divider)
                     VmStepperRow("Modal Max Windows / Job", "$modalMaxPerJob", modalMaxPerJob, 1, 1000, step = 10) { modalMaxPerJob = it }
                     HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                     VmStepperRow("Modal Max Windows / Day", "$modalMaxPerDay", modalMaxPerDay, 1, 5000, step = 25) { modalMaxPerDay = it }
@@ -403,6 +407,7 @@ fun VmTtsSettingsDialog(
                                         downloadedRetentionDays = downloadedDays,
                                         deleteTextOnTerminal = deleteTextOnTerminal,
                                         fishConcurrency = fishConcurrency,
+                                        modalConcurrency = modalConcurrency,
                                         modalMaxWindowsPerJob = modalMaxPerJob,
                                         modalMaxWindowsPerDay = modalMaxPerDay,
                                         pauseOnRestart = pauseOnRestart

@@ -47,9 +47,9 @@ private data class AiCallOutcome(
  */
 class AiQueryEngine(
     private val client: OkHttpClient = com.omnitrack.app.data.network.NetworkClient.sharedClient.newBuilder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
         .build()
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -147,39 +147,40 @@ class AiQueryEngine(
         apiKey: String,
         preferredModel: String? = null
     ): Pair<AiQueryResult?, String?> {
-        // Nuvio-style speed & reliability: default to fast non-thinking gemini-2.5-flash on standard
-        // generateContent (typically ~0.7–1.5s) instead of slow experimental /interactions endpoints.
+        // Generous timeouts (22s primary / 18s fallback) so AI Search never cuts off mid-response,
+        // while keeping thinking minimal/disabled on Flash & Helium for fast ~1-2s replies.
         val prompt = buildSearchPrompt(query)
         val rawPreferred = preferredModel?.trim()?.takeIf { it.isNotBlank() }
-        val preferred = when {
-            rawPreferred == null || rawPreferred == "gemini-4-hydrogen" -> "gemini-2.5-flash"
-            else -> rawPreferred
-        }
+        val preferred = rawPreferred ?: "gemini-helium"
 
         val primary = if (preferred.startsWith("gemini-4")) {
-            callGeminiInteractions(prompt, preferred, apiKey, timeoutSeconds = 6)
+            callGeminiInteractions(prompt, preferred, apiKey, timeoutSeconds = 22)
         } else {
             callGeminiGenerateContent(
                 prompt = prompt,
                 modelName = preferred,
                 apiKey = apiKey,
-                useThinkingLevelLow = preferred.startsWith("gemini-3"),
+                thinkingLevelOverride = when {
+                    preferred.contains("helium", ignoreCase = true) -> "MINIMAL"
+                    preferred.startsWith("gemini-3") -> "LOW"
+                    else -> null
+                },
                 disableThinkingBudget25 = preferred.startsWith("gemini-2.5"),
-                timeoutSeconds = 6
+                timeoutSeconds = 22
             )
         }
         if (primary.result != null) return primary.result to null
 
-        val fallbackModels = listOf("gemini-2.5-flash", "gemini-2.0-flash").filter { it != preferred }
+        val fallbackModels = listOf("gemini-2.5-flash", "gemini-helium", "gemini-2.0-flash").filter { it != preferred }
         var lastErr = primary.error
         for (fbModel in fallbackModels) {
             val fb = callGeminiGenerateContent(
                 prompt = prompt,
                 modelName = fbModel,
                 apiKey = apiKey,
-                useThinkingLevelLow = false,
+                thinkingLevelOverride = if (fbModel.contains("helium", ignoreCase = true)) "MINIMAL" else null,
                 disableThinkingBudget25 = fbModel.startsWith("gemini-2.5"),
-                timeoutSeconds = 5
+                timeoutSeconds = 18
             )
             if (fb.result != null) return fb.result to null
             if (lastErr == null || "limit" in (fb.error ?: "").lowercase() || "key" in (fb.error ?: "").lowercase()) {
@@ -216,7 +217,7 @@ class AiQueryEngine(
                 .header("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody("application/json".toMediaType()))
                 .build()
-            client.newBuilder().callTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
+            client.newBuilder().callTimeout(12, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
                 .newCall(request).execute().use { response ->
                     val rawBody = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
@@ -328,7 +329,7 @@ class AiQueryEngine(
         prompt: String,
         modelName: String,
         apiKey: String,
-        useThinkingLevelLow: Boolean,
+        thinkingLevelOverride: String?,
         disableThinkingBudget25: Boolean,
         timeoutSeconds: Long
     ): AiCallOutcome {
@@ -347,9 +348,9 @@ class AiQueryEngine(
                     put("responseMimeType", "application/json")
                     put("temperature", 0.2)
                     put("maxOutputTokens", if (disableThinkingBudget25) 512 else 1024)
-                    if (useThinkingLevelLow) {
+                    if (!thinkingLevelOverride.isNullOrBlank()) {
                         put("thinkingConfig", buildJsonObject {
-                            put("thinkingLevel", "LOW")
+                            put("thinkingLevel", thinkingLevelOverride)
                         })
                     } else if (disableThinkingBudget25) {
                         put("thinkingConfig", buildJsonObject {

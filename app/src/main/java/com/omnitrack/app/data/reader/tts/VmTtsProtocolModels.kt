@@ -69,6 +69,7 @@ data class VmTtsWorkerRuntimeConfig(
     val downloadedRetentionDays: Int = 7,
     val deleteTextOnTerminal: Boolean = true,
     val fishConcurrency: Int = 3,
+    val modalConcurrency: Int = 1,
     val modalMaxWindowsPerJob: Int = 120,
     val modalMaxWindowsPerDay: Int = 300,
     val pauseOnRestart: Boolean = true

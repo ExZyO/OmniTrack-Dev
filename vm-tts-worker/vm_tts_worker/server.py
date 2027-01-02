@@ -212,6 +212,8 @@ class VmTtsServerApp:
     async def handle_estimates(self, request: web.Request) -> web.Response:
         try:
             body = await request.json()
+        except web.HTTPRequestEntityTooLarge:
+            return json_error(413, "PAYLOAD_TOO_LARGE", "Request body too large — split chapters into smaller batches.")
         except Exception:
             return json_error(400, "VALIDATION_FAILED", "Invalid JSON body.")
         engine = str(body.get("engine", "")).upper()
@@ -243,6 +245,8 @@ class VmTtsServerApp:
                 return web.json_response(existing, status=200)
         try:
             body = await request.json()
+        except web.HTTPRequestEntityTooLarge:
+            return json_error(413, "PAYLOAD_TOO_LARGE", "Request body too large — split chapters into smaller batches.")
         except Exception:
             return json_error(400, "VALIDATION_FAILED", "Invalid JSON body.")
         engine = str(body.get("engine", "")).upper()
@@ -328,6 +332,8 @@ class VmTtsServerApp:
             return json_error(400, "VALIDATION_FAILED", "Invalid batchId.")
         try:
             body = await request.json()
+        except web.HTTPRequestEntityTooLarge:
+            return json_error(413, "PAYLOAD_TOO_LARGE", "Request body too large — split chapters into smaller batches.")
         except Exception:
             return json_error(400, "VALIDATION_FAILED", "Invalid JSON body.")
         conf = body.get("confirmation") or {}
@@ -416,6 +422,8 @@ class VmTtsServerApp:
             return json_error(400, "VALIDATION_FAILED", "Invalid jobId.")
         try:
             body = await request.json()
+        except web.HTTPRequestEntityTooLarge:
+            return json_error(413, "PAYLOAD_TOO_LARGE", "Request body too large — split chapters into smaller batches.")
         except Exception:
             return json_error(400, "VALIDATION_FAILED", "Invalid JSON body.")
         direction = str(body.get("direction", "")).upper()
@@ -496,6 +504,8 @@ class VmTtsServerApp:
             return json_error(400, "VALIDATION_FAILED", "Invalid jobId.")
         try:
             body = await request.json()
+        except web.HTTPRequestEntityTooLarge:
+            return json_error(413, "PAYLOAD_TOO_LARGE", "Request body too large — split chapters into smaller batches.")
         except Exception:
             return json_error(400, "VALIDATION_FAILED", "Invalid JSON body.")
         keys = [str(k) for k in body.get("cacheKeys", []) if is_valid_cache_key(str(k))]
