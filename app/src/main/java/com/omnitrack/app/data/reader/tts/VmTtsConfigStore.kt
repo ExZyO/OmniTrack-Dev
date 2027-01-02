@@ -25,11 +25,13 @@ data class VmTtsLocalConfig(
 }
 
 /**
- * Local-only encrypted storage for the Oracle VM TTS worker base URL, per-device bearer token,
+ * Local-only encrypted storage for the Remote VM TTS worker base URL, per-device bearer token,
  * and phone download preferences.
  *
  * Uses its own Android Keystore AES-256-GCM key and dedicated SharedPreferences files excluded
  * from Android backups, device transfers, and `.omnibk` backups. Nothing is ever hardcoded.
+ * Caches the decrypted snapshot in memory (invalidated on write/clear) so repeated reads never
+ * trigger main-thread Keystore decryption stalls or StrictMode disk-read alerts.
  */
 class VmTtsConfigStore(context: Context) {
 
@@ -42,15 +44,22 @@ class VmTtsConfigStore(context: Context) {
     }
 
     fun load(): VmTtsLocalConfig {
-        return VmTtsLocalConfig(
-            baseUrl = readSecret(KEY_ENC_BASE_URL),
-            bearerToken = readSecret(KEY_ENC_BEARER_TOKEN),
-            downloadMode = VmTtsDownloadMode.fromWire(configPrefs.getString(KEY_DOWNLOAD_MODE, null)),
-            chargingOnlyDownload = configPrefs.getBoolean(KEY_CHARGING_ONLY, false),
-            defaultPinCompletedAudio = configPrefs.getBoolean(KEY_DEFAULT_PIN, true),
-            autoPollWhileOpen = configPrefs.getBoolean(KEY_AUTO_POLL, true)
-        )
+        cachedConfig?.let { return it }
+        return synchronized(cacheLock) {
+            cachedConfig?.let { return@synchronized it }
+            VmTtsLocalConfig(
+                baseUrl = readSecret(KEY_ENC_BASE_URL),
+                bearerToken = readSecret(KEY_ENC_BEARER_TOKEN),
+                downloadMode = VmTtsDownloadMode.fromWire(configPrefs.getString(KEY_DOWNLOAD_MODE, null)),
+                chargingOnlyDownload = configPrefs.getBoolean(KEY_CHARGING_ONLY, false),
+                defaultPinCompletedAudio = configPrefs.getBoolean(KEY_DEFAULT_PIN, true),
+                autoPollWhileOpen = configPrefs.getBoolean(KEY_AUTO_POLL, true)
+            ).also { cachedConfig = it }
+        }
     }
+
+    suspend fun loadAsync(): VmTtsLocalConfig =
+        cachedConfig ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { load() }
 
     fun saveConnection(baseUrl: String, bearerToken: String): Result<VmTtsLocalConfig> {
         val cleanUrl = VmTtsPayloadBuilder.normalizeBaseUrl(baseUrl)
@@ -63,13 +72,19 @@ class VmTtsConfigStore(context: Context) {
         if (cleanToken.isNotEmpty() && (cleanToken.length < 16 || cleanToken.any { it.isWhitespace() })) {
             return Result.failure(IllegalArgumentException("Enter a valid VM device bearer token."))
         }
-        writeSecret(KEY_ENC_BASE_URL, cleanUrl)
-        writeSecret(KEY_ENC_BEARER_TOKEN, cleanToken)
+        synchronized(cacheLock) {
+            writeSecret(KEY_ENC_BASE_URL, cleanUrl)
+            writeSecret(KEY_ENC_BEARER_TOKEN, cleanToken)
+            cachedConfig = null
+        }
         return Result.success(load())
     }
 
     fun clearConnection() {
-        secretPrefs.edit().remove(KEY_ENC_BASE_URL).remove(KEY_ENC_BEARER_TOKEN).apply()
+        synchronized(cacheLock) {
+            secretPrefs.edit().remove(KEY_ENC_BASE_URL).remove(KEY_ENC_BEARER_TOKEN).apply()
+            cachedConfig = null
+        }
     }
 
     fun saveDownloadOptions(
@@ -78,12 +93,15 @@ class VmTtsConfigStore(context: Context) {
         defaultPinCompletedAudio: Boolean,
         autoPollWhileOpen: Boolean
     ): VmTtsLocalConfig {
-        configPrefs.edit()
-            .putString(KEY_DOWNLOAD_MODE, downloadMode.wireValue)
-            .putBoolean(KEY_CHARGING_ONLY, chargingOnlyDownload)
-            .putBoolean(KEY_DEFAULT_PIN, defaultPinCompletedAudio)
-            .putBoolean(KEY_AUTO_POLL, autoPollWhileOpen)
-            .apply()
+        synchronized(cacheLock) {
+            configPrefs.edit()
+                .putString(KEY_DOWNLOAD_MODE, downloadMode.wireValue)
+                .putBoolean(KEY_CHARGING_ONLY, chargingOnlyDownload)
+                .putBoolean(KEY_DEFAULT_PIN, defaultPinCompletedAudio)
+                .putBoolean(KEY_AUTO_POLL, autoPollWhileOpen)
+                .apply()
+            cachedConfig = null
+        }
         return load()
     }
 
@@ -152,6 +170,9 @@ class VmTtsConfigStore(context: Context) {
 
     companion object {
         private const val TAG = "VmTtsConfigStore"
+        private val cacheLock = Any()
+        @Volatile
+        private var cachedConfig: VmTtsLocalConfig? = null
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val KEY_ALIAS = "omnitrack_vm_tts_secret_v1"
         private const val AES_GCM = "AES/GCM/NoPadding"

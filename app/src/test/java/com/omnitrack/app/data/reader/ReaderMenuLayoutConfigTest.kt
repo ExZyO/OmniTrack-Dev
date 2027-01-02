@@ -47,15 +47,23 @@ class ReaderMenuLayoutConfigTest {
         val reordered = cfg.reorderOverflow(0, 2)
         assertEquals(
             listOf(
-                ReaderMenuAction.BOOK_INFO.key,
-                ReaderMenuAction.HISTORY.key,
                 ReaderMenuAction.KEEP_AWAKE.key,
+                ReaderMenuAction.BOOK_INFO.key,
+                ReaderMenuAction.TTS_CACHE.key,
+                ReaderMenuAction.HISTORY.key,
                 ReaderMenuAction.SETTINGS.key
             ),
             reordered.overflowActions
         )
         val decoded = ReaderMenuLayoutConfig.decode(reordered.encode())
         assertEquals(reordered.overflowActions, decoded.overflowActions)
+    }
+
+    @Test
+    fun ttsCacheAction_isAvailableAndAudioFocusDoesNotDuplicateReadAloud() {
+        assertTrue(ReaderMenuAction.TTS_CACHE.key in ReaderMenuLayoutConfig.STANDARD.overflowActions)
+        assertTrue(ReaderMenuAction.TTS_CACHE.key in ReaderMenuLayoutConfig.AUDIO_FOCUS.topBarActions)
+        assertTrue(ReaderMenuAction.LISTEN.key !in ReaderMenuLayoutConfig.AUDIO_FOCUS.overflowActions)
     }
 
     @Test

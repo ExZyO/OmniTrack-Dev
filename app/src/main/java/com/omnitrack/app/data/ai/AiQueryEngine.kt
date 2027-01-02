@@ -58,22 +58,51 @@ class AiQueryEngine(
         rawQuery: String,
         geminiApiKey: String? = null,
         openRouterApiKey: String? = null,
-        geminiModel: String? = null
+        geminiModel: String? = null,
+        cerebrasApiKey: String? = null,
+        groqApiKey: String? = null
     ): AiQueryResult = withContext(Dispatchers.IO) {
         val trimmed = rawQuery.trim()
         if (trimmed.length < 3) return@withContext AiQueryResult(resolvedTitle = trimmed)
 
         var lastErrorMsg: String? = null
 
-        // 1. Try Gemini API first if configured
+        // 1. Nuvio-style fast path: Cerebras (~200-500ms) -> Groq (~300-700ms) -> Gemini Flash -> OpenRouter
+        val cleanCerebrasKey = cerebrasApiKey?.trim().orEmpty()
+        if (cleanCerebrasKey.isNotEmpty()) {
+            val (res, err) = resolveWithOpenAiCompatible(
+                query = trimmed,
+                endpoint = "https://api.cerebras.ai/v1/chat/completions",
+                apiKey = cleanCerebrasKey,
+                model = "llama-3.3-70b",
+                providerLabel = "Cerebras"
+            )
+            if (res != null) return@withContext res
+            lastErrorMsg = err
+        }
+
+        val cleanGroqKey = groqApiKey?.trim().orEmpty()
+        if (cleanGroqKey.isNotEmpty()) {
+            val (res, err) = resolveWithOpenAiCompatible(
+                query = trimmed,
+                endpoint = "https://api.groq.com/openai/v1/chat/completions",
+                apiKey = cleanGroqKey,
+                model = "llama-3.3-70b-versatile",
+                providerLabel = "Groq"
+            )
+            if (res != null) return@withContext res
+            if (lastErrorMsg == null) lastErrorMsg = err
+        }
+
+        // 2. Gemini API (fast standard generateContent with gemini-2.5-flash default & thinking disabled)
         val cleanGeminiKey = geminiApiKey?.trim().orEmpty()
         if (cleanGeminiKey.isNotEmpty()) {
             val (geminiResult, geminiError) = resolveWithGemini(trimmed, cleanGeminiKey, geminiModel)
             if (geminiResult != null) return@withContext geminiResult
-            lastErrorMsg = geminiError
+            if (lastErrorMsg == null) lastErrorMsg = geminiError
         }
 
-        // 2. Try OpenRouter API if configured
+        // 3. OpenRouter API fallback
         val cleanOpenRouterKey = openRouterApiKey?.trim().orEmpty()
         if (cleanOpenRouterKey.isNotEmpty()) {
             val (openRouterResult, openRouterError) = resolveWithOpenRouter(trimmed, cleanOpenRouterKey)
@@ -81,7 +110,7 @@ class AiQueryEngine(
             if (lastErrorMsg == null) lastErrorMsg = openRouterError
         }
 
-        // 3. Smart Local Heuristic Fallback (preserving any API error message for clean UI notice)
+        // 4. Smart Local Heuristic Fallback (preserving any API error message for clean UI notice)
         resolveWithLocalHeuristics(trimmed).copy(errorMessage = lastErrorMsg)
     }
 
@@ -118,15 +147,17 @@ class AiQueryEngine(
         apiKey: String,
         preferredModel: String? = null
     ): Pair<AiQueryResult?, String?> {
-        // No NetworkPacer here: AI search is user-initiated and must not queue
-        // behind background metadata/enrichment calls (shared semaphore).
+        // Nuvio-style speed & reliability: default to fast non-thinking gemini-2.5-flash on standard
+        // generateContent (typically ~0.7–1.5s) instead of slow experimental /interactions endpoints.
         val prompt = buildSearchPrompt(query)
-        val preferred = preferredModel?.trim()?.takeIf { it.isNotBlank() } ?: "gemini-4-hydrogen"
+        val rawPreferred = preferredModel?.trim()?.takeIf { it.isNotBlank() }
+        val preferred = when {
+            rawPreferred == null || rawPreferred == "gemini-4-hydrogen" -> "gemini-2.5-flash"
+            else -> rawPreferred
+        }
 
-        // Primary attempt gets the 8s client cap. One fast non-thinking
-        // fallback gets 6s. Total worst case ~14s, not minutes.
         val primary = if (preferred.startsWith("gemini-4")) {
-            callGeminiInteractions(prompt, preferred, apiKey, timeoutSeconds = 8)
+            callGeminiInteractions(prompt, preferred, apiKey, timeoutSeconds = 6)
         } else {
             callGeminiGenerateContent(
                 prompt = prompt,
@@ -134,27 +165,82 @@ class AiQueryEngine(
                 apiKey = apiKey,
                 useThinkingLevelLow = preferred.startsWith("gemini-3"),
                 disableThinkingBudget25 = preferred.startsWith("gemini-2.5"),
-                timeoutSeconds = 8
+                timeoutSeconds = 6
             )
         }
         if (primary.result != null) return primary.result to null
 
-        if (preferred != "gemini-2.5-flash") {
-            val fallback = callGeminiGenerateContent(
+        val fallbackModels = listOf("gemini-2.5-flash", "gemini-2.0-flash").filter { it != preferred }
+        var lastErr = primary.error
+        for (fbModel in fallbackModels) {
+            val fb = callGeminiGenerateContent(
                 prompt = prompt,
-                modelName = "gemini-2.5-flash",
+                modelName = fbModel,
                 apiKey = apiKey,
                 useThinkingLevelLow = false,
-                disableThinkingBudget25 = true,
-                timeoutSeconds = 6
+                disableThinkingBudget25 = fbModel.startsWith("gemini-2.5"),
+                timeoutSeconds = 5
             )
-            if (fallback.result != null) return fallback.result to null
-            val err = listOfNotNull(primary.error, fallback.error)
-                .firstOrNull { "limit" in it.lowercase() || "key" in it.lowercase() }
-                ?: fallback.error ?: primary.error
-            return null to (err ?: "AI returned an unreadable response — showing standard search")
+            if (fb.result != null) return fb.result to null
+            if (lastErr == null || "limit" in (fb.error ?: "").lowercase() || "key" in (fb.error ?: "").lowercase()) {
+                lastErr = fb.error ?: lastErr
+            }
         }
-        return null to (primary.error ?: "AI returned an unreadable response — showing standard search")
+        return null to (lastErr ?: "AI returned an unreadable response — showing standard search")
+    }
+
+    private fun resolveWithOpenAiCompatible(
+        query: String,
+        endpoint: String,
+        apiKey: String,
+        model: String,
+        providerLabel: String
+    ): Pair<AiQueryResult?, String?> {
+        return try {
+            val prompt = buildSearchPrompt(query)
+            val payload = buildJsonObject {
+                put("model", model)
+                put("temperature", 0.2)
+                put("max_tokens", 512)
+                put("response_format", buildJsonObject { put("type", "json_object") })
+                put("messages", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        put("content", prompt)
+                    })
+                })
+            }
+            val request = Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer $apiKey")
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newBuilder().callTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
+                .newCall(request).execute().use { response ->
+                    val rawBody = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val err = classifyHttpError(response.code, rawBody)
+                        AppLogger.w("AiQueryEngine", "$providerLabel HTTP ${response.code}: ${rawBody.take(240)}")
+                        return null to err
+                    }
+                    val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
+                        ?: return null to "$providerLabel returned an unreadable response"
+                    val content = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+                        ?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val parsed = parseAiResponseJson(content, usedModel = "$providerLabel/$model")
+                    if (parsed != null) parsed to null
+                    else null to "$providerLabel returned an unreadable response"
+                }
+        } catch (e: Exception) {
+            val msg = if (e is SocketTimeoutException || e is InterruptedIOException) {
+                "$providerLabel search timed out"
+            } else {
+                "$providerLabel could not connect"
+            }
+            AppLogger.w("AiQueryEngine", "$providerLabel error: ${e.javaClass.simpleName}")
+            null to msg
+        }
     }
 
     private fun callGeminiInteractions(

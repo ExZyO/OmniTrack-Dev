@@ -114,6 +114,8 @@ fun OmniReaderOverlaysHost(
     onPreviewTtsVoice: (String) -> Unit = {},
     onStopPreviewTtsVoice: () -> Unit = {},
     onOpenSystemTtsSettings: () -> Unit = {},
+    onRegenerateCurrentTtsLine: (() -> Unit)? = null,
+    onRegenerateCurrentTtsChapter: (() -> Unit)? = null,
     rsvpSeedFraction: Float = 0f,
     onRestoreHistoryEntry: ((ReaderPositionJumpPoint) -> Unit)? = null,
     onSelectionDismissed: () -> Unit = {},
@@ -369,6 +371,8 @@ fun OmniReaderOverlaysHost(
         isPreviewLoading = isPreviewLoading,
         onPreviewTtsVoice = onPreviewTtsVoice,
         onStopPreviewTtsVoice = onStopPreviewTtsVoice,
-        onOpenSystemTtsSettings = onOpenSystemTtsSettings
+        onOpenSystemTtsSettings = onOpenSystemTtsSettings,
+        onRegenerateCurrentTtsLine = onRegenerateCurrentTtsLine,
+        onRegenerateCurrentTtsChapter = onRegenerateCurrentTtsChapter
     )
 }

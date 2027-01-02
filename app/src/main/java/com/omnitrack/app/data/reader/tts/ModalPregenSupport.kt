@@ -391,7 +391,7 @@ internal object ModalPregenRunner {
                     )
                 }
                 val userMsg = (err as? ModalTtsException)?.userMessage
-                    ?: "Modal Fish generation failed. Tap Retry to continue from cached progress."
+                    ?: "Modal generation failed. Tap Retry to continue from cached progress."
                 return ModalPregenRunOutcome.Failed(item.index, windowChunk.cacheKey, userMsg)
             } finally {
                 onWindowInFlightChange(windowChunk.cacheKey, false)

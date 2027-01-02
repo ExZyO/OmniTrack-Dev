@@ -148,6 +148,9 @@ class VmTtsServerApp:
 
         async def _on_cleanup(_app: web.Application) -> None:
             await self.runner.stop()
+            close_fn = getattr(self.fish_provider, "close", None)
+            if callable(close_fn):
+                await close_fn()
             self.storage.close()
 
         app.on_startup.append(_on_startup)
@@ -178,6 +181,9 @@ class VmTtsServerApp:
                 "ok": True,
                 "workerVersion": __version__,
                 "modalServiceFingerprint": self.env_cfg.modal_fingerprint,
+                "activeFishWorkers": self.runner.active_fish_workers,
+                "activeModalWorkers": self.runner.active_modal_workers,
+                "effectiveFishConcurrency": self.runner.effective_fish_concurrency(),
                 "engines": {
                     "fishApi": {"configured": self.env_cfg.fish_configured, "healthy": self.env_cfg.fish_configured},
                     "modalFish": {"configured": self.env_cfg.modal_configured, "healthy": self.env_cfg.modal_configured},
@@ -200,6 +206,7 @@ class VmTtsServerApp:
             return json_error(400, "VALIDATION_FAILED", "Config body must be a JSON object.")
         updated = self.storage.update_runtime_config(patch)
         self.storage.record_audit("CONFIG_UPDATED", device_id=self._principal(request).device_id)
+        self.runner.notify_work_available()
         return web.json_response(updated.to_api_dict())
 
     async def handle_estimates(self, request: web.Request) -> web.Response:

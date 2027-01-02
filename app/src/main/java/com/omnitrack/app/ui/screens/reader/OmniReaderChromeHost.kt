@@ -148,6 +148,8 @@ internal fun BoxScope.OmniReaderChromeHost(
         quickNoticeNonce++
     }
 
+    var showTtsCacheFromMenu by remember { mutableStateOf(false) }
+
     val dispatchReaderMenuAction: (ReaderMenuAction) -> Unit = { action ->
         when (action) {
             ReaderMenuAction.READIUM -> onToggleReadiumEngine(!readiumEnabled)
@@ -193,6 +195,10 @@ internal fun BoxScope.OmniReaderChromeHost(
             ReaderMenuAction.HIGHLIGHTS -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(2) }
             ReaderMenuAction.NOTES -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(3) }
             ReaderMenuAction.READ_ALOUD -> onStartOrFocusReadAloud()
+            ReaderMenuAction.TTS_CACHE -> {
+                onShowOverlayChange(false)
+                showTtsCacheFromMenu = true
+            }
             ReaderMenuAction.AUDIOBOOK -> {
                 onShowOverlayChange(false)
                 onShowAudiobookControlsChange(true)
@@ -456,6 +462,10 @@ internal fun BoxScope.OmniReaderChromeHost(
                 showInReaderNameReplacement = false
             }
         )
+    }
+
+    if (showTtsCacheFromMenu) {
+        ReaderTtsCacheManagerDialog(onDismiss = { showTtsCacheFromMenu = false })
     }
 
     // Instant live floating HUD notice (replaces slow Android Toast queueing)

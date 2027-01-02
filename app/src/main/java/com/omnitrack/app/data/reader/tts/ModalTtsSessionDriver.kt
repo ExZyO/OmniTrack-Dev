@@ -181,6 +181,10 @@ internal class ModalTtsSessionDriver(
 
     fun isPlaybackActive(): Boolean = playbackJob?.isActive == true
 
+    fun currentActiveWindowCacheKey(): String? = windowCacheKeys.getOrNull(activePlaybackWindowIndex)
+
+    fun activeChapterWindowCacheKeys(): List<String> = windowCacheKeys.toList()
+
     /**
      * True only when the exact start window is already in memory/disk, so starting will not
      * wake the GPU for that window. Call on IO: config, planning, hashing and disk peek.
@@ -570,14 +574,17 @@ internal class ModalTtsSessionDriver(
         showUiProgress: Boolean
     ): List<ModalValidatedChunk> {
         memoryBuffer.get(cacheKey)?.let { hit ->
+            AppLogger.i("ModalTTS", "[OBS] cache_hit=ram window=#${window.windowIndex}")
             recordWindowMetadata(cacheKey, hit, null)
+            onStateUpdate { it.copy(isBuffering = false, bufferingNote = null) }
             return hit
         }
 
         val expectedCount = window.chunks.size
         diskCache.get(cacheKey, expectedCount)?.let { hit ->
-            AppLogger.d("ModalTTS", "Window #${window.windowIndex} DISK HIT (${hit.size} chunks)")
+            AppLogger.i("ModalTTS", "[OBS] cache_hit=disk window=#${window.windowIndex} chunks=${hit.size}")
             recordWindowMetadata(cacheKey, hit, null)
+            onStateUpdate { it.copy(isBuffering = false, bufferingNote = null) }
             cacheManager.index.recordRead(
                 provider = TtsCacheProvider.MODAL,
                 cacheKey = cacheKey,
@@ -597,7 +604,9 @@ internal class ModalTtsSessionDriver(
             return hit
         }
 
+        AppLogger.i("ModalTTS", "[OBS] cache_miss window=#${window.windowIndex}")
         if (showUiProgress) {
+            onStateUpdate { it.copy(isBuffering = true) }
             startElapsedBufferingTicker(window.windowIndex + 1, totalWindows, playGen, currentPlayGen)
         }
         return try {
@@ -841,30 +850,17 @@ internal class ModalTtsSessionDriver(
         config: ModalTtsServerConfig,
         settings: ReaderThemeSettings,
         keys: List<String>
-    ): String {
-        val normUrl = ModalTtsProtocol.normalizeBaseUrl(config.ttsUrl).lowercase()
-        return buildString {
-            append(normUrl).append('|')
-            append(settings.ttsModalVoiceName.trim()).append('|')
-            append(settings.ttsModalBitrateKbps).append('|')
-            append(settings.ttsModalTemperature).append('|')
-            append(settings.ttsModalTopP).append('|')
-            append(settings.ttsModalMaxNewTokens).append('|')
-            append(keys.joinToString(","))
-        }
+    ): String = buildString {
+        append(ModalTtsProtocol.normalizeBaseUrl(config.ttsUrl).lowercase()).append('|')
+        append(settings.ttsModalVoiceName.trim()).append('|').append(settings.ttsModalBitrateKbps).append('|')
+        append(settings.ttsModalTemperature).append('|').append(settings.ttsModalTopP).append('|')
+        append(settings.ttsModalMaxNewTokens).append('|').append(keys.joinToString(","))
     }
 
-    private fun validateRuntimeConfig(
-        config: ModalTtsServerConfig,
-        settings: ReaderThemeSettings
-    ): String? {
+    private fun validateRuntimeConfig(config: ModalTtsServerConfig, settings: ReaderThemeSettings): String? {
         ModalTtsProtocol.validateUrl(config.ttsUrl, "TTS Server URL")?.let { return it }
-        val cleanKey = ModalTtsProtocol.sanitizeApiKey(config.apiKey)
-        ModalTtsProtocol.validateApiKey(cleanKey)?.let { return it }
-        if (settings.ttsModalVoiceName.isBlank()) {
-            return "Choose a Modal voice in Voices & Engine settings first."
-        }
-        return null
+        ModalTtsProtocol.validateApiKey(ModalTtsProtocol.sanitizeApiKey(config.apiKey))?.let { return it }
+        return if (settings.ttsModalVoiceName.isBlank()) "Choose a Modal voice in Voices & Engine settings first." else null
     }
 
     companion object {

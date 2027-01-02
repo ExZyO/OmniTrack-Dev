@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.HorizontalDivider
@@ -102,6 +103,7 @@ internal fun iconForReaderMenuAction(action: ReaderMenuAction): ImageVector = wh
     ReaderMenuAction.HIGHLIGHTS -> Icons.Filled.BorderColor
     ReaderMenuAction.NOTES -> Icons.Filled.EditNote
     ReaderMenuAction.READ_ALOUD -> Icons.Filled.RecordVoiceOver
+    ReaderMenuAction.TTS_CACHE -> Icons.Filled.Storage
     ReaderMenuAction.AUDIOBOOK -> Icons.Filled.Headphones
     ReaderMenuAction.CINEMATIC -> Icons.Filled.AutoAwesome
     ReaderMenuAction.CONTINUOUS -> Icons.Filled.AllInclusive

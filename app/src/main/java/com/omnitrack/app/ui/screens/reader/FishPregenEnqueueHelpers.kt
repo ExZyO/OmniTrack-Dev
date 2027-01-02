@@ -442,7 +442,7 @@ internal suspend fun submitSingleBookPlanToVm(
     if (modalPlan != null) {
         val health = client.getHealth(vmCfg.baseUrl, vmCfg.bearerToken)
         if (!health.engines.modalFish.configured) {
-            error("Modal Fish is not configured on your VM worker yet.")
+            error("Modal is not configured on your VM worker yet.")
         }
         val phoneFp = VmTtsPayloadBuilder.modalServiceFingerprint(ModalTtsConfigStore(context.applicationContext).load().ttsUrl)
         if (phoneFp.isNotBlank() && health.modalServiceFingerprint.isNotBlank() && phoneFp != health.modalServiceFingerprint) {

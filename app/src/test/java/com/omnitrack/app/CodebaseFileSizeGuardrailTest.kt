@@ -75,7 +75,6 @@ class CodebaseFileSizeGuardrailTest {
             "com/omnitrack/app/ui/screens/reader/ReaderSelectionHighlightMenu.kt" to 1196,
             "com/omnitrack/app/ui/screens/reader/ReaderSelectionLayoutRegistry.kt" to 1023,
             "com/omnitrack/app/ui/screens/reader/ReaderSideEffectsHost.kt" to 830,
-            "com/omnitrack/app/ui/screens/reader/ReaderTtsFishApiPanel.kt" to 1294,
             "com/omnitrack/app/ui/screens/reader/ReaderTtsModalPanel.kt" to 932,
             "com/omnitrack/app/ui/screens/reader/ReadiumCanvasEffects.kt" to 861,
             "com/omnitrack/app/ui/screens/reader/ReadiumCanvasHost.kt" to 2375,

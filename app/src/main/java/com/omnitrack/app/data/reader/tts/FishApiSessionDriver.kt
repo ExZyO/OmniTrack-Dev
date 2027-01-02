@@ -119,6 +119,14 @@ internal class FishApiSessionDriver(
         pcmPlayer.setPlaybackSpeedPitch(speed, pitch)
     }
 
+    fun currentActiveChunkCacheKey(): String? = synchronized(sessionStateLock) {
+        chunkCacheKeys.getOrNull(currentPlanCursor)
+    }
+
+    fun activeChapterChunkCacheKeys(): List<String> = synchronized(sessionStateLock) {
+        chunkCacheKeys.toList()
+    }
+
     fun isInitialRangeCached(
         blocks: List<EpubBlock>,
         startBlockIndex: Int,
@@ -563,7 +571,9 @@ internal class FishApiSessionDriver(
             throw priorErr
         }
         memoryBuffer.get(cacheKey)?.let { hit ->
+            AppLogger.i("FishApiTTS", "[OBS] cache_hit=ram chunk=#${planItem.planIndex}")
             durationsByKey[cacheKey] = hit.durationMs
+            onStateUpdate { it.copy(isBuffering = false, bufferingNote = null) }
             return hit
         }
         chunkFetcher.readDiskChunk(
@@ -574,14 +584,17 @@ internal class FishApiSessionDriver(
             partIndex = planItem.planIndex,
             totalParts = plannedChunks.size
         )?.let { hit ->
-            AppLogger.d("FishApiTTS", "Chunk #${planItem.planIndex} DISK HIT (${hit.audioBytes.size}B, ${hit.durationMs}ms)")
+            AppLogger.i("FishApiTTS", "[OBS] cache_hit=disk chunk=#${planItem.planIndex} bytes=${hit.audioBytes.size}")
             durationsByKey[cacheKey] = hit.durationMs
+            onStateUpdate { it.copy(isBuffering = false, bufferingNote = null) }
             if (activeSessionFingerprint == sessionFingerprint) {
                 memoryBuffer.put(cacheKey, planItem.planIndex, hit, currentPlanCursor)
             }
             return hit
         }
+        AppLogger.i("FishApiTTS", "[OBS] cache_miss chunk=#${planItem.planIndex}")
         if (showUiProgress) {
+            onStateUpdate { it.copy(isBuffering = true) }
             startElapsedBufferingTicker(params.model, playGen, currentPlayGen)
         }
         return try {
@@ -763,29 +776,18 @@ internal class FishApiSessionDriver(
         }
     }
 
-    private fun buildSessionFingerprint(params: FishRequestParams, keys: List<String>): String {
-        return buildString {
-            append(params.model.id).append('|')
-            append(params.referenceId).append('|')
-            append(params.format).append('|')
-            append(params.effectiveBitrate).append('|')
-            append(params.effectiveLatency).append('|')
-            append(params.effectiveTemperatureKey).append('|')
-            append(params.effectiveTopPKey).append('|')
-            append(params.effectiveChunkLengthKey).append('|')
-            append(keys.joinToString(","))
-        }
+    private fun buildSessionFingerprint(params: FishRequestParams, keys: List<String>): String = buildString {
+        append(params.model.id).append('|').append(params.referenceId).append('|')
+        append(params.format).append('|').append(params.effectiveBitrate).append('|')
+        append(params.effectiveLatency).append('|').append(params.effectiveTemperatureKey).append('|')
+        append(params.effectiveTopPKey).append('|').append(params.effectiveChunkLengthKey).append('|')
+        append(keys.joinToString(","))
     }
 
-    private fun validateRuntimeConfig(
-        config: FishApiServerConfig,
-        params: FishRequestParams
-    ): String? {
+    private fun validateRuntimeConfig(config: FishApiServerConfig, params: FishRequestParams): String? {
         val cleanKey = FishApiProtocol.sanitizeApiKey(config.apiKey)
         FishApiProtocol.validateApiKey(cleanKey)?.let { return it }
-        if (params.referenceId.isNotEmpty()) {
-            FishApiProtocol.validateReferenceId(params.referenceId)?.let { return it }
-        }
+        if (params.referenceId.isNotEmpty()) FishApiProtocol.validateReferenceId(params.referenceId)?.let { return it }
         return null
     }
 

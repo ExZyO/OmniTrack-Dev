@@ -1,6 +1,7 @@
 package com.omnitrack.app.ui.screens.reader
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -109,13 +110,24 @@ fun ReaderTtsOptionsScreen(
     onOpenVoicePicker: () -> Unit,
     onOpenCharFilters: () -> Unit,
     onOpenSystemTtsSettings: () -> Unit,
+    onRegenerateCurrentLine: (() -> Unit)? = null,
+    onRegenerateCurrentChapter: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     var showDivideMenu by remember { mutableStateOf(false) }
     var showCacheManager by remember { mutableStateOf(false) }
+    var pendingRegenerateScope by remember { mutableStateOf<String?>(null) }
     var cacheSummaryText by remember { mutableStateOf("View & manage downloaded chapters") }
     val divideMode = TtsDivideMode.fromKey(settings.ttsDivideBy)
+
+    BackHandler(enabled = true) {
+        when {
+            showCacheManager -> showCacheManager = false
+            showDivideMenu -> showDivideMenu = false
+            else -> onDismiss()
+        }
+    }
 
     LaunchedEffect(showCacheManager) {
         if (!showCacheManager) {
@@ -162,15 +174,7 @@ fun ReaderTtsOptionsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Engine & Voice", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         Text(
-                            text = when (settings.ttsEngine) {
-                                "SYSTEM" -> "Android System TTS"
-                                "FISH_API" -> {
-                                    val voice = settings.ttsFishApiVoiceDisplay.ifBlank { settings.ttsFishApiVoiceId.ifBlank { "Default Voice" } }
-                                    "Fish API (${settings.ttsFishApiModel}) · $voice"
-                                }
-                                "MODAL" -> "Modal Fish TTS · ${settings.ttsModalVoiceName.ifBlank { "Not configured" }}"
-                                else -> "Built-in Edge-TTS · ${settings.ttsEdgeVoiceDisplay}"
-                            },
+                            text = TtsEngineDisplayNames.activeEngineSummary(settings),
                             color = Color.White.copy(alpha = 0.72f),
                             fontSize = 12.sp
                         )
@@ -300,6 +304,11 @@ fun ReaderTtsOptionsScreen(
                 }
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
 
+                ReaderTtsRegenerateSection(
+                    onRequestRedoLine = onRegenerateCurrentLine?.let { { pendingRegenerateScope = "line" } },
+                    onRequestRedoChapter = onRegenerateCurrentChapter?.let { { pendingRegenerateScope = "chapter" } }
+                )
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -318,6 +327,20 @@ fun ReaderTtsOptionsScreen(
 
         if (showCacheManager) {
             ReaderTtsCacheManagerDialog(onDismiss = { showCacheManager = false })
+        }
+
+        pendingRegenerateScope?.let { scopeTarget ->
+            ReaderTtsRegenerateConfirmDialog(
+                scopeTarget = scopeTarget,
+                settings = settings,
+                onDismiss = { pendingRegenerateScope = null },
+                onConfirm = {
+                    val isChapter = scopeTarget == "chapter"
+                    pendingRegenerateScope = null
+                    if (isChapter) onRegenerateCurrentChapter?.invoke() else onRegenerateCurrentLine?.invoke()
+                    onDismiss()
+                }
+            )
         }
     }
 }
@@ -731,13 +754,8 @@ fun ReaderTtsCharFiltersDialog(
                     textStyle = TextStyle(color = Color.White, fontSize = 13.5.sp),
                     cursorBrush = SolidColor(ACCENT_GOLD),
                     decorationBox = { inner ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(9.dp))
-                                .padding(horizontal = 10.dp, vertical = 10.dp)
-                        ) {
+                        Box(Modifier.clip(RoundedCornerShape(9.dp)).background(Color.White.copy(alpha = 0.08f))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(9.dp)).padding(10.dp)) {
                             if (newReplacement.isEmpty()) Text("Speak as (or skip)", color = Color.White.copy(alpha = 0.48f), fontSize = 13.sp)
                             inner()
                         }
@@ -752,10 +770,7 @@ fun ReaderTtsCharFiltersDialog(
                             newReplacement = ""
                         }
                     },
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(ACCENT_GOLD)
+                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(9.dp)).background(ACCENT_GOLD)
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = "Add filter", tint = Color.Black, modifier = Modifier.size(19.dp))
                 }
@@ -776,9 +791,7 @@ fun ReaderTtsCharFiltersDialog(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { showRegexHelp = false }) {
-                    Text("OK", color = ACCENT_GOLD, fontWeight = FontWeight.Bold)
-                }
+                TextButton(onClick = { showRegexHelp = false }) { Text("OK", color = ACCENT_GOLD, fontWeight = FontWeight.Bold) }
             }
         )
     }

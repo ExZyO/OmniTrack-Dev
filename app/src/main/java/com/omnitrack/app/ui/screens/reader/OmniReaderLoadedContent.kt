@@ -1200,18 +1200,16 @@ private fun OmniReaderLoadedOverlaysArea(
         onPreviewTtsVoice = { voiceShortName -> deps.ttsController.previewEdgeVoice(voiceShortName) },
         onStopPreviewTtsVoice = { deps.ttsController.stopPreview() },
         onOpenSystemTtsSettings = { openAndroidTtsSettings(data.context) },
+        onRegenerateCurrentTtsLine = { deps.ttsController.regenerateCurrentLine() },
+        onRegenerateCurrentTtsChapter = { deps.ttsController.regenerateCurrentChapter() },
         rsvpSeedFraction = if (readium.readiumEnabled) readium.readiumChapterProgression().toFloat() else 0f,
         onRestoreHistoryEntry = readium.onRestoreHistoryEntry,
         onSelectionDismissed = { readiumController?.clearSelection() },
         onSelectParagraphOverride = if (readium.readiumEnabled && readiumController != null) {
             {
                 dispatchReadiumSelectParagraph(
-                    scope = data.scope,
-                    readiumController = readiumController,
-                    activeSelection = ui.activeSelection,
-                    readiumChapterIndex = readium.readiumChapterIndex,
-                    onActiveSelectionChange = { ui.activeSelection = it }
-                )
+                    data.scope, readiumController, ui.activeSelection, readium.readiumChapterIndex
+                ) { ui.activeSelection = it }
             }
         } else null
     )

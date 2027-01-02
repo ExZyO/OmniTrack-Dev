@@ -324,21 +324,11 @@ fun ReaderTtsOverlayDock(
     onFallbackToEngine: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val engineLabel = when (settings.ttsEngine) {
-        "SYSTEM" -> "Android System TTS"
-        "FISH_API" -> {
-            val voice = settings.ttsFishApiVoiceDisplay.ifBlank {
-                settings.ttsFishApiVoiceId.ifBlank { "Default" }
-            }
-            "Fish API · $voice (${settings.ttsFishApiModel})"
-        }
-        "MODAL" -> "Modal Fish · ${settings.ttsModalVoiceName.ifBlank { "No voice" }}"
-        else -> "Edge-TTS · ${settings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }}"
-    }
+    val engineLabel = TtsEngineDisplayNames.activeEngineSummary(settings)
     val statusBadge = when {
         !ttsState.statusNote.isNullOrBlank() -> ttsState.statusNote
-        ttsState.isBuffering && settings.ttsEngine == "FISH_API" -> "Generating…"
-        ttsState.isBuffering && !ttsState.bufferingNote.isNullOrBlank() -> "Waking…"
+        ttsState.isBuffering && settings.ttsEngine == "FISH_API" && !ttsState.bufferingNote.isNullOrBlank() -> "Generating…"
+        ttsState.isBuffering && settings.ttsEngine == "MODAL" && !ttsState.bufferingNote.isNullOrBlank() -> "Waking…"
         ttsState.isBuffering -> "Buffering…"
         ttsState.sleepTimerRemainingSec > 0 -> {
             val mins = (ttsState.sleepTimerRemainingSec + 59) / 60
@@ -351,6 +341,7 @@ fun ReaderTtsOverlayDock(
             val target = ttsState.bufferedTarget.coerceAtLeast(ttsState.bufferedAhead)
             if (target > 0) "Buffered ${ttsState.bufferedAhead}/$target · $timeStr" else "Buffered $timeStr"
         }
+        ttsState.isPlaying && (settings.ttsEngine == "MODAL" || settings.ttsEngine == "FISH_API") -> "Cached"
         else -> ""
     }
 

@@ -160,7 +160,7 @@ data class FishPregenJobRecord(
         get() = TtsCacheProvider.fromKey(providerKey) ?: TtsCacheProvider.FISH_API
 
     val engineLabel: String
-        get() = if (provider == TtsCacheProvider.MODAL) "Modal Fish" else "Fish Audio"
+        get() = if (provider == TtsCacheProvider.MODAL) "Modal" else "Fish API"
 
     val unitLabel: String
         get() = if (provider == TtsCacheProvider.MODAL) "batches" else "chunks"

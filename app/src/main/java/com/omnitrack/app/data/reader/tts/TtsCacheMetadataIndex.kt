@@ -16,7 +16,7 @@ enum class TtsCacheProvider(
     val dirName: String,
     val extension: String
 ) {
-    MODAL("MODAL", "Modal Fish", "tts_modal", ".mcache"),
+    MODAL("MODAL", "Modal", "tts_modal", ".mcache"),
     FISH_API("FISH_API", "Fish API", "tts_fish_api", ".fcache"),
     EDGE("EDGE", "Edge-TTS", "tts_edge", ".tcache");
 

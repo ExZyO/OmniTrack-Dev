@@ -56,19 +56,10 @@ private data class ChooserVoice(
     val apply: (ReaderThemeSettings) -> ReaderThemeSettings
 )
 
-private fun engineLabel(engine: String): String = when (engine) {
-    "MODAL" -> "Modal Fish"
-    "FISH_API" -> "Fish API"
-    "SYSTEM" -> "System TTS"
-    else -> "Edge TTS"
-}
+private fun engineLabel(engine: String): String = TtsEngineDisplayNames.engineLabel(engine)
 
-private fun currentVoiceLabel(engine: String, s: ReaderThemeSettings): String = when (engine) {
-    "MODAL" -> s.ttsModalVoiceName.ifBlank { "No voice selected" }
-    "FISH_API" -> s.ttsFishApiVoiceDisplay.ifBlank { "Default Voice" }
-    "SYSTEM" -> s.ttsSystemVoiceDisplay.ifBlank { "System default" }
-    else -> s.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }
-}
+private fun currentVoiceLabel(engine: String, s: ReaderThemeSettings): String =
+    TtsEngineDisplayNames.activeVoiceSummary(engine, s)
 
 /**
  * Two-step Read Aloud start: pick engine, then pick that engine's voice, then start.
@@ -124,7 +115,7 @@ internal fun ReaderTtsEngineVoiceChooserDialog(
                     }
                     ChooserRow(
                         title = "Pre-generate Audio",
-                        subtitle = "Download chapters in background · Fish Audio & Modal Fish",
+                        subtitle = "Download chapters in background · Fish API & Modal",
                         selected = false,
                         enabled = true,
                         onClick = onPreGenerate,
@@ -275,7 +266,7 @@ private suspend fun loadChooserVoices(
         names.map { name ->
             ChooserVoice(
                 title = name,
-                subtitle = "Modal Fish",
+                subtitle = "Modal",
                 selected = settings.ttsModalVoiceName == name
             ) { it.copy(ttsModalVoiceName = name) }
         }

@@ -1,6 +1,7 @@
 package com.omnitrack.app.ui.screens.reader
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -117,6 +118,7 @@ fun ReaderTtsVoicePickerScreen(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val palette = rememberTtsMenuPalette()
     DisposableEffect(Unit) {
         onDispose { onStopPreview() }
     }
@@ -127,6 +129,10 @@ fun ReaderTtsVoicePickerScreen(
     var showLangMenu by remember { mutableStateOf(false) }
     var showGenderMenu by remember { mutableStateOf(false) }
     var showCacheManager by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = true) {
+        if (showCacheManager) showCacheManager = false else onDismiss()
+    }
 
     LaunchedEffect(Unit) {
         voices = EdgeTtsClient.fetchVoices(context)
@@ -204,7 +210,7 @@ fun ReaderTtsVoicePickerScreen(
                 listOf(
                     "EDGE" to "Edge-TTS",
                     "FISH_API" to "Fish API",
-                    "MODAL" to "Modal Fish",
+                    "MODAL" to "Modal",
                     "SYSTEM" to "System TTS"
                 ).forEach { (key, label) ->
                     val selected = settings.ttsEngine == key

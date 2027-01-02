@@ -45,9 +45,8 @@ import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.tts.TtsCacheManager
 import com.omnitrack.app.data.reader.tts.TtsCacheSnapshotBuilder
 import com.omnitrack.app.data.reader.tts.TtsDivideMode
-import com.omnitrack.app.ui.screens.reader.FishApiConfigPanel
 import com.omnitrack.app.ui.screens.reader.ReaderTtsCacheManagerDialog
-import com.omnitrack.app.ui.screens.reader.ModalTtsConfigPanel
+import com.omnitrack.app.ui.screens.reader.TtsEngineDisplayNames
 import com.omnitrack.app.ui.screens.reader.openAndroidTtsSettings
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.TextPrimary
@@ -63,6 +62,7 @@ internal fun ReaderSettingsTtsAndToolsSection(
     onLiveChange: (ReaderThemeSettings) -> Unit,
     onCommit: (ReaderThemeSettings) -> Unit,
     ttsFilterRuleCount: Int,
+    onOpenVoicesAndEngine: () -> Unit,
     onOpenTtsCharFilters: () -> Unit,
     onOpenGlobalNameReplacement: () -> Unit,
     onOpenBackupImport: () -> Unit
@@ -71,58 +71,29 @@ internal fun ReaderSettingsTtsAndToolsSection(
     HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
     ReaderSettingsSectionHeader("READ ALOUD (TTS)")
 
-    val engineOptions = listOf(
-        "EDGE" to "Edge-TTS",
-        "FISH_API" to "Fish API",
-        "MODAL" to "Modal Fish",
-        "SYSTEM" to "System TTS"
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        engineOptions.chunked(2).forEach { rowItems ->
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                rowItems.forEach { (key, label) ->
-                    val selected = live.ttsEngine == key
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) Color.White else Color.White.copy(alpha = 0.08f))
-                            .border(1.dp, Color.White.copy(alpha = if (selected) 1f else 0.16f), RoundedCornerShape(8.dp))
-                            .clickable { onCommit(live.copy(ttsEngine = key)) }
-                            .padding(horizontal = 8.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) Color.Black else Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
+    // Single source of truth: opens the shared tabbed Voices & Engine screen
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenVoicesAndEngine)
+            .padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Voices & Engine", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = TtsEngineDisplayNames.activeEngineSummary(live),
+                color = TextSecondary,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
+        Icon(Icons.Filled.ChevronRight, contentDescription = "Open Voices & Engine", tint = Color.White)
     }
-    Spacer(Modifier.height(8.dp))
-
-    if (live.ttsEngine == "MODAL") {
-        ModalTtsConfigPanel(
-            settings = live,
-            onUpdateSettings = onCommit,
-            modifier = Modifier.padding(vertical = 6.dp)
-        )
-        Spacer(Modifier.height(8.dp))
-    } else if (live.ttsEngine == "FISH_API") {
-        FishApiConfigPanel(
-            settings = live,
-            onUpdateSettings = onCommit,
-            modifier = Modifier.padding(vertical = 6.dp)
-        )
-        Spacer(Modifier.height(8.dp))
-    }
+    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+    Spacer(Modifier.height(4.dp))
 
     ReaderSettingsSliderRow(
         label = "Volume",

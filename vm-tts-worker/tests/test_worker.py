@@ -340,7 +340,8 @@ def test_worker_restart_pauses_running_jobs_and_fish_5xx_never_retries_blindly(t
         assert job["status"] == "PAUSED"
         assert job["errorCode"] == "WORKER_RESTARTED"
 
-        # Resume and trigger a Fish 500 error -> fails cleanly on 1st attempt with ZERO blind retries!
+        # Resume with concurrency=1 and trigger a Fish 500 error -> fails cleanly on 1st attempt with ZERO blind retries!
+        st.update_runtime_config({"fishConcurrency": 1})
         st.resume_job(job_id, "phone-1")
         failing_fish = FakeFishProvider(fail_with=ProviderError("PROVIDER_UNAVAILABLE", "Fish 500", job_status="FAILED"))
         app = VmTtsServerApp(env, storage=st, fish_provider=failing_fish, modal_provider=FakeModalProvider(), auto_start_runner=False)
@@ -432,3 +433,151 @@ def test_storage_quota_blocks_generation_and_retention_never_deletes_active_jobs
         assert deleted2 == 1 and freed2 > 0
     finally:
         st.close()
+
+
+def test_fish_concurrency_modal_warm_sprint_and_pause_resume(tmp_path: Path):
+    """Verifies BUG-04 (PAUSING->PAUSED + Resume), BUG-08 (Fish concurrency=3 + 429 backoff), and BUG-10 (Modal sprint)."""
+
+    class ConcurrentFishProvider:
+        def __init__(self) -> None:
+            self.active = 0
+            self.max_active = 0
+            self.calls: list[str] = []
+            self.fail_429_once = True
+            self.gate = asyncio.Event()
+            self.gate.set()
+
+        async def synthesize_chunk(self, text: str, settings: dict[str, Any]) -> GeneratedAudioResult:
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+            self.calls.append(text)
+            try:
+                await self.gate.wait()
+                await asyncio.sleep(0.05)
+                if self.fail_429_once and "chunk_3" in text:
+                    self.fail_429_once = False
+                    raise ProviderError("PROVIDER_RATE_LIMITED", "429", job_status="WAITING_PROVIDER", retry_after_sec=1)
+                return GeneratedAudioResult(data=fake_ogg(text), content_type="audio/ogg", fmt="opus", duration_ms=1500)
+            finally:
+                self.active -= 1
+
+    class TrackingModalProvider(FakeModalProvider):
+        async def synthesize_window(self, texts: list[str], settings: dict[str, Any]) -> GeneratedAudioResult:
+            await asyncio.sleep(0.02)
+            return await super().synthesize_window(texts, settings)
+
+    async def run() -> None:
+        env = WorkerEnvConfig(
+            data_dir=tmp_path,
+            fish_api_key="test_fish_key",
+            modal_tts_url="https://modal-example.invalid/tts",
+            modal_api_key="test_modal_key",
+        )
+        env.ensure_dirs()
+        fish = ConcurrentFishProvider()
+        modal = TrackingModalProvider()
+        srv_app = VmTtsServerApp(env, fish_provider=fish, modal_provider=modal, auto_start_runner=True)
+        _, tok = srv_app.token_store.create_token("phone-conc", "Conc")
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        async with TestClient(TestServer(srv_app.build_web_app())) as client:
+            r = await client.patch("/api/v1/config", json={"fishConcurrency": 3}, headers=hdr)
+            assert r.status == 200
+            assert (await r.json())["fishConcurrency"] == 3
+
+            fish_texts = [f"chunk_{i} unique line for concurrency test." for i in range(6)]
+            r_fish = await client.post(
+                "/api/v1/batches",
+                json={
+                    "engine": "FISH_API",
+                    "confirmation": {"confirmedUncachedChunks": 6},
+                    "books": [make_fish_book("media:fish_c", "Fish Conc", fish_texts)],
+                },
+                headers=hdr,
+            )
+            assert r_fish.status == 201
+            fish_job_id = (await r_fish.json())["jobs"][0]["jobId"]
+
+            r_modal = await client.post(
+                "/api/v1/batches",
+                json={
+                    "engine": "MODAL_FISH",
+                    "confirmation": {"confirmedUncachedChunks": 2},
+                    "books": [make_modal_book(env.modal_tts_url, "media:modal_s", "Modal Sprint", [["m1"], ["m2"]])],
+                },
+                headers=hdr,
+            )
+            assert r_modal.status == 201
+            modal_job_id = (await r_modal.json())["jobs"][0]["jobId"]
+
+            mj: dict[str, Any] = {}
+            for _ in range(40):
+                mj = await (await client.get(f"/api/v1/jobs/{modal_job_id}", headers=hdr)).json()
+                if mj["status"] == "DOWNLOAD_READY":
+                    break
+                await asyncio.sleep(0.05)
+            assert mj["status"] == "DOWNLOAD_READY"
+            assert len(modal.calls) == 2
+            assert fish.max_active >= 2
+
+            srv_app.runner._fish_cooldown_until = 0.0
+            srv_app.runner.notify_work_available()
+            fj: dict[str, Any] = {}
+            for _ in range(60):
+                fj = await (await client.get(f"/api/v1/jobs/{fish_job_id}", headers=hdr)).json()
+                if fj["status"] == "DOWNLOAD_READY":
+                    break
+                srv_app.runner._fish_cooldown_until = 0.0
+                srv_app.runner.notify_work_available()
+                await asyncio.sleep(0.05)
+            assert fj["status"] == "DOWNLOAD_READY"
+            assert fj["completedChunks"] == 6
+
+            # BUG-04: Pause while chunks are in-flight -> settles PAUSING -> PAUSED -> Resume finishes remaining only
+            fish.gate.clear()
+            pause_texts = [f"pause_chunk_{i} line." for i in range(4)]
+            r_p = await client.post(
+                "/api/v1/batches",
+                json={
+                    "engine": "FISH_API",
+                    "confirmation": {"confirmedUncachedChunks": 4},
+                    "books": [make_fish_book("media:pause_t", "Pause Test", pause_texts)],
+                },
+                headers=hdr,
+            )
+            assert r_p.status == 201
+            p_job_id = (await r_p.json())["jobs"][0]["jobId"]
+
+            for _ in range(40):
+                if fish.active > 0:
+                    break
+                await asyncio.sleep(0.02)
+            assert fish.active > 0
+
+            p_res = await (await client.post(f"/api/v1/jobs/{p_job_id}/pause", headers=hdr)).json()
+            assert p_res["status"] == "PAUSING"
+
+            fish.gate.set()
+            pj: dict[str, Any] = {}
+            for _ in range(40):
+                pj = await (await client.get(f"/api/v1/jobs/{p_job_id}", headers=hdr)).json()
+                if pj["status"] == "PAUSED":
+                    break
+                await asyncio.sleep(0.03)
+            assert pj["status"] == "PAUSED"
+            completed_before_resume = pj["completedChunks"]
+            assert completed_before_resume < 4
+
+            calls_before_resume = len(fish.calls)
+            res_j = await (await client.post(f"/api/v1/jobs/{p_job_id}/resume", headers=hdr)).json()
+            assert res_j["status"] in ("QUEUED", "RUNNING")
+            for _ in range(50):
+                pj = await (await client.get(f"/api/v1/jobs/{p_job_id}", headers=hdr)).json()
+                if pj["status"] == "DOWNLOAD_READY":
+                    break
+                await asyncio.sleep(0.03)
+            assert pj["status"] == "DOWNLOAD_READY"
+            assert pj["completedChunks"] == 4
+            assert len(fish.calls) - calls_before_resume == 4 - completed_before_resume
+
+    asyncio.run(run())

@@ -58,18 +58,20 @@ internal fun CacheStorageOverviewSection(
     onClearEngine: (TtsCacheProvider, TtsProviderSummary) -> Unit,
     onClearAll: () -> Unit
 ) {
+    val palette = rememberTtsMenuPalette()
     val grand = snapshot.grandTotal
     Column(modifier = Modifier.fillMaxWidth()) {
+        Spacer(Modifier.height(6.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 4.dp),
+                .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "STORAGE OVERVIEW",
-                color = AccentGold,
+                text = "PHONE STORAGE OVERVIEW",
+                color = palette.accent,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp
@@ -77,7 +79,7 @@ internal fun CacheStorageOverviewSection(
             if (grand.entryCount > 0) {
                 Text(
                     text = "Clear All",
-                    color = DESTRUCTIVE_RED,
+                    color = palette.danger,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
@@ -95,14 +97,14 @@ internal fun CacheStorageOverviewSection(
         ) {
             Text(
                 text = "${TtsCacheSnapshotBuilder.formatBytes(grand.totalBytes)} · ${TtsCacheSnapshotBuilder.formatDuration(grand.totalDurationMs)} audio",
-                color = Color.White,
+                color = palette.textPrimary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold
             )
             if (grand.entryCount > 0) {
                 Text(
                     text = "Oldest ${TtsCacheSnapshotBuilder.formatShortDate(grand.oldestCreatedAtMs)} · Newest ${TtsCacheSnapshotBuilder.formatShortDate(grand.newestCreatedAtMs)} · Last used ${TtsCacheSnapshotBuilder.formatShortDate(grand.lastUsedAtMs)}",
-                    color = Color.White.copy(alpha = 0.56f),
+                    color = palette.textMuted,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp
                 )
@@ -110,7 +112,7 @@ internal fun CacheStorageOverviewSection(
         }
 
         Spacer(Modifier.height(6.dp))
-        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        HorizontalDivider(color = palette.divider)
 
         val providerRows = listOf(
             TtsCacheProvider.MODAL to snapshot.modalSummary,
@@ -127,7 +129,7 @@ internal fun CacheStorageOverviewSection(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = prov.label,
-                        color = Color.White,
+                        color = palette.textPrimary,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -135,14 +137,14 @@ internal fun CacheStorageOverviewSection(
                     val pinnedPart = if (sum.pinnedCount > 0) " · ${sum.pinnedCount} pinned" else ""
                     Text(
                         text = "${TtsCacheSnapshotBuilder.formatBytes(sum.totalBytes)} · ${sum.entryCount} $fileWord · ${TtsCacheSnapshotBuilder.formatDuration(sum.totalDurationMs)}$pinnedPart",
-                        color = Color.White.copy(alpha = 0.60f),
+                        color = palette.textSecondary,
                         fontSize = 11.5.sp
                     )
                 }
                 if (sum.entryCount > 0) {
                     Text(
                         text = "Clear",
-                        color = DESTRUCTIVE_RED,
+                        color = palette.danger,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
@@ -153,13 +155,14 @@ internal fun CacheStorageOverviewSection(
             }
             if (idx < providerRows.lastIndex) {
                 HorizontalDivider(
-                    color = Color.White.copy(alpha = 0.06f),
+                    color = palette.divider,
                     modifier = Modifier.padding(start = 16.dp)
                 )
             }
         }
 
-        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+        Spacer(Modifier.height(6.dp))
+        HorizontalDivider(thickness = 2.dp, color = palette.dividerStrong)
     }
 }
 
@@ -169,6 +172,7 @@ internal fun CacheStatusStrip(
     isWarning: Boolean,
     onDismiss: () -> Unit
 ) {
+    val palette = rememberTtsMenuPalette()
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -178,7 +182,7 @@ internal fun CacheStatusStrip(
         ) {
             Text(
                 text = message,
-                color = if (isWarning) DESTRUCTIVE_RED else PLAYING_GREEN,
+                color = if (isWarning) palette.danger else palette.success,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
                 modifier = Modifier.weight(1f)
@@ -187,12 +191,12 @@ internal fun CacheStatusStrip(
                 Icon(
                     imageVector = Icons.Filled.Close,
                     contentDescription = "Dismiss",
-                    tint = Color.White.copy(alpha = 0.65f),
+                    tint = palette.textSecondary,
                     modifier = Modifier.size(15.dp)
                 )
             }
         }
-        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        HorizontalDivider(color = palette.divider)
     }
 }
 
@@ -201,6 +205,7 @@ internal fun CacheFilterTabsRow(
     selectedProvider: TtsCacheProvider?,
     onSelectProvider: (TtsCacheProvider?) -> Unit
 ) {
+    val palette = rememberTtsMenuPalette()
     val tabs: List<Pair<TtsCacheProvider?, String>> = listOf(
         null to "All",
         TtsCacheProvider.MODAL to "Modal",
@@ -208,6 +213,14 @@ internal fun CacheFilterTabsRow(
         TtsCacheProvider.EDGE to "Edge"
     )
     Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "CACHED AUDIO ON THIS PHONE",
+            color = palette.accent,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.sp,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 2.dp)
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -225,7 +238,7 @@ internal fun CacheFilterTabsRow(
                 ) {
                     Text(
                         text = label,
-                        color = if (selected) Color.White else Color.White.copy(alpha = 0.60f),
+                        color = if (selected) palette.textPrimary else palette.textMuted,
                         fontSize = 12.5.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
@@ -236,12 +249,12 @@ internal fun CacheFilterTabsRow(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(2.dp)
-                            .background(if (selected) AccentGold else Color.Transparent)
+                            .background(if (selected) palette.accent else Color.Transparent)
                     )
                 }
             }
         }
-        HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+        HorizontalDivider(color = palette.divider)
     }
 }
 
@@ -254,6 +267,7 @@ internal fun CacheSearchAndSortRow(
     onShowSortMenuChange: (Boolean) -> Unit,
     onSelectSortMode: (TtsCacheSortMode) -> Unit
 ) {
+    val palette = rememberTtsMenuPalette()
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -264,7 +278,7 @@ internal fun CacheSearchAndSortRow(
             Icon(
                 imageVector = Icons.Filled.Search,
                 contentDescription = null,
-                tint = Color.White.copy(alpha = 0.65f),
+                tint = palette.textSecondary,
                 modifier = Modifier.size(17.dp)
             )
             Spacer(Modifier.width(10.dp))
@@ -272,13 +286,13 @@ internal fun CacheSearchAndSortRow(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
                 singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 13.5.sp),
-                cursorBrush = SolidColor(AccentGold),
+                textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.5.sp),
+                cursorBrush = SolidColor(palette.accent),
                 decorationBox = { inner ->
                     if (searchQuery.isEmpty()) {
                         Text(
                             text = "Search book, chapter, voice…",
-                            color = Color.White.copy(alpha = 0.45f),
+                            color = palette.textMuted,
                             fontSize = 13.5.sp
                         )
                     }
@@ -294,7 +308,7 @@ internal fun CacheSearchAndSortRow(
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Clear search",
-                        tint = Color.White.copy(alpha = 0.72f),
+                        tint = palette.textSecondary,
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -304,7 +318,7 @@ internal fun CacheSearchAndSortRow(
                 modifier = Modifier
                     .width(1.dp)
                     .height(18.dp)
-                    .background(Color.White.copy(alpha = 0.14f))
+                    .background(palette.dividerStrong)
             )
             Spacer(Modifier.width(10.dp))
             Box {
@@ -316,7 +330,7 @@ internal fun CacheSearchAndSortRow(
                 ) {
                     Text(
                         text = sortMode.label,
-                        color = AccentGold,
+                        color = palette.accent,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
@@ -324,21 +338,21 @@ internal fun CacheSearchAndSortRow(
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowDown,
                         contentDescription = "Sort",
-                        tint = AccentGold,
+                        tint = palette.accent,
                         modifier = Modifier.size(17.dp)
                     )
                 }
                 DropdownMenu(
                     expanded = showSortMenu,
                     onDismissRequest = { onShowSortMenuChange(false) },
-                    containerColor = Color(0xFF18181B)
+                    containerColor = palette.surface
                 ) {
                     TtsCacheSortMode.entries.forEach { mode ->
                         DropdownMenuItem(
                             text = {
                                 Text(
                                     text = mode.label,
-                                    color = if (mode == sortMode) AccentGold else Color.White,
+                                    color = if (mode == sortMode) palette.accent else palette.textPrimary,
                                     fontWeight = if (mode == sortMode) FontWeight.Bold else FontWeight.Normal
                                 )
                             },
@@ -348,7 +362,7 @@ internal fun CacheSearchAndSortRow(
                 }
             }
         }
-        HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+        HorizontalDivider(color = palette.divider)
     }
 }
 
@@ -363,6 +377,7 @@ internal fun CachedBookSection(
     onDeleteVariant: (TtsCachedVariantGroup) -> Unit,
     onTogglePinVariant: (TtsCachedVariantGroup) -> Unit
 ) {
+    val palette = rememberTtsMenuPalette()
     Column(modifier = Modifier.fillMaxWidth()) {
         // Book header row (flat, borderless)
         Row(
@@ -375,14 +390,14 @@ internal fun CachedBookSection(
             Icon(
                 imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                 contentDescription = if (expanded) "Collapse" else "Expand",
-                tint = AccentGold,
+                tint = palette.accent,
                 modifier = Modifier.size(20.dp)
             )
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = book.bookTitle,
-                    color = Color.White,
+                    color = palette.textPrimary,
                     fontSize = 14.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
@@ -395,7 +410,7 @@ internal fun CachedBookSection(
                 ) {
                     Text(
                         text = "${book.chapters.size} $chWord · ${TtsCacheSnapshotBuilder.formatBytes(book.totalBytes)} · ${TtsCacheSnapshotBuilder.formatDuration(book.totalDurationMs)}",
-                        color = Color.White.copy(alpha = 0.62f),
+                        color = palette.textSecondary,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -403,7 +418,7 @@ internal fun CachedBookSection(
                     if (book.hasActivePlaying) {
                         Text(
                             text = "· Playing",
-                            color = PLAYING_GREEN,
+                            color = palette.success,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -418,7 +433,7 @@ internal fun CachedBookSection(
                 Icon(
                     imageVector = Icons.Filled.Delete,
                     contentDescription = "Delete book cache",
-                    tint = DESTRUCTIVE_RED.copy(alpha = 0.85f),
+                    tint = palette.danger.copy(alpha = 0.85f),
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -427,7 +442,7 @@ internal fun CachedBookSection(
         if (expanded) {
             book.chapters.forEach { chapter ->
                 HorizontalDivider(
-                    color = Color.White.copy(alpha = 0.06f),
+                    color = palette.divider,
                     modifier = Modifier.padding(start = 28.dp)
                 )
                 CachedChapterBlock(
@@ -440,7 +455,7 @@ internal fun CachedBookSection(
             }
         }
 
-        HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+        HorizontalDivider(color = palette.divider)
     }
 }
 
@@ -452,6 +467,7 @@ private fun CachedChapterBlock(
     onDeleteVariant: (TtsCachedVariantGroup) -> Unit,
     onTogglePinVariant: (TtsCachedVariantGroup) -> Unit
 ) {
+    val palette = rememberTtsMenuPalette()
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -460,12 +476,9 @@ private fun CachedChapterBlock(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                val chPrefix = if (chapter.chapterIndex >= 0 && !chapter.chapterTitle.startsWith("Chapter", ignoreCase = true)) {
-                    "Ch. ${chapter.chapterIndex + 1} · "
-                } else ""
                 Text(
-                    text = "$chPrefix${chapter.chapterTitle}",
-                    color = Color.White.copy(alpha = 0.92f),
+                    text = chapter.chapterTitle.ifBlank { "Chapter ${chapter.chapterIndex + 1}" },
+                    color = palette.textPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -473,14 +486,14 @@ private fun CachedChapterBlock(
                 )
                 Text(
                     text = "${TtsCacheSnapshotBuilder.formatBytes(chapter.totalBytes)} · ${TtsCacheSnapshotBuilder.formatDuration(chapter.totalDurationMs)}",
-                    color = Color.White.copy(alpha = 0.55f),
+                    color = palette.textMuted,
                     fontSize = 11.5.sp
                 )
             }
             if (chapter.variants.size > 1) {
                 Text(
                     text = "Delete chapter",
-                    color = DESTRUCTIVE_RED,
+                    color = palette.danger,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
@@ -499,7 +512,7 @@ private fun CachedChapterBlock(
             )
             if (idx < chapter.variants.lastIndex) {
                 HorizontalDivider(
-                    color = Color.White.copy(alpha = 0.06f),
+                    color = palette.divider,
                     modifier = Modifier.padding(start = 40.dp)
                 )
             }
@@ -514,6 +527,7 @@ private fun CachedVariantRow(
     onTogglePin: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val palette = rememberTtsMenuPalette()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -527,13 +541,13 @@ private fun CachedVariantRow(
             ) {
                 Text(
                     text = variant.provider.label,
-                    color = if (variant.provider == TtsCacheProvider.EDGE) Color.White else AccentGold,
+                    color = if (variant.provider == TtsCacheProvider.EDGE) palette.textPrimary else palette.accent,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = variant.voice + if (variant.model.isNotBlank()) " · ${variant.model}" else "",
-                    color = Color.White,
+                    color = palette.textPrimary,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -543,7 +557,7 @@ private fun CachedVariantRow(
                 if (variant.isActivePlaying) {
                     Text(
                         text = "Playing",
-                        color = PLAYING_GREEN,
+                        color = palette.success,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -552,7 +566,7 @@ private fun CachedVariantRow(
             if (variant.settingsSummary.isNotBlank()) {
                 Text(
                     text = variant.settingsSummary,
-                    color = Color.White.copy(alpha = 0.56f),
+                    color = palette.textSecondary,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -560,12 +574,12 @@ private fun CachedVariantRow(
             }
             Text(
                 text = "${TtsCacheSnapshotBuilder.formatBytes(variant.totalBytes)} · ${TtsCacheSnapshotBuilder.formatDuration(variant.totalDurationMs)} · ${variant.completenessLabel}",
-                color = Color.White.copy(alpha = 0.78f),
+                color = palette.textSecondary,
                 fontSize = 11.5.sp
             )
             Text(
                 text = "Generated ${TtsCacheSnapshotBuilder.formatShortDate(variant.createdAtMs)} · Used ${TtsCacheSnapshotBuilder.formatShortDate(variant.lastUsedAtMs)}",
-                color = Color.White.copy(alpha = 0.50f),
+                color = palette.textMuted,
                 fontSize = 10.5.sp
             )
         }
@@ -578,7 +592,7 @@ private fun CachedVariantRow(
             Icon(
                 imageVector = if (variant.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                 contentDescription = if (variant.isPinned) "Unpin" else "Pin to keep",
-                tint = if (variant.isPinned) AccentGold else Color.White.copy(alpha = 0.62f),
+                tint = if (variant.isPinned) palette.accent else palette.textMuted,
                 modifier = Modifier.size(17.dp)
             )
         }
@@ -591,7 +605,7 @@ private fun CachedVariantRow(
             Icon(
                 imageVector = Icons.Filled.Delete,
                 contentDescription = "Delete cached variant",
-                tint = if (variant.isActivePlaying) Color.White.copy(alpha = 0.28f) else DESTRUCTIVE_RED,
+                tint = if (variant.isActivePlaying) palette.textMuted else palette.danger,
                 modifier = Modifier.size(17.dp)
             )
         }

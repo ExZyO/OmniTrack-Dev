@@ -126,6 +126,13 @@
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Live Read Aloud Playback & Generation Service (keeps Fish/Modal/Edge alive when leaving app) -->
+        <service
+            android:name=".data.reader.tts.ReaderTtsPlaybackService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 
 </manifest>

@@ -74,6 +74,20 @@ class HttpFishProvider:
     def __init__(self, api_key: str, base_url: str = FISH_API_BASE_URL) -> None:
         self.api_key = api_key.strip()
         self.base_url = base_url.rstrip("/")
+        self._session: aiohttp.ClientSession | None = None
+
+    def _get_session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=120),
+                connector=aiohttp.TCPConnector(limit=8, keepalive_timeout=30),
+            )
+        return self._session
+
+    async def close(self) -> None:
+        if self._session is not None and not self._session.closed:
+            await self._session.close()
+        self._session = None
 
     async def synthesize_chunk(self, text: str, settings: dict[str, Any]) -> GeneratedAudioResult:
         if not self.api_key:
@@ -119,10 +133,9 @@ class HttpFishProvider:
             "Content-Type": "application/json",
             "model": model_id,
         }
-        timeout = aiohttp.ClientTimeout(total=120)
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.post(f"{self.base_url}/v1/tts", json=body, headers=headers) as resp:
+            session = self._get_session()
+            async with session.post(f"{self.base_url}/v1/tts", json=body, headers=headers) as resp:
                     status = resp.status
                     if status in (401, 403):
                         raise ProviderError("PROVIDER_AUTH_FAILED", "Fish API key rejected by server.", job_status="PAUSED")

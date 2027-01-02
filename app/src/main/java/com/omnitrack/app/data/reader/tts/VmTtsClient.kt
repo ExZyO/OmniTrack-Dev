@@ -21,9 +21,9 @@ class VmTtsApiException(
 ) : Exception(userMessage, cause)
 
 /**
- * Authenticated HTTPS-only client for the user's self-hosted Oracle VM TTS worker.
+ * Authenticated HTTPS-only client for the user's self-hosted Remote VM TTS worker.
  * Never hardcodes any server URL, never logs bearer tokens or configured URLs, and supports
- * resumable Range downloads with exact byte-count & SHA-256 verification.
+ * stale-socket reconnect recovery and resumable Range downloads with exact SHA-256 verification.
  */
 class VmTtsClient(
     private val httpClient: OkHttpClient = defaultHttpClient()
@@ -99,13 +99,35 @@ class VmTtsClient(
             "PATCH" -> reqBuilder.patch((bodyJson ?: "{}").toRequestBody(mediaType))
             else -> error("Unsupported HTTP method $method")
         }
-        val resp = runCatching { httpClient.newCall(reqBuilder.build()).execute() }.getOrElse { err ->
-            throw VmTtsApiException(
-                code = "PROVIDER_UNAVAILABLE",
-                userMessage = "Could not reach VM worker. Check your connection and VM URL.",
-                retryable = true,
-                cause = err
-            )
+        val req = reqBuilder.build()
+        val canRetryTransport = method == "GET" || !idempotencyKey.isNullOrBlank() || path == "/api/v1/estimates"
+        var attempt = 0
+        val resp = run {
+            while (true) {
+                try {
+                    return@run httpClient.newCall(req).execute()
+                } catch (err: Throwable) {
+                    com.omnitrack.app.util.AppLogger.w(
+                        "VmTtsClient",
+                        "Transport error on $method $path attempt=$attempt type=${err.javaClass.simpleName}"
+                    )
+                    // Backgrounding / tailnet DERP transitions often leave a stale pooled socket.
+                    // Evict pooled sockets and perform one clean reconnect on safe requests.
+                    runCatching { httpClient.connectionPool.evictAll() }
+                    if (canRetryTransport && attempt == 0) {
+                        attempt++
+                        kotlinx.coroutines.delay(350L)
+                        continue
+                    }
+                    throw VmTtsApiException(
+                        code = "PROVIDER_UNAVAILABLE",
+                        userMessage = "Could not reach VM worker right now. Active jobs keep running on the VM — tap Refresh to reconnect.",
+                        retryable = true,
+                        cause = err
+                    )
+                }
+            }
+            error("unreachable")
         }
         resp.use { r ->
             val raw = r.body?.string().orEmpty()

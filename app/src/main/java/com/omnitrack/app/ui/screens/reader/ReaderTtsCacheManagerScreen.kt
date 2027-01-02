@@ -119,11 +119,13 @@ fun ReaderTtsCacheManagerDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val palette = rememberTtsMenuPalette()
     val scope = rememberCoroutineScope()
     val manager = remember(context) { TtsCacheManager.getInstance(context) }
 
     var snapshot by remember { mutableStateOf(TtsCacheSnapshot()) }
     var isLoading by remember { mutableStateOf(true) }
+    var hasLoadedOnce by remember { mutableStateOf(false) }
     var isMutating by remember { mutableStateOf(false) }
     var filterProvider by remember { mutableStateOf<TtsCacheProvider?>(null) }
     var searchQuery by remember { mutableStateOf("") }
@@ -139,11 +141,13 @@ fun ReaderTtsCacheManagerDialog(
     fun reloadCache(
         provider: TtsCacheProvider? = filterProvider,
         query: String = searchQuery,
-        sort: TtsCacheSortMode = sortMode
+        sort: TtsCacheSortMode = sortMode,
+        silent: Boolean = false
     ) {
         val generation = ++reloadGeneration
         scope.launch {
-            isLoading = true
+            // Only show the full-screen loading spinner before the initial load to eliminate flicker (BUG-06)
+            if (!silent && !hasLoadedOnce) isLoading = true
             val loaded = withContext(Dispatchers.IO) {
                 manager.loadSnapshot(
                     filterProvider = provider,
@@ -153,6 +157,7 @@ fun ReaderTtsCacheManagerDialog(
             }
             if (generation != reloadGeneration) return@launch
             snapshot = loaded
+            hasLoadedOnce = true
             if (expandedBooks.isEmpty() && loaded.books.isNotEmpty()) {
                 expandedBooks[loaded.books.first().bookId] = true
             }
@@ -191,7 +196,7 @@ fun ReaderTtsCacheManagerDialog(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(AmoledBlack)
+                .background(palette.background)
                 .statusBarsPadding()
                 .displayCutoutPadding()
                 .navigationBarsPadding()
@@ -204,30 +209,30 @@ fun ReaderTtsCacheManagerDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = palette.textPrimary)
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "TTS Audio Cache",
-                        color = Color.White,
+                        color = palette.textPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     val fileWord = if (snapshot.grandTotal.entryCount == 1) "file" else "files"
                     Text(
                         text = "${TtsCacheSnapshotBuilder.formatBytes(snapshot.grandTotal.totalBytes)} · ${snapshot.grandTotal.entryCount} $fileWord",
-                        color = Color.White.copy(alpha = 0.62f),
+                        color = palette.textSecondary,
                         fontSize = 12.sp
                     )
                 }
                 IconButton(
                     enabled = !isLoading && !isMutating,
-                    onClick = { reloadCache() }
+                    onClick = { reloadCache(silent = true) }
                 ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh cache", tint = Color.White)
+                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh cache", tint = palette.textPrimary)
                 }
             }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+            HorizontalDivider(color = palette.dividerStrong)
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -235,12 +240,12 @@ fun ReaderTtsCacheManagerDialog(
             ) {
                 // Active / queued / failed Fish & Modal on-phone pre-generation jobs
                 item(key = "fish_pregen_queue_section") {
-                    FishPregenQueueSection(onJobCompletedRefreshCache = { reloadCache() })
+                    FishPregenQueueSection(onJobCompletedRefreshCache = { reloadCache(silent = true) })
                 }
 
-                // Oracle VM background audio worker queue, storage & multi-book submission
+                // Remote VM background audio worker queue, storage & multi-book submission
                 item(key = "vm_tts_queue_section") {
-                    VmTtsQueueSection(onJobImportedRefreshCache = { reloadCache() })
+                    VmTtsQueueSection(onJobImportedRefreshCache = { reloadCache(silent = true) })
                 }
 
                 // Storage overview section (flat borderless rows)

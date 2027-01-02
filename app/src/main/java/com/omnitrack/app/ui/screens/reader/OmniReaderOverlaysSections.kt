@@ -390,7 +390,9 @@ internal fun OmniReaderViewersAndTtsHost(
     isPreviewLoading: Boolean,
     onPreviewTtsVoice: (String) -> Unit,
     onStopPreviewTtsVoice: () -> Unit,
-    onOpenSystemTtsSettings: () -> Unit
+    onOpenSystemTtsSettings: () -> Unit,
+    onRegenerateCurrentTtsLine: (() -> Unit)? = null,
+    onRegenerateCurrentTtsChapter: (() -> Unit)? = null
 ) {
     if (showRsvpOverlay) {
         val chapterWords = remember(activeChapter, compiledReplaceRules) {
@@ -487,11 +489,13 @@ internal fun OmniReaderViewersAndTtsHost(
                 scope.launch { prefManager.setReaderThemeSettings(next) }
             },
             onOpenVoicePicker = {
-                onShowTtsOptionsChange(false)
+                // Keep showTtsOptions open underneath so Android Back returns one level to Read Aloud Options
                 onShowTtsVoicePickerChange(true)
             },
             onOpenCharFilters = { onShowTtsCharFiltersChange(true) },
             onOpenSystemTtsSettings = onOpenSystemTtsSettings,
+            onRegenerateCurrentLine = onRegenerateCurrentTtsLine,
+            onRegenerateCurrentChapter = onRegenerateCurrentTtsChapter,
             onDismiss = { onShowTtsOptionsChange(false) }
         )
     }
@@ -527,13 +531,11 @@ internal fun OmniReaderViewersAndTtsHost(
                     "SYSTEM" -> "Android System TTS"
                     "FISH_API" -> {
                         val opt = com.omnitrack.app.data.reader.tts.FishApiModelOption.resolveOrDefault(liveReaderSettings.ttsFishApiModel)
-                        val voice = liveReaderSettings.ttsFishApiVoiceDisplay.ifBlank {
-                            liveReaderSettings.ttsFishApiVoiceId.ifBlank { "Default Voice" }
-                        }
-                        "Fish API ($voice · ${opt.id} — ${opt.priceHint})"
+                        val voice = TtsEngineDisplayNames.sanitizedFishVoice(liveReaderSettings)
+                        "Fish API ($voice · ${opt.label} — ${opt.priceHint})"
                     }
-                    "MODAL" -> "Modal Fish TTS (${liveReaderSettings.ttsModalVoiceName.ifBlank { "No voice selected" }})"
-                    else -> "Built-in Edge-TTS (${liveReaderSettings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }})"
+                    "MODAL" -> "Modal (${TtsEngineDisplayNames.sanitizedModalVoice(liveReaderSettings)})"
+                    else -> "Edge-TTS (${liveReaderSettings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }})"
                 }
                 Text("Begin reading aloud from here using $engineName?", color = Color.White.copy(alpha = 0.85f))
             },

@@ -53,6 +53,9 @@ import com.omnitrack.app.data.reader.ReaderTextReplacer
 import com.omnitrack.app.ui.components.TappableSlider
 import com.omnitrack.app.ui.screens.reader.CustomFontsManagerSheet
 import com.omnitrack.app.ui.screens.reader.ReaderTtsCharFiltersDialog
+import com.omnitrack.app.ui.screens.reader.ReaderTtsVoicePickerScreen
+import com.omnitrack.app.ui.screens.reader.openAndroidTtsSettings
+import androidx.activity.compose.BackHandler
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.TextMuted
@@ -77,6 +80,7 @@ fun ReaderSettingsScreen(
     val ttsFilterRules by repository.observeReaderReplaceRulesForScope(ReaderTextReplacer.GLOBAL_SCOPE, isTtsFilter = true)
         .collectAsState(initial = emptyList())
     var showTtsCharFilters by remember { mutableStateOf(false) }
+    var showVoicesAndEngine by remember { mutableStateOf(false) }
     var showCustomFontsManager by remember { mutableStateOf(false) }
     var pendingGlobalEngineChange by remember { mutableStateOf<Boolean?>(null) }
     var live by remember { mutableStateOf(savedSettings) }
@@ -245,6 +249,7 @@ fun ReaderSettingsScreen(
                     onLiveChange = { live = it },
                     onCommit = ::commit,
                     ttsFilterRuleCount = ttsFilterRules.size,
+                    onOpenVoicesAndEngine = { showVoicesAndEngine = true },
                     onOpenTtsCharFilters = { showTtsCharFilters = true },
                     onOpenGlobalNameReplacement = onOpenGlobalNameReplacement,
                     onOpenBackupImport = onOpenBackupImport
@@ -264,6 +269,19 @@ fun ReaderSettingsScreen(
             ReaderTtsCharFiltersDialog(
                 repository = repository,
                 onDismiss = { showTtsCharFilters = false }
+            )
+        }
+
+        if (showVoicesAndEngine) {
+            BackHandler(enabled = true) { showVoicesAndEngine = false }
+            ReaderTtsVoicePickerScreen(
+                coverModel = null,
+                settings = live,
+                onUpdateSettings = { next -> commit(next) },
+                onPreviewVoice = {},
+                onStopPreview = {},
+                onOpenSystemTtsSettings = { openAndroidTtsSettings(context) },
+                onDismiss = { showVoicesAndEngine = false }
             )
         }
     }

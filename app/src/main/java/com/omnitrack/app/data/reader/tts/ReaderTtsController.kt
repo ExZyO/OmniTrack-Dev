@@ -177,6 +177,8 @@ class ReaderTtsController(
 
     init {
         cacheManager.registerDeletionListener(edgeDeletionListener)
+        ReaderTtsPlaybackService.bindController(this)
+        ReaderTtsPlaybackService.observeControllerState(scope, appContext, _uiState, { currentPlaybackContext }, { settings })
     }
 
     private val edgeMp3Cache = ConcurrentHashMap<Int, RawEdgeChunk>()
@@ -750,6 +752,35 @@ class ReaderTtsController(
         isScrollScrubbing = false
         wasPlayingBeforeScrub = false
         _uiState.value = ReaderTtsUiState(isActive = false)
+        ReaderTtsPlaybackService.stopService(appContext)
+    }
+
+    fun regenerateCurrentLine() = regenerateScope(chapterWide = false)
+    fun regenerateCurrentChapter() = regenerateScope(chapterWide = true)
+
+    private fun regenerateScope(chapterWide: Boolean) {
+        if (!_uiState.value.isActive || segments.isEmpty()) return
+        val engine = settings.ttsEngine
+        val targetKeys: List<String> = when (engine) {
+            "FISH_API" -> if (chapterWide) fishApiDriver.activeChapterChunkCacheKeys() else listOfNotNull(fishApiDriver.currentActiveChunkCacheKey())
+            "MODAL" -> if (chapterWide) modalDriver.activeChapterWindowCacheKeys() else listOfNotNull(modalDriver.currentActiveWindowCacheKey())
+            "EDGE" -> {
+                val segs = if (chapterWide) segments else listOfNotNull(segments.getOrNull(currentSegIndex))
+                segs.map { TtsEdgeDiskCache.buildCacheKey(settings.ttsEdgeVoiceName, settings.ttsSpeed, settings.ttsPitch, it.speakText) }
+            }
+            else -> emptyList()
+        }
+        playbackGeneration.incrementAndGet()
+        stopActiveEngineOnly(cancelAllFetches = true)
+        clearEdgeBuffers()
+        ReaderTtsPlaybackService.evictCachedKeysAndRestart(
+            scope, cacheManager, engine, targetKeys, if (chapterWide) "chapter" else "line"
+        ) {
+            if (segments.isNotEmpty()) {
+                pausedFlag.set(false)
+                beginPlaybackAtCurrentSegment(resetFetches = true, clearFishFailedErrors = true, fishGenerationConfirmed = true)
+            }
+        }
     }
 
     private fun clearEdgeBuffers() {
@@ -851,6 +882,8 @@ class ReaderTtsController(
 
     fun release() {
         stop()
+        ReaderTtsPlaybackService.unbindController(this)
+        ReaderTtsPlaybackService.stopService(appContext)
         TtsActivePlaybackRegistry.clearOwner(edgeActiveOwnerId)
         cacheManager.unregisterDeletionListener(edgeDeletionListener)
         if (modalDriverLazy.isInitialized()) runCatching { modalDriver.release() }
@@ -977,12 +1010,12 @@ class ReaderTtsController(
         acquireWakeLock()
 
         val seg = segments[currentSegIndex]
+        // Do NOT set isBuffering=true eagerly for MODAL or FISH_API before cache lookup:
+        // drivers check RAM/disk cache first and only flip isBuffering=true on an actual cache miss (BUG-12).
         _uiState.value = _uiState.value.copy(
             isActive = true,
             isPlaying = true,
-            isBuffering = (settings.ttsEngine == "EDGE" && !edgeMp3Cache.containsKey(currentSegIndex)) ||
-                settings.ttsEngine == "MODAL" ||
-                settings.ttsEngine == "FISH_API",
+            isBuffering = (settings.ttsEngine == "EDGE" && !edgeMp3Cache.containsKey(currentSegIndex)),
             bufferingNote = null,
             currentSegment = seg,
             activeWordStartInBlock = -1,
@@ -1555,29 +1588,20 @@ class ReaderTtsController(
     private fun applySystemTtsProsody() {
         val tts = systemTts ?: return
         if (!systemTtsReady) return
-        val rate = (settings.ttsSpeed.coerceIn(5, 35) / 10f).coerceIn(0.4f, 3.5f)
-        val pitch = (0.5f + (settings.ttsPitch.coerceIn(0, 20) / 20f)).coerceIn(0.5f, 1.5f)
-        tts.setSpeechRate(rate)
-        tts.setPitch(pitch)
+        tts.setSpeechRate((settings.ttsSpeed.coerceIn(5, 35) / 10f).coerceIn(0.4f, 3.5f))
+        tts.setPitch((0.5f + (settings.ttsPitch.coerceIn(0, 20) / 20f)).coerceIn(0.5f, 1.5f))
         applySystemTtsVoice(tts, settings.ttsSystemVoiceName)
     }
 
     private fun applySystemTtsVoice(tts: TextToSpeech, targetVoiceName: String) {
         val clean = targetVoiceName.trim()
         if (clean == lastAppliedSystemVoiceName) return
-        if (lastAppliedSystemVoiceName == null && clean.isEmpty()) {
-            lastAppliedSystemVoiceName = ""
-            return
-        }
+        if (lastAppliedSystemVoiceName == null && clean.isEmpty()) { lastAppliedSystemVoiceName = ""; return }
         lastAppliedSystemVoiceName = clean
-        if (clean.isEmpty()) {
-            runCatching { tts.defaultVoice?.let { tts.voice = it } }
-            return
-        }
+        if (clean.isEmpty()) { runCatching { tts.defaultVoice?.let { tts.voice = it } }; return }
         runCatching {
-            val match = tts.voices?.firstOrNull { it.name == clean }
-            if (match != null) tts.voice = match
-            else AppLogger.w("ReaderTTS", "System TTS voice not found: $clean")
+            tts.voices?.firstOrNull { it.name == clean }?.let { tts.voice = it }
+                ?: AppLogger.w("ReaderTTS", "System TTS voice not found: $clean")
         }
     }
 
@@ -1594,18 +1618,10 @@ class ReaderTtsController(
         val gen = playbackGeneration.get()
         systemWordSearchCursor = 0
         _uiState.value = _uiState.value.copy(
-            isActive = true,
-            isPlaying = true,
-            isBuffering = false,
-            bufferedAhead = 0,
-            currentSegment = seg,
-            activeWordStartInBlock = -1,
-            activeWordEndInBlock = -1,
-            statusNote = null
+            isActive = true, isPlaying = true, isBuffering = false, bufferedAhead = 0,
+            currentSegment = seg, activeWordStartInBlock = -1, activeWordEndInBlock = -1, statusNote = null
         )
-        val params = Bundle().apply {
-            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, (settings.ttsVolume / 15f).coerceIn(0f, 1f))
-        }
+        val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, (settings.ttsVolume / 15f).coerceIn(0f, 1f)) }
         AppLogger.d("ReaderTTS", "System TTS speak seg=${seg.index} (${seg.speakText.length} chars)")
         tts.speak(seg.speakText, TextToSpeech.QUEUE_FLUSH, params, "seg:$gen:${seg.index}")
     }
@@ -1613,10 +1629,7 @@ class ReaderTtsController(
     private fun startSleepTimerIfConfigured() {
         sleepTimerJob?.cancel()
         val mins = settings.ttsSleepTimerMinutes
-        if (mins <= 0) {
-            _uiState.value = _uiState.value.copy(sleepTimerRemainingSec = 0)
-            return
-        }
+        if (mins <= 0) { _uiState.value = _uiState.value.copy(sleepTimerRemainingSec = 0); return }
         var remaining = mins * 60
         _uiState.value = _uiState.value.copy(sleepTimerRemainingSec = remaining)
         sleepTimerJob = scope.launch {
@@ -1627,27 +1640,18 @@ class ReaderTtsController(
                     _uiState.value = _uiState.value.copy(sleepTimerRemainingSec = remaining)
                 }
             }
-            if (remaining <= 0 && _uiState.value.isActive) {
-                stop()
-            }
+            if (remaining <= 0 && _uiState.value.isActive) stop()
         }
     }
 
     private fun requestAudioFocusIfNeeded() {
-        if (settings.ttsDisableAudioFocus) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setOnAudioFocusChangeListener(audioFocusListener)
-                .build()
-            focusRequest = req
-            runCatching { audioManager.requestAudioFocus(req) }
-        }
+        if (settings.ttsDisableAudioFocus || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(attrs).setOnAudioFocusChangeListener(audioFocusListener).build()
+        focusRequest = req
+        runCatching { audioManager.requestAudioFocus(req) }
     }
 
     private fun releaseAudioFocus() {
@@ -1663,15 +1667,11 @@ class ReaderTtsController(
                 wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OmniTrack:ReadAloud")
                     .apply { setReferenceCounted(false) }
             }
-            if (wakeLock?.isHeld == false) {
-                wakeLock?.acquire(4L * 60L * 60L * 1000L)
-            }
+            if (wakeLock?.isHeld == false) wakeLock?.acquire(4L * 60L * 60L * 1000L)
         }
     }
 
     private fun releaseWakeLock() {
-        runCatching {
-            if (wakeLock?.isHeld == true) wakeLock?.release()
-        }
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
     }
 }

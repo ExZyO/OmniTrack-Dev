@@ -65,7 +65,7 @@ import kotlinx.coroutines.launch
 private const val GIB_BYTES = 1024L * 1024L * 1024L
 
 /**
- * Pure AMOLED borderless settings screen for configuring the user's self-hosted Oracle VM
+ * Theme-aware borderless settings screen for configuring the user's self-hosted Remote VM
  * TTS worker (HTTPS URL + encrypted bearer token), phone download preferences, and full
  * manual controls over VM quota, retention, concurrency, and Modal safety limits.
  */
@@ -76,18 +76,18 @@ fun VmTtsSettingsDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val palette = rememberTtsMenuPalette()
     val store = remember(context) { VmTtsConfigStore(context) }
     val modalStore = remember(context) { ModalTtsConfigStore(context) }
     val client = remember { VmTtsClient() }
 
-    val initial = remember { store.load() }
-    var baseUrl by remember { mutableStateOf(initial.baseUrl) }
-    var bearerToken by remember { mutableStateOf(initial.bearerToken) }
+    var baseUrl by remember { mutableStateOf("") }
+    var bearerToken by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
-    var downloadMode by remember { mutableStateOf(initial.downloadMode) }
-    var chargingOnly by remember { mutableStateOf(initial.chargingOnlyDownload) }
-    var defaultPin by remember { mutableStateOf(initial.defaultPinCompletedAudio) }
-    var autoPoll by remember { mutableStateOf(initial.autoPollWhileOpen) }
+    var downloadMode by remember { mutableStateOf(VmTtsDownloadMode.AUTO_WIFI) }
+    var chargingOnly by remember { mutableStateOf(false) }
+    var defaultPin by remember { mutableStateOf(true) }
+    var autoPoll by remember { mutableStateOf(true) }
 
     var isTesting by remember { mutableStateOf(false) }
     var health by remember { mutableStateOf<VmTtsHealthResponse?>(null) }
@@ -129,15 +129,20 @@ fun VmTtsSettingsDialog(
                 .onSuccess { res ->
                     health = res
                     applyRemoteConfig(res.config)
-                    val phoneModalFp = VmTtsPayloadBuilder.modalServiceFingerprint(modalStore.load().ttsUrl)
+                    val phoneModalFp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        VmTtsPayloadBuilder.modalServiceFingerprint(modalStore.load().ttsUrl)
+                    }
                     val modalMismatch = phoneModalFp.isNotBlank() &&
                         res.modalServiceFingerprint.isNotBlank() &&
                         phoneModalFp != res.modalServiceFingerprint
                     statusIsError = modalMismatch
+                    val workerNote = if (res.activeFishWorkers > 0 || res.activeModalWorkers > 0) {
+                        " · Active: ${res.activeFishWorkers} Fish, ${res.activeModalWorkers} Modal"
+                    } else ""
                     statusText = if (modalMismatch) {
                         "Connected, but your phone and VM point to different Modal endpoints — Modal cache keys will not match."
                     } else {
-                        "Connected (v${res.workerVersion}) · Fish: ${if (res.engines.fishApi.configured) "Ready" else "Not set"} · Modal: ${if (res.engines.modalFish.configured) "Ready" else "Not set"}"
+                        "Connected (v${res.workerVersion}) · Fish: ${if (res.engines.fishApi.configured) "Ready" else "Not set"} · Modal: ${if (res.engines.modalFish.configured) "Ready" else "Not set"}$workerNote"
                     }
                 }
                 .onFailure { err ->
@@ -150,8 +155,15 @@ fun VmTtsSettingsDialog(
     }
 
     LaunchedEffect(Unit) {
-        if (initial.isConfigured) {
-            runHealthCheck(initial.baseUrl, initial.bearerToken)
+        val loaded = store.loadAsync()
+        baseUrl = loaded.baseUrl
+        bearerToken = loaded.bearerToken
+        downloadMode = loaded.downloadMode
+        chargingOnly = loaded.chargingOnlyDownload
+        defaultPin = loaded.defaultPinCompletedAudio
+        autoPoll = loaded.autoPollWhileOpen
+        if (loaded.isConfigured) {
+            runHealthCheck(loaded.baseUrl, loaded.bearerToken)
         }
     }
 
@@ -177,10 +189,10 @@ fun VmTtsSettingsDialog(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("VM Background Worker", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Remote VM Worker", color = palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = "Self-hosted Oracle VM for Fish Audio & Modal Fish",
-                        color = Color.White.copy(alpha = 0.62f),
+                        text = "Self-hosted VM for Fish API & Modal",
+                        color = palette.textSecondary,
                         fontSize = 12.sp
                     )
                 }
@@ -216,7 +228,7 @@ fun VmTtsSettingsDialog(
                         },
                         onValueChange = { bearerToken = it }
                     )
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    HorizontalDivider(color = palette.divider)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -238,7 +250,7 @@ fun VmTtsSettingsDialog(
                                 }
                             }
                         ) {
-                            Text("Save & Test", color = AccentGold, fontWeight = FontWeight.Bold)
+                            Text("Save & Test", color = palette.accent, fontWeight = FontWeight.Bold)
                         }
                         TextButton(
                             enabled = !isTesting && (baseUrl.isNotBlank() || bearerToken.isNotBlank()),
@@ -252,13 +264,13 @@ fun VmTtsSettingsDialog(
                                 onSaved()
                             }
                         ) {
-                            Text("Clear", color = Color(0xFFF87171))
+                            Text("Clear", color = palette.danger)
                         }
                     }
                     statusText?.let { msg ->
                         Text(
                             text = msg,
-                            color = if (statusIsError) Color(0xFFF87171) else Color(0xFF81C784),
+                            color = if (statusIsError) palette.danger else palette.success,
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
@@ -269,12 +281,12 @@ fun VmTtsSettingsDialog(
                             text = "VM Storage: ${TtsCacheSnapshotBuilder.formatBytes(h.storage.usedBytes)} used / " +
                                 "${TtsCacheSnapshotBuilder.formatBytes(h.storage.quotaBytes)} quota · " +
                                 "${TtsCacheSnapshotBuilder.formatBytes(h.storage.freeBytes)} free",
-                            color = Color.White.copy(alpha = 0.72f),
+                            color = palette.textSecondary,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                         )
                     }
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+                    HorizontalDivider(color = palette.dividerStrong)
                 }
 
                 item(key = "phone_download_section") {
@@ -295,18 +307,18 @@ fun VmTtsSettingsDialog(
                         ) {
                             Text(
                                 text = mode.label,
-                                color = if (selected) AccentGold else Color.White,
+                                color = if (selected) palette.accent else palette.textPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                             )
                             Text(
                                 text = if (selected) "Selected" else "",
-                                color = AccentGold,
+                                color = palette.accent,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        HorizontalDivider(color = palette.divider)
                     }
                     VmSwitchRow(
                         title = "Charging only for downloads",
@@ -410,7 +422,7 @@ fun VmTtsSettingsDialog(
                                 }
                             }
                         ) {
-                            Text("Save to VM", color = AccentGold, fontWeight = FontWeight.Bold)
+                            Text("Save to VM", color = palette.accent, fontWeight = FontWeight.Bold)
                         }
                         TextButton(
                             enabled = !isTesting && baseUrl.isNotBlank() && bearerToken.isNotBlank(),
@@ -430,7 +442,7 @@ fun VmTtsSettingsDialog(
                                 }
                             }
                         ) {
-                            Text("Run VM Cleanup", color = Color.White)
+                            Text("Run VM Cleanup", color = palette.textPrimary)
                         }
                     }
                 }
@@ -441,9 +453,10 @@ fun VmTtsSettingsDialog(
 
 @Composable
 internal fun VmSectionHeader(text: String) {
+    val palette = rememberTtsMenuPalette()
     Text(
         text = text,
-        color = AccentGold,
+        color = palette.accent,
         fontSize = 11.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = 1.sp,
@@ -460,6 +473,7 @@ private fun VmBorderlessInputRow(
     trailing: (@Composable () -> Unit)? = null,
     onValueChange: (String) -> Unit
 ) {
+    val palette = rememberTtsMenuPalette()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -467,18 +481,18 @@ private fun VmBorderlessInputRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(label, color = Color.White.copy(alpha = 0.65f), fontSize = 11.5.sp)
+            Text(label, color = palette.textSecondary, fontSize = 11.5.sp)
             Spacer(modifier = Modifier.height(4.dp))
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
                 visualTransformation = if (isSecret) PasswordVisualTransformation() else VisualTransformation.None,
-                textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                cursorBrush = SolidColor(AccentGold),
+                textStyle = TextStyle(color = palette.textPrimary, fontSize = 14.sp),
+                cursorBrush = SolidColor(palette.accent),
                 decorationBox = { inner ->
                     if (value.isEmpty()) {
-                        Text(placeholder, color = Color.White.copy(alpha = 0.35f), fontSize = 14.sp)
+                        Text(placeholder, color = palette.textMuted, fontSize = 14.sp)
                     }
                     inner()
                 },
@@ -496,6 +510,7 @@ internal fun VmSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val palette = rememberTtsMenuPalette()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -504,18 +519,18 @@ internal fun VmSwitchRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = Color.White.copy(alpha = 0.58f), fontSize = 11.5.sp, lineHeight = 16.sp)
+            Text(title, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = palette.textSecondary, fontSize = 11.5.sp, lineHeight = 16.sp)
         }
         Spacer(modifier = Modifier.width(10.dp))
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = AmoledBlack,
-                checkedTrackColor = AccentGold,
-                uncheckedThumbColor = Color.White.copy(alpha = 0.7f),
-                uncheckedTrackColor = Color.White.copy(alpha = 0.18f)
+                checkedThumbColor = palette.onAccent,
+                checkedTrackColor = palette.accent,
+                uncheckedThumbColor = palette.textSecondary,
+                uncheckedTrackColor = palette.dividerStrong
             )
         )
     }
@@ -531,6 +546,7 @@ private fun VmStepperRow(
     step: Int,
     onChange: (Int) -> Unit
 ) {
+    val palette = rememberTtsMenuPalette()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -539,21 +555,21 @@ private fun VmStepperRow(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 14.sp)
-            Text(valueLabel, color = AccentGold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, color = palette.textPrimary, fontSize = 14.sp)
+            Text(valueLabel, color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(
                 enabled = value > minValue,
                 onClick = { onChange((value - step).coerceAtLeast(minValue)) }
             ) {
-                Text("-", color = if (value > minValue) Color.White else Color.White.copy(alpha = 0.3f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("-", color = if (value > minValue) palette.textPrimary else palette.textMuted, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
             TextButton(
                 enabled = value < maxValue,
                 onClick = { onChange((value + step).coerceAtMost(maxValue)) }
             ) {
-                Text("+", color = if (value < maxValue) AccentGold else Color.White.copy(alpha = 0.3f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("+", color = if (value < maxValue) palette.accent else palette.textMuted, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

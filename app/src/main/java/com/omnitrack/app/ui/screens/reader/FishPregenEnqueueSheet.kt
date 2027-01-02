@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -52,10 +54,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.CompiledReplaceRule
 import com.omnitrack.app.data.reader.EpubBlock
 import com.omnitrack.app.data.reader.tts.FishApiChunkFetcher
+import com.omnitrack.app.data.reader.tts.FishApiModelOption
 import com.omnitrack.app.data.reader.tts.FishPregenBatteryHelper
 import com.omnitrack.app.data.reader.tts.FishPregenCoordinator
 import com.omnitrack.app.data.reader.tts.FishPregenEstimator
@@ -106,16 +110,27 @@ fun FishPregenEnqueueDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val palette = rememberTtsMenuPalette()
+    val app = remember(context) { context.applicationContext as OmniTrackApplication }
+    val liveSettings by app.preferenceManager.readerThemeSettings.collectAsState(initial = settings)
     val coordinator = remember(context) { FishPregenCoordinator.getInstance(context) }
     val chunkFetcher = remember(context) { FishApiChunkFetcher.getInstance(context) }
     val cacheManager = remember(context) { TtsCacheManager.getInstance(context) }
     val vmStore = remember(context) { VmTtsConfigStore(context) }
     val vmClient = remember { VmTtsClient() }
     val pregenSnap by coordinator.uiState.collectAsState()
-    var vmConfig by remember { mutableStateOf(vmStore.load()) }
+    var vmConfig by remember { mutableStateOf(com.omnitrack.app.data.reader.tts.VmTtsLocalConfig()) }
     var useVmWorker by remember { mutableStateOf(false) }
     var isSubmittingToVm by remember { mutableStateOf(false) }
     var showVmSettings by remember { mutableStateOf(false) }
+    var showTocRangePicker by remember { mutableStateOf(false) }
+    var showVoicesAndEngine by remember { mutableStateOf(false) }
+    var showPaidLargeConfirm by remember { mutableStateOf(false) }
+    var customTocIndices by remember { mutableStateOf<List<Int>>(emptyList()) }
+
+    LaunchedEffect(Unit) {
+        vmConfig = vmStore.loadAsync()
+    }
 
     val maxIndex = (chapters.size - 1).coerceAtLeast(0)
     val safeCurrentIdx = currentChapterIndex.coerceIn(0, maxIndex)
@@ -143,19 +158,16 @@ fun FishPregenEnqueueDialog(
     var preparedModalPlan by remember { mutableStateOf<ModalPregenPreparedPlan?>(null) }
     var pendingEnqueueAfterNotifPerm by remember { mutableStateOf(false) }
 
-    val params = remember(settings) { FishApiChunkFetcher.buildParamsOrNull(settings) }
-    val modalParams = remember(settings) { ModalPregenParamsSnapshot.fromSettings(settings) }
-    val safeVoiceDisplay = remember(settings.ttsFishApiVoiceDisplay, settings.ttsFishApiVoiceId) {
-        FishPregenEstimator.sanitizeVoiceDisplay(
-            rawDisplay = settings.ttsFishApiVoiceDisplay,
-            rawReferenceId = settings.ttsFishApiVoiceId
-        )
+    val params = remember(liveSettings) { FishApiChunkFetcher.buildParamsOrNull(liveSettings) }
+    val modalParams = remember(liveSettings) { ModalPregenParamsSnapshot.fromSettings(liveSettings) }
+    val safeVoiceDisplay = remember(liveSettings.ttsFishApiVoiceDisplay, liveSettings.ttsFishApiVoiceId) {
+        TtsEngineDisplayNames.sanitizedFishVoice(liveSettings)
     }
-    val safeModalVoiceDisplay = remember(settings.ttsModalVoiceName) {
-        FishPregenEstimator.sanitizeVoiceDisplay(settings.ttsModalVoiceName, null)
+    val safeModalVoiceDisplay = remember(liveSettings.ttsModalVoiceName) {
+        TtsEngineDisplayNames.sanitizedModalVoice(liveSettings)
     }
 
-    val selectedIndices: List<Int> = remember(selectedScope, nextNCount, rangeStart, rangeEnd, safeCurrentIdx, maxIndex) {
+    val selectedIndices: List<Int> = remember(selectedScope, nextNCount, rangeStart, rangeEnd, customTocIndices, safeCurrentIdx, maxIndex) {
         if (chapters.isEmpty()) emptyList()
         else when (selectedScope) {
             FishPregenScope.CURRENT_CHAPTER -> listOf(safeCurrentIdx)
@@ -164,24 +176,27 @@ fun FishPregenEnqueueDialog(
                 (safeCurrentIdx..end).toList()
             }
             FishPregenScope.CHAPTER_RANGE -> {
-                val s = rangeStart.coerceIn(0, maxIndex)
-                val e = rangeEnd.coerceIn(s, maxIndex)
-                (s..e).toList()
+                if (customTocIndices.isNotEmpty()) {
+                    customTocIndices.filter { it in 0..maxIndex }.distinct().sorted()
+                } else {
+                    val s = rangeStart.coerceIn(0, maxIndex)
+                    val e = rangeEnd.coerceIn(s, maxIndex)
+                    (s..e).toList()
+                }
             }
             FishPregenScope.WHOLE_BOOK -> (0..maxIndex).toList()
         }
     }
 
-    val scopeLabel = remember(selectedScope, selectedIndices) {
-        when {
-            selectedIndices.isEmpty() -> "No chapters"
-            selectedIndices.size == 1 -> "Ch. ${selectedIndices.first() + 1}"
-            selectedScope == FishPregenScope.WHOLE_BOOK -> "Whole book (${selectedIndices.size} ch.)"
-            else -> "Ch. ${selectedIndices.first() + 1}–${selectedIndices.last() + 1} (${selectedIndices.size} ch.)"
-        }
+    val scopeLabel = remember(selectedScope, selectedIndices, chapters) {
+        TtsTocSelectionHelpers.formatScopeLabel(
+            chapters = chapters,
+            selectedIndices = selectedIndices,
+            isWholeBook = selectedScope == FishPregenScope.WHOLE_BOOK
+        )
     }
 
-    LaunchedEffect(selectedEngine, selectedIndices, params, modalParams, replaceRules, ttsFilters, settings.ttsDivideBy, useVmWorker) {
+    LaunchedEffect(selectedEngine, selectedIndices, params, modalParams, replaceRules, ttsFilters, liveSettings.ttsDivideBy, useVmWorker) {
         isEstimating = true
         preparedPlan = null
         preparedModalPlan = null
@@ -192,7 +207,7 @@ fun FishPregenEnqueueDialog(
             return@LaunchedEffect
         }
         try {
-            val divideMode = TtsDivideMode.fromKey(settings.ttsDivideBy)
+            val divideMode = TtsDivideMode.fromKey(liveSettings.ttsDivideBy)
             if (selectedEngine == TtsCacheProvider.MODAL) {
                 val (plan, err) = prepareModalPregenPlan(
                     context = context,
@@ -253,7 +268,7 @@ fun FishPregenEnqueueDialog(
                 isSubmittingToVm = true
                 val res = submitSingleBookPlanToVm(
                     context = context,
-                    vmCfg = vmStore.load(),
+                    vmCfg = vmStore.loadAsync(),
                     client = vmClient,
                     options = options,
                     fishPlan = if (selectedEngine == TtsCacheProvider.FISH_API) preparedPlan else null,
@@ -281,7 +296,7 @@ fun FishPregenEnqueueDialog(
                 val msg = if (modalPlan.estimate.allAlreadyCached) {
                     "All batches already cached \u2014 pinning offline audio\u2026"
                 } else {
-                    "Queued ${modalPlan.scopeLabel} for Modal Fish generation"
+                    "Queued ${modalPlan.scopeLabel} for Modal generation"
                 }
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 onEnqueued(job)
@@ -331,6 +346,12 @@ fun FishPregenEnqueueDialog(
     fun onConfirmClick() {
         val hasPlan = if (selectedEngine == TtsCacheProvider.MODAL) preparedModalPlan != null else preparedPlan != null
         if (!hasPlan || isEstimating) return
+        val paidFish = selectedEngine == TtsCacheProvider.FISH_API &&
+            preparedPlan?.estimate?.let { !it.isFreeTier && it.uncachedChunks > 0 && it.chapterCount > 1 } == true
+        if (paidFish && !showPaidLargeConfirm) {
+            showPaidLargeConfirm = true
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !FishPregenBatteryHelper.areNotificationsAllowed(context)
         ) {
@@ -372,42 +393,81 @@ fun FishPregenEnqueueDialog(
                         } else {
                             "Pre-generate Fish Audio"
                         },
-                        color = Color.White,
+                        color = palette.textPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         text = bookTitle,
-                        color = Color.White.copy(alpha = 0.62f),
+                        color = palette.textSecondary,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                IconButton(onClick = { showVoicesAndEngine = true }) {
+                    Icon(Icons.Filled.Tune, contentDescription = "Voices & Engine settings", tint = palette.accent)
+                }
             }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+            HorizontalDivider(color = palette.dividerStrong)
 
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
                 item(key = "engine_section") {
-                    SectionLabel("VOICE ENGINE")
+                    SectionLabel("VOICE ENGINE & MODEL")
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        val activeFishModel = FishApiModelOption.resolveOrDefault(liveSettings.ttsFishApiModel)
                         ScopeOptionRow(
-                            title = "Fish Audio",
-                            subtitle = safeVoiceDisplay,
+                            title = "Fish API",
+                            subtitle = "$safeVoiceDisplay · ${activeFishModel.label} (${if (activeFishModel.isFreeTier) "Free" else activeFishModel.priceHint})",
                             selected = selectedEngine == TtsCacheProvider.FISH_API,
                             onClick = { selectedEngine = TtsCacheProvider.FISH_API }
                         )
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        if (selectedEngine == TtsCacheProvider.FISH_API) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FishApiModelOption.entries.forEach { opt ->
+                                    val sel = activeFishModel == opt
+                                    Text(
+                                        text = if (opt.isFreeTier) "S3 Free" else opt.label.removePrefix("Fish "),
+                                        color = if (sel) palette.accent else palette.textMuted,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier
+                                            .clickable {
+                                                scope.launch {
+                                                    app.preferenceManager.setReaderThemeSettings(
+                                                        liveSettings.copy(ttsEngine = "FISH_API", ttsFishApiModel = opt.id)
+                                                    )
+                                                }
+                                            }
+                                            .padding(vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = palette.divider)
                         ScopeOptionRow(
-                            title = "Modal Fish (S2 Pro)",
+                            title = "Modal (S2 Pro)",
                             subtitle = if (modalParams.voiceName.isBlank()) "No voice selected" else safeModalVoiceDisplay,
                             selected = selectedEngine == TtsCacheProvider.MODAL,
                             onClick = { selectedEngine = TtsCacheProvider.MODAL }
                         )
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+                        HorizontalDivider(color = palette.divider)
+                        ScopeOptionRow(
+                            title = "All Voice & Engine Settings",
+                            subtitle = "Change voice, API key, bitrate, tuning, or server URL",
+                            selected = false,
+                            onClick = { showVoicesAndEngine = true }
+                        )
+                        HorizontalDivider(color = palette.dividerStrong)
                     }
                     SectionLabel("RUN LOCATION")
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -417,9 +477,9 @@ fun FishPregenEnqueueDialog(
                             selected = !useVmWorker,
                             onClick = { useVmWorker = false }
                         )
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        HorizontalDivider(color = palette.divider)
                         ScopeOptionRow(
-                            title = "Oracle VM Worker",
+                            title = "Remote VM Worker",
                             subtitle = if (vmConfig.isConfigured) {
                                 "Generates off-phone while app is closed or offline"
                             } else {
@@ -431,7 +491,7 @@ fun FishPregenEnqueueDialog(
                                 else showVmSettings = true
                             }
                         )
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+                        HorizontalDivider(color = palette.dividerStrong)
                     }
                 }
 
@@ -441,17 +501,21 @@ fun FishPregenEnqueueDialog(
 
                 item(key = "scope_options") {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        val currentTocTitle = TtsTocSelectionHelpers.cleanChapterTitle(
+                            chapters.getOrNull(safeCurrentIdx),
+                            safeCurrentIdx
+                        )
                         ScopeOptionRow(
                             title = "Current chapter",
-                            subtitle = chapters.getOrNull(safeCurrentIdx)?.title ?: "Chapter ${safeCurrentIdx + 1}",
+                            subtitle = currentTocTitle,
                             selected = selectedScope == FishPregenScope.CURRENT_CHAPTER,
                             onClick = { selectedScope = FishPregenScope.CURRENT_CHAPTER }
                         )
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        HorizontalDivider(color = palette.divider)
 
                         ScopeOptionRow(
                             title = "Next $nextNCount chapter${if (nextNCount == 1) "" else "s"}",
-                            subtitle = "Starting from Ch. ${safeCurrentIdx + 1}",
+                            subtitle = "Starting from $currentTocTitle",
                             selected = selectedScope == FishPregenScope.NEXT_N_CHAPTERS,
                             onClick = { selectedScope = FishPregenScope.NEXT_N_CHAPTERS },
                             trailing = if (selectedScope == FishPregenScope.NEXT_N_CHAPTERS && remainingFromCurrent > 1) {
@@ -465,50 +529,31 @@ fun FishPregenEnqueueDialog(
                                 }
                             } else null
                         )
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        HorizontalDivider(color = palette.divider)
 
+                        val customRangeSubtitle = if (selectedScope == FishPregenScope.CHAPTER_RANGE) {
+                            scopeLabel
+                        } else {
+                            "Pick individual chapters or hold to select ranges from TOC"
+                        }
                         ScopeOptionRow(
-                            title = "Selected range",
-                            subtitle = "Ch. ${rangeStart + 1} to Ch. ${rangeEnd + 1}",
+                            title = "Select from TOC (Range / Skip)",
+                            subtitle = customRangeSubtitle,
                             selected = selectedScope == FishPregenScope.CHAPTER_RANGE,
-                            onClick = { selectedScope = FishPregenScope.CHAPTER_RANGE }
-                        )
-                        if (selectedScope == FishPregenScope.CHAPTER_RANGE && chapters.size > 1) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("From", color = Color.White.copy(alpha = 0.65f), fontSize = 12.5.sp)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    CompactStepper(
-                                        value = rangeStart + 1,
-                                        minValue = 1,
-                                        maxValue = maxIndex + 1,
-                                        onChange = { newFrom ->
-                                            rangeStart = (newFrom - 1).coerceIn(0, maxIndex)
-                                            if (rangeEnd < rangeStart) rangeEnd = rangeStart
-                                        }
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("To", color = Color.White.copy(alpha = 0.65f), fontSize = 12.5.sp)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    CompactStepper(
-                                        value = rangeEnd + 1,
-                                        minValue = rangeStart + 1,
-                                        maxValue = maxIndex + 1,
-                                        onChange = { newTo ->
-                                            rangeEnd = (newTo - 1).coerceIn(rangeStart, maxIndex)
-                                        }
-                                    )
+                            onClick = {
+                                selectedScope = FishPregenScope.CHAPTER_RANGE
+                                showTocRangePicker = true
+                            },
+                            trailing = {
+                                TextButton(onClick = {
+                                    selectedScope = FishPregenScope.CHAPTER_RANGE
+                                    showTocRangePicker = true
+                                }) {
+                                    Text("Open TOC", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
-                        }
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        )
+                        HorizontalDivider(color = palette.divider)
 
                         ScopeOptionRow(
                             title = "Whole book",
@@ -676,8 +721,73 @@ fun FishPregenEnqueueDialog(
         VmTtsSettingsDialog(
             onDismiss = { showVmSettings = false },
             onSaved = {
-                vmConfig = vmStore.load()
-                if (vmConfig.isConfigured) useVmWorker = true
+                scope.launch {
+                    vmConfig = vmStore.loadAsync()
+                    if (vmConfig.isConfigured) useVmWorker = true
+                }
+            }
+        )
+    }
+
+    if (showTocRangePicker) {
+        TtsTocChapterPickerDialog(
+            bookTitle = bookTitle,
+            chapters = chapters,
+            currentChapterIndex = safeCurrentIdx,
+            initialSelectedIndices = selectedIndices.toSet(),
+            onDismiss = { showTocRangePicker = false },
+            onConfirm = { picked ->
+                customTocIndices = picked
+                selectedScope = FishPregenScope.CHAPTER_RANGE
+                showTocRangePicker = false
+            }
+        )
+    }
+
+    if (showVoicesAndEngine) {
+        ReaderTtsVoicePickerScreen(
+            coverModel = null,
+            settings = liveSettings,
+            onUpdateSettings = { next ->
+                scope.launch { app.preferenceManager.setReaderThemeSettings(next) }
+            },
+            onPreviewVoice = {},
+            onStopPreview = {},
+            onOpenSystemTtsSettings = { openAndroidTtsSettings(context) },
+            onDismiss = { showVoicesAndEngine = false }
+        )
+    }
+
+    if (showPaidLargeConfirm) {
+        val est = preparedPlan?.estimate
+        AlertDialog(
+            onDismissRequest = { showPaidLargeConfirm = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = { Text("Confirm Paid Fish Generation?") },
+            text = {
+                Text(
+                    text = "You selected paid model ${est?.modelLabel ?: ""} across ${est?.chapterCount ?: 0} chapters (${est?.formattedCostSummary() ?: ""}). Switch to S3 Pro Free for \$0.00, or confirm to spend from your Fish Audio balance.",
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPaidLargeConfirm = false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !FishPregenBatteryHelper.areNotificationsAllowed(context)
+                    ) {
+                        pendingEnqueueAfterNotifPerm = true
+                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        submitEnqueue()
+                    }
+                }) { Text("Confirm Paid Spend", color = palette.danger, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPaidLargeConfirm = false }) { Text("Cancel", color = palette.textSecondary) }
             }
         )
     }

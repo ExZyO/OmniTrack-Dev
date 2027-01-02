@@ -715,6 +715,7 @@ class WorkerStorage:
                     SUM(CASE WHEN status IN ('COMPLETED', 'SKIPPED_CACHED') THEN 1 ELSE 0 END) AS done,
                     SUM(CASE WHEN status = 'SKIPPED_CACHED' THEN 1 ELSE 0 END) AS skipped,
                     SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
+                    SUM(CASE WHEN status = 'RUNNING' THEN 1 ELSE 0 END) AS running,
                     SUM(CASE WHEN imported_on_phone = 1 THEN 1 ELSE 0 END) AS imported,
                     SUM(CASE WHEN status = 'COMPLETED' AND imported_on_phone = 0 AND audio_object_id IS NOT NULL THEN 1 ELSE 0 END) AS ready_dl
                 FROM chunk_tasks WHERE job_id = ?
@@ -768,6 +769,7 @@ class WorkerStorage:
                 "skippedCachedChunks": int(stats["skipped"] or 0),
                 "importedChunks": imported,
                 "failedChunks": int(stats["failed"] or 0),
+                "runningChunks": int(stats["running"] or 0),
                 "confirmedUncachedChunks": int(row["confirmed_uncached_chunks"]),
                 "confirmedEstimatedCostUsd": float(row["confirmed_cost_usd"]),
                 "currentChapterTitle": row["current_chapter_title"],
@@ -860,10 +862,45 @@ class WorkerStorage:
                 return None
             if row["status"] in TERMINAL_STATES:
                 return self.get_job_summary(job_id, device_id)
-            next_st = "PAUSING" if row["status"] == "RUNNING" else "PAUSED"
+            running_tasks = int(
+                self._conn.execute(
+                    "SELECT COUNT(*) FROM chunk_tasks WHERE job_id = ? AND status = 'RUNNING'",
+                    (job_id,),
+                ).fetchone()[0]
+                or 0
+            )
+            next_st = "PAUSING" if (row["status"] in ("RUNNING", "PAUSING") and running_tasks > 0) else "PAUSED"
             self.update_job_status(job_id, next_st, None, "Paused by user")
-            self.record_audit("JOB_PAUSED", device_id=device_id, detail=job_id)
+            self.record_audit("JOB_PAUSED", device_id=device_id, detail=f"{job_id}:{next_st}")
             return self.get_job_summary(job_id, device_id)
+
+    def reconcile_stalled_pausing_jobs(self) -> int:
+        """Ensures any PAUSING job with zero in-flight RUNNING chunks settles immediately to PAUSED."""
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT bj.job_id FROM book_jobs bj
+                WHERE bj.status = 'PAUSING'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM chunk_tasks ct
+                      WHERE ct.job_id = bj.job_id AND ct.status = 'RUNNING'
+                  )
+                """
+            ).fetchall()
+            for r in rows:
+                self.update_job_status(r["job_id"], "PAUSED", None, "Paused by user")
+            return len(rows)
+
+    def requeue_waiting_provider_jobs(self, engine: str) -> int:
+        """Auto-resumes transient 429 WAITING_PROVIDER jobs after shared engine cooldown ends."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT job_id FROM book_jobs WHERE engine = ? AND status = 'WAITING_PROVIDER'",
+                (engine,),
+            ).fetchall()
+            for r in rows:
+                self.update_job_status(r["job_id"], "QUEUED", None, None)
+            return len(rows)
 
     def resume_job(self, job_id: str, device_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -936,16 +973,37 @@ class WorkerStorage:
                     self.cancel_job(r["job_id"], device_id)
             return self.get_batch_summary(batch_id, device_id)
 
-    def pick_next_runnable_chunk(self, last_job_id: str | None = None) -> tuple[dict[str, Any], dict[str, Any]] | None:
-        """Fair round-robin across QUEUED/RUNNING book jobs ordered by priority."""
+    def pick_next_runnable_chunk(
+        self,
+        last_job_id: str | None = None,
+        engine: str | None = None,
+        prefer_same_job: bool = False,
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """
+        Picks the next runnable QUEUED chunk ordered by job priority.
+        - When `engine` is specified, scopes strictly to that engine (`FISH_API` or `MODAL_FISH`).
+        - When `prefer_same_job=True` (Modal GPU-warm sprint), keeps sprinting consecutive windows
+          on the same job unless a strictly higher-priority job is waiting.
+        - Otherwise rotates fairly across same-priority jobs.
+        """
         with self._lock:
-            jobs = self._conn.execute(
-                """
-                SELECT * FROM book_jobs
-                WHERE status IN ('QUEUED', 'RUNNING')
-                ORDER BY priority DESC, created_at ASC
-                """
-            ).fetchall()
+            if engine:
+                jobs = self._conn.execute(
+                    """
+                    SELECT * FROM book_jobs
+                    WHERE engine = ? AND status IN ('QUEUED', 'RUNNING')
+                    ORDER BY priority DESC, created_at ASC
+                    """,
+                    (engine,),
+                ).fetchall()
+            else:
+                jobs = self._conn.execute(
+                    """
+                    SELECT * FROM book_jobs
+                    WHERE status IN ('QUEUED', 'RUNNING')
+                    ORDER BY priority DESC, created_at ASC
+                    """
+                ).fetchall()
             if not jobs:
                 return None
             ordered = [dict(j) for j in jobs]
@@ -953,7 +1011,22 @@ class WorkerStorage:
                 ids = [j["job_id"] for j in ordered]
                 if last_job_id in ids:
                     pos = ids.index(last_job_id)
-                    ordered = ordered[pos + 1 :] + ordered[: pos + 1]
+                    if prefer_same_job:
+                        # Keep sprinting the warm job unless another job has strictly higher priority.
+                        top_prio = int(ordered[0]["priority"])
+                        if int(ordered[pos]["priority"]) >= top_prio:
+                            warm = ordered.pop(pos)
+                            ordered.insert(0, warm)
+                    else:
+                        # Fair round-robin ONLY within the top priority tier so manual Priority+ always wins!
+                        top_prio = int(ordered[0]["priority"])
+                        top_tier = [j for j in ordered if int(j["priority"]) == top_prio]
+                        rest = [j for j in ordered if int(j["priority"]) < top_prio]
+                        top_ids = [j["job_id"] for j in top_tier]
+                        if last_job_id in top_ids and len(top_tier) > 1:
+                            tpos = top_ids.index(last_job_id)
+                            top_tier = top_tier[tpos + 1 :] + top_tier[: tpos + 1]
+                        ordered = top_tier + rest
             for job in ordered:
                 task = self._conn.execute(
                     """
@@ -1032,7 +1105,15 @@ class WorkerStorage:
                     )
                     self._finalize_job_if_done_locked(d["job_id"])
             if job_row and job_row["status"] == "PAUSING":
-                self.update_job_status(job_id, "PAUSED", None, "Paused by user")
+                remaining_running = int(
+                    self._conn.execute(
+                        "SELECT COUNT(*) FROM chunk_tasks WHERE job_id = ? AND status = 'RUNNING'",
+                        (job_id,),
+                    ).fetchone()[0]
+                    or 0
+                )
+                if remaining_running == 0:
+                    self.update_job_status(job_id, "PAUSED", None, "Paused by user")
             else:
                 self._finalize_job_if_done_locked(job_id)
             self._conn.commit()
@@ -1045,7 +1126,21 @@ class WorkerStorage:
                 "UPDATE chunk_tasks SET status = ?, error_code = ?, updated_at = ? WHERE chunk_task_id = ?",
                 (task_status, error_code, now, chunk_task_id),
             )
-            self.update_job_status(job_id, job_status, error_code, error_message)
+            cur = self._conn.execute("SELECT status FROM book_jobs WHERE job_id = ?", (job_id,)).fetchone()
+            if cur and cur["status"] == "PAUSING":
+                remaining_running = int(
+                    self._conn.execute(
+                        "SELECT COUNT(*) FROM chunk_tasks WHERE job_id = ? AND status = 'RUNNING'",
+                        (job_id,),
+                    ).fetchone()[0]
+                    or 0
+                )
+                if remaining_running == 0:
+                    self.update_job_status(job_id, "PAUSED", error_code, error_message)
+                else:
+                    self._conn.commit()
+            else:
+                self.update_job_status(job_id, job_status, error_code, error_message)
 
     def _finalize_job_if_done_locked(self, job_id: str) -> None:
         row = self._conn.execute("SELECT status, batch_id FROM book_jobs WHERE job_id = ?", (job_id,)).fetchone()

@@ -110,14 +110,25 @@ internal fun transparencyPercentToAlphaByte(transparencyPercent: Float): Int {
     return (opacity * 254f).roundToInt().coerceIn(26, 254)
 }
 
+internal object HighlightPickerTransparencyMemory {
+    @Volatile
+    var lastSelectedTransparencyPct: Float? = null
+}
+
 /**
  * Converts an ARGB alpha byte (0..255) to a transparency percentage (0..90).
- * Defaults to 0% transparency (fully solid) for untouched/opaque slots (`alpha == 0`, `254`, or `255`).
+ * - Preserves any explicitly saved slot transparency (`26..254`).
+ * - For untouched default/legacy slots (`0` or `255`), preserves [lastSelectedTransparencyPct]
+ *   if the user has chosen one, otherwise defaults to 0% (solid).
  */
-internal fun initialPickerTransparencyPercent(colorArgb: Int): Float {
+internal fun initialPickerTransparencyPercent(
+    colorArgb: Int,
+    lastSelectedTransparencyPct: Float? = null
+): Float {
     val alphaByte = (colorArgb ushr 24) and 0xFF
-    if (alphaByte == 0 || alphaByte >= 254) {
-        return 0f
+    if (alphaByte == 254) return 0f
+    if (alphaByte == 0 || alphaByte == 255) {
+        return lastSelectedTransparencyPct?.coerceIn(0f, 90f) ?: 0f
     }
     val opacity = (alphaByte / 254f).coerceIn(0.10f, 1f)
     return ((1f - opacity) * 100f).coerceIn(0f, 90f)
@@ -216,7 +227,12 @@ internal fun ReaderHighlightColorPickerDialog(
     var green by remember(initialColorArgb) { mutableIntStateOf((initialColorArgb ushr 8) and 0xFF) }
     var blue by remember(initialColorArgb) { mutableIntStateOf(initialColorArgb and 0xFF) }
     var transparencyPct by remember(initialColorArgb) {
-        mutableFloatStateOf(initialPickerTransparencyPercent(initialColorArgb))
+        mutableFloatStateOf(
+            initialPickerTransparencyPercent(
+                colorArgb = initialColorArgb,
+                lastSelectedTransparencyPct = HighlightPickerTransparencyMemory.lastSelectedTransparencyPct
+            )
+        )
     }
     val alphaByte = transparencyPercentToAlphaByte(transparencyPct)
     val currentArgb = composeHighlightArgb(red, green, blue, alphaByte)
@@ -420,7 +436,11 @@ internal fun ReaderHighlightColorPickerDialog(
                         valueText = "${transparencyPct.roundToInt()}%",
                         value = (transparencyPct / 90f).coerceIn(0f, 1f),
                         activeColor = AccentGold,
-                        onValueChange = { syncRgb(red, green, blue, it * 90f) }
+                        onValueChange = {
+                            val pct = it * 90f
+                            HighlightPickerTransparencyMemory.lastSelectedTransparencyPct = pct
+                            syncRgb(red, green, blue, pct)
+                        }
                     )
                 }
 
@@ -505,7 +525,10 @@ internal fun ReaderHighlightColorPickerDialog(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
-                            .clickable { onConfirm(currentArgb) }
+                            .clickable {
+                                HighlightPickerTransparencyMemory.lastSelectedTransparencyPct = transparencyPct
+                                onConfirm(currentArgb)
+                            }
                             .padding(horizontal = 14.dp, vertical = 8.dp)
                     )
                 }

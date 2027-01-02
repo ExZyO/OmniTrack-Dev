@@ -17,6 +17,7 @@ enum class ReaderMenuAction(val key: String, val label: String) {
     HIGHLIGHTS("HIGHLIGHTS", "Highlights"),
     NOTES("NOTES", "Notes"),
     READ_ALOUD("READ_ALOUD", "Read Aloud"),
+    TTS_CACHE("TTS_CACHE", "TTS Cache"),
     AUDIOBOOK("AUDIOBOOK", "Audiobook"),
     CINEMATIC("CINEMATIC", "Cinematic"),
     CONTINUOUS("CONTINUOUS", "Continuous"),
@@ -69,6 +70,7 @@ data class ReaderMenuLayoutConfig(
         )
 
         val DEFAULT_OVERFLOW_ACTIONS = listOf(
+            ReaderMenuAction.TTS_CACHE.key,
             ReaderMenuAction.KEEP_AWAKE.key,
             ReaderMenuAction.BOOK_INFO.key,
             ReaderMenuAction.HISTORY.key,
@@ -100,7 +102,7 @@ data class ReaderMenuLayoutConfig(
         )
 
         val AUDIO_FOCUS = ReaderMenuLayoutConfig(
-            topBarActions = listOf(ReaderMenuAction.SEARCH.key, ReaderMenuAction.KEEP_AWAKE.key),
+            topBarActions = listOf(ReaderMenuAction.SEARCH.key, ReaderMenuAction.TTS_CACHE.key),
             bottomGridSlots = listOf(
                 ReaderMenuAction.READ_ALOUD.key,
                 ReaderMenuAction.AUDIOBOOK.key,
@@ -110,7 +112,7 @@ data class ReaderMenuLayoutConfig(
                 "", "", "", "", ""
             ),
             overflowActions = listOf(
-                ReaderMenuAction.LISTEN.key,
+                ReaderMenuAction.KEEP_AWAKE.key,
                 ReaderMenuAction.READIUM.key,
                 ReaderMenuAction.THEME.key,
                 ReaderMenuAction.AUTO_SCROLL.key,

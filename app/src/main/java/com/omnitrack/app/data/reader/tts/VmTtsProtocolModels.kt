@@ -6,8 +6,8 @@ import java.util.UUID
 import kotlinx.serialization.Serializable
 
 enum class VmTtsEngine(val wireValue: String, val label: String) {
-    FISH_API("FISH_API", "Fish Audio"),
-    MODAL_FISH("MODAL_FISH", "Modal Fish");
+    FISH_API("FISH_API", "Fish API"),
+    MODAL_FISH("MODAL_FISH", "Modal");
 
     companion object {
         fun fromWire(raw: String?): VmTtsEngine? =
@@ -79,6 +79,9 @@ data class VmTtsHealthResponse(
     val ok: Boolean = false,
     val workerVersion: String = "",
     val modalServiceFingerprint: String = "",
+    val activeFishWorkers: Int = 0,
+    val activeModalWorkers: Int = 0,
+    val effectiveFishConcurrency: Int = 0,
     val engines: VmTtsEnginesHealth = VmTtsEnginesHealth(),
     val storage: VmTtsStorageSnapshot = VmTtsStorageSnapshot(),
     val queue: VmTtsQueueCounts = VmTtsQueueCounts(),
@@ -193,6 +196,7 @@ data class VmTtsBookJobSummary(
     val skippedCachedChunks: Int = 0,
     val importedChunks: Int = 0,
     val failedChunks: Int = 0,
+    val runningChunks: Int = 0,
     val confirmedUncachedChunks: Int = 0,
     val confirmedEstimatedCostUsd: Double = 0.0,
     val currentChapterTitle: String = "",
@@ -290,7 +294,7 @@ data class VmTtsCleanupResponse(
 
 /**
  * Pure JVM-testable payload builder, URL validator, and SHA-256 helper bridging Android's
- * existing Fish & Modal chunk/window planners to the Oracle VM worker without key drift.
+ * existing Fish & Modal chunk/window planners to the Remote VM worker without key drift.
  */
 object VmTtsPayloadBuilder {
 

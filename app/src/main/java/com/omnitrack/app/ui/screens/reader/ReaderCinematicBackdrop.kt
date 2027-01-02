@@ -57,11 +57,12 @@ fun ReaderCinematicBackdrop(
     content: @Composable BoxScope.() -> Unit
 ) {
     val backdropBitmap = rememberArtworkBackdrop(imageUrl = coverModel, enabled = !coverModel.isNullOrBlank())
+    val baseColor = com.omnitrack.app.ui.theme.AmoledBlack
 
     Box(
         modifier = modifier
             .then(if (fillMaxSize) Modifier.fillMaxSize() else Modifier)
-            .background(Color.Black)
+            .background(baseColor)
     ) {
         if (backdropBitmap != null) {
             Image(
@@ -76,10 +77,10 @@ fun ReaderCinematicBackdrop(
                     .matchParentSize()
                     .background(
                         Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = 1f - topAlpha),
-                            0.35f to Color.Black.copy(alpha = 0.82f),
-                            0.72f to Color.Black.copy(alpha = 0.96f),
-                            1.0f to Color.Black
+                            0.0f to baseColor.copy(alpha = 1f - topAlpha),
+                            0.35f to baseColor.copy(alpha = 0.82f),
+                            0.72f to baseColor.copy(alpha = 0.96f),
+                            1.0f to baseColor
                         )
                     )
             )
