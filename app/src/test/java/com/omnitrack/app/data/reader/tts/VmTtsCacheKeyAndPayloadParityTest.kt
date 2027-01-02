@@ -103,7 +103,7 @@ class VmTtsCacheKeyAndPayloadParityTest {
             epubUri = "content://book/7",
             mediaId = 7L,
             scopeLabel = "Ch. 1",
-            voiceDisplay = rawHexVoiceId,
+            rawVoiceDisplay = rawHexVoiceId,
             params = fishParams,
             chapters = listOf(
                 FishPregenPlannedChapterInput(

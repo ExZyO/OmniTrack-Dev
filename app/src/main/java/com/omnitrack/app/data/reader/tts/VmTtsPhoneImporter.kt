@@ -114,7 +114,7 @@ class VmTtsPhoneImporter(
                 cacheManager.index.recordWrite(
                     provider = TtsCacheProvider.FISH_API,
                     cacheKey = item.cacheKey,
-                    context = ctx,
+                    playbackContext = ctx,
                     voice = safeVoice,
                     model = manifest.modelId.ifBlank { "s3-pro-free" },
                     settingsFingerprint = "vm_import",
@@ -137,7 +137,7 @@ class VmTtsPhoneImporter(
                 val totalDur = validated.sumOf { it.durationMs }.coerceAtLeast(item.durationMs)
                 val writtenBytes = cacheManager.modalCache.put(
                     key = item.cacheKey,
-                    chunks = validated,
+                    validatedChunks = validated,
                     pinned = pinned
                 )
                 if (writtenBytes <= 0L) {
@@ -146,7 +146,7 @@ class VmTtsPhoneImporter(
                 cacheManager.index.recordWrite(
                     provider = TtsCacheProvider.MODAL,
                     cacheKey = item.cacheKey,
-                    context = ctx,
+                    playbackContext = ctx,
                     voice = safeVoice,
                     model = "s2-pro",
                     settingsFingerprint = "vm_import",

@@ -48,7 +48,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
-import com.omnitrack.app.data.reader.EpubBookSession
+import com.omnitrack.app.data.reader.EpubSessionOpener
 import com.omnitrack.app.data.reader.ReaderTextReplacer
 import com.omnitrack.app.data.reader.tts.FishApiChunkFetcher
 import com.omnitrack.app.data.reader.tts.FishApiChunkPlanner
@@ -201,7 +201,7 @@ fun VmTtsMultiBookEnqueueDialog(
                         val compiledTts = ReaderTextReplacer.compile(
                             app.repository.getReaderReplaceRulesForScopeOnce(bookRuleKey, true) + globalTts
                         )
-                        EpubBookSession.openSession(context, epub.uri).use { session ->
+                        EpubSessionOpener.openSession(context, epub.uri).use { session ->
                             if (session.chapters.isEmpty()) return@use
                             val startCh = epub.readerChapterIndex.coerceIn(0, session.chapters.lastIndex)
                             val chRange = when (bookScope) {

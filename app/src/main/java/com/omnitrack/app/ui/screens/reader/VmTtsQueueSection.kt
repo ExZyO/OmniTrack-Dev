@@ -90,6 +90,41 @@ fun VmTtsQueueSection(
     var showMultiBookDialog by remember { mutableStateOf(false) }
     var pendingDeleteVmJob by remember { mutableStateOf<VmTtsBookJobSummary?>(null) }
 
+    var triggerRefreshRef: (() -> Unit)? = null
+
+    fun triggerJobImport(job: VmTtsBookJobSummary) {
+        val cfg = store.load()
+        if (!cfg.isConfigured || activeDownloadJobId != null) return
+        scope.launch {
+            activeDownloadJobId = job.jobId
+            downloadProgressLabel = "Starting download\u2026"
+            runCatching {
+                importer.downloadAndImportJob(
+                    client = client,
+                    baseUrl = cfg.baseUrl,
+                    token = cfg.bearerToken,
+                    jobId = job.jobId,
+                    onItemProgress = { done, total ->
+                        downloadProgressLabel = "Importing $done/$total\u2026"
+                    }
+                )
+            }.onSuccess { outcome ->
+                val msg = when {
+                    outcome.errorMessage != null && outcome.importedCount == 0 -> outcome.errorMessage
+                    outcome.importedCount > 0 -> "Imported ${outcome.importedCount} audio file(s) (${TtsCacheSnapshotBuilder.formatBytes(outcome.bytesImported)})"
+                    else -> "All ${outcome.alreadyCachedCount} file(s) already cached on phone"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                onJobImportedRefreshCache()
+                triggerRefreshRef?.invoke()
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "Download failed", Toast.LENGTH_LONG).show()
+            }
+            activeDownloadJobId = null
+            downloadProgressLabel = null
+        }
+    }
+
     fun refreshVmState() {
         val cfg = store.load()
         localCfg = cfg
@@ -131,39 +166,7 @@ fun VmTtsQueueSection(
             isRefreshing = false
         }
     }
-
-    fun triggerJobImport(job: VmTtsBookJobSummary) {
-        val cfg = store.load()
-        if (!cfg.isConfigured || activeDownloadJobId != null) return
-        scope.launch {
-            activeDownloadJobId = job.jobId
-            downloadProgressLabel = "Starting download\u2026"
-            runCatching {
-                importer.downloadAndImportJob(
-                    client = client,
-                    baseUrl = cfg.baseUrl,
-                    token = cfg.bearerToken,
-                    jobId = job.jobId,
-                    onItemProgress = { done, total ->
-                        downloadProgressLabel = "Importing $done/$total\u2026"
-                    }
-                )
-            }.onSuccess { outcome ->
-                val msg = when {
-                    outcome.errorMessage != null && outcome.importedCount == 0 -> outcome.errorMessage
-                    outcome.importedCount > 0 -> "Imported ${outcome.importedCount} audio file(s) (${TtsCacheSnapshotBuilder.formatBytes(outcome.bytesImported)})"
-                    else -> "All ${outcome.alreadyCachedCount} file(s) already cached on phone"
-                }
-                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                onJobImportedRefreshCache()
-                refreshVmState()
-            }.onFailure { err ->
-                Toast.makeText(context, err.message ?: "Download failed", Toast.LENGTH_LONG).show()
-            }
-            activeDownloadJobId = null
-            downloadProgressLabel = null
-        }
-    }
+    triggerRefreshRef = ::refreshVmState
 
     // Gentle foreground polling only while TTS Audio Cache is open and active jobs exist.
     LaunchedEffect(localCfg.isConfigured, localCfg.autoPollWhileOpen) {
