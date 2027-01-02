@@ -90,6 +90,7 @@ class FishPregenCoordinator internal constructor(
     private val cancelRequested = AtomicBoolean(false)
     private val ignoreLowBatteryForActiveRun = AtomicBoolean(false)
     private val inFlightKeys = ConcurrentHashMap.newKeySet<String>()
+    private val completedNotifiedJobIds = ConcurrentHashMap.newKeySet<String>()
     private val activeOwnerId = "fish_pregen"
 
     init {
@@ -900,7 +901,7 @@ class FishPregenCoordinator internal constructor(
 
         try {
             coroutineScope {
-                val workerCount = FishAdaptiveConcurrencyGate.HARD_CAP_CONCURRENCY
+                val workerCount = minOf(FishAdaptiveConcurrencyGate.HARD_CAP_CONCURRENCY, remaining.size)
                 val workers = (0 until workerCount).map { workerIdx ->
                     async(ioDispatcher) {
                         while (isActive) {
@@ -1014,14 +1015,15 @@ class FishPregenCoordinator internal constructor(
         if (cPause != null) {
             val (status, reason) = cPause
             val paused = queueStore.updateJob(jobId) {
-                it.copy(status = status, statusDetail = reason, updatedAtMs = clockMs())
+                if (it.status.isTerminal) it
+                else it.copy(status = status, statusDetail = reason, updatedAtMs = clockMs())
             }
             if (paused == null) {
                 haltQueueForPersistFailure(jobId, stopActive = true)
                 return
             }
             refreshSnapshotFromStore()
-            if (paused != null) {
+            if (paused != null && !paused.status.isTerminal) {
                 val title = when (status) {
                     FishPregenJobStatus.WAITING_WIFI -> "Waiting for Wi-Fi · ${paused.bookTitle}"
                     FishPregenJobStatus.WAITING_CHARGING -> "Waiting for charger · ${paused.bookTitle}"
@@ -1035,7 +1037,8 @@ class FishPregenCoordinator internal constructor(
 
         if (pauseRequested.get()) {
             val paused = queueStore.updateJob(jobId) {
-                it.copy(
+                if (it.status.isTerminal) it
+                else it.copy(
                     status = FishPregenJobStatus.PAUSED,
                     statusDetail = "Paused (${it.completedChunks}/${it.totalChunks} cached)",
                     updatedAtMs = clockMs()
@@ -1046,7 +1049,7 @@ class FishPregenCoordinator internal constructor(
                 return
             }
             refreshSnapshotFromStore()
-            if (paused != null) {
+            if (paused != null && !paused.status.isTerminal) {
                 serviceBridge.onJobPausedOrFailed(
                     job = paused,
                     title = "Fish Audio paused · ${paused.bookTitle}",
@@ -1359,12 +1362,26 @@ class FishPregenCoordinator internal constructor(
             val updatedChapters = cur.chapters.map { ch ->
                 ch.copy(completedChunks = doneByChapter[ch.chapterIndex] ?: 0)
             }
+            val allComplete = totalCompletedOccurrences >= payload.chunks.size
             cur.copy(
                 totalChunks = payload.chunks.size,
                 completedChunks = totalCompletedOccurrences,
                 skippedCachedChunks = skippedCached,
                 currentChapterTitle = activeChapterTitle ?: cur.currentChapterTitle,
                 chapters = updatedChapters,
+                // Full progress is terminal in this same atomic update: the job must
+                // never sit RUNNING/Generating at N/N while workers drain/exit.
+                status = if (allComplete && cur.status == FishPregenJobStatus.RUNNING) {
+                    FishPregenJobStatus.COMPLETED
+                } else {
+                    cur.status
+                },
+                statusDetail = if (allComplete && cur.status == FishPregenJobStatus.RUNNING) {
+                    if (cur.options.pinCompletedAudio) "Completed \u00b7 Pinned" else "Completed \u00b7 Cached"
+                } else {
+                    cur.statusDetail
+                },
+                errorMessage = if (allComplete) null else cur.errorMessage,
                 updatedAtMs = clockMs()
             )
         }
@@ -1388,22 +1405,30 @@ class FishPregenCoordinator internal constructor(
         // not mark completed on top of a failed write.
         updateProgressFromCompletedKeys(jobId, payload, completedKeys, skippedCached, null) ?: return
         val completed = queueStore.updateJob(jobId) {
-            it.copy(
-                status = FishPregenJobStatus.COMPLETED,
-                totalChunks = payload.chunks.size,
-                completedChunks = payload.chunks.size,
-                statusDetail = if (it.options.pinCompletedAudio) "Completed · Pinned" else "Completed · Cached",
-                errorMessage = null,
-                updatedAtMs = clockMs()
-            )
+            if (it.status == FishPregenJobStatus.COMPLETED) {
+                it
+            } else {
+                it.copy(
+                    status = FishPregenJobStatus.COMPLETED,
+                    totalChunks = payload.chunks.size,
+                    completedChunks = payload.chunks.size,
+                    statusDetail = if (it.options.pinCompletedAudio) "Completed \u00b7 Pinned" else "Completed \u00b7 Cached",
+                    errorMessage = null,
+                    updatedAtMs = clockMs()
+                )
+            }
         }
         if (completed == null) {
             haltQueueForPersistFailure(jobId, stopActive = true)
             return
         }
         refreshSnapshotFromStore()
-        AppLogger.i("FishPregen", "Job $jobId completed chunks=${completed.totalChunks}")
-        serviceBridge.onJobCompleted(completed)
+        // Notify exactly once, including when the final progress update already
+        // transitioned the job to COMPLETED before workers drained.
+        if (completedNotifiedJobIds.add(jobId)) {
+            AppLogger.i("FishPregen", "Job $jobId completed chunks=${completed.totalChunks}")
+            serviceBridge.onJobCompleted(completed)
+        }
     }
 
     private fun failJob(jobId: String, message: String, chunkIndex: Int, chunkKey: String?) {
