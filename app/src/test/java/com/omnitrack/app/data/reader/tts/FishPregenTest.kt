@@ -89,7 +89,9 @@ class FishPregenTest {
         val clearedNotifications = CopyOnWriteArrayList<String>()
         val idleCalls = AtomicInteger(0)
         @Volatile
-        var constraintMonitoringActive = false
+        private var _constraintMonitoringActive = false
+        val constraintMonitoringActive: Boolean
+            get() = _constraintMonitoringActive
 
         override fun requestStartOrSync(): Boolean {
             starts.incrementAndGet()
@@ -101,7 +103,7 @@ class FishPregenTest {
             failedOrPaused.add(job to message)
         }
         override fun clearJobNotification(jobId: String) { clearedNotifications.add(jobId) }
-        override fun setConstraintMonitoringActive(active: Boolean) { constraintMonitoringActive = active }
+        override fun setConstraintMonitoringActive(active: Boolean) { _constraintMonitoringActive = active }
         override fun onQueueIdle() { idleCalls.incrementAndGet() }
     }
 
