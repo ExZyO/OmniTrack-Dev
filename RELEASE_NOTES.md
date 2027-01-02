@@ -12,9 +12,10 @@
   - **Inside Any Book:** Open a book's **Bookmarks**, **Highlights**, or **Notes** tab and tap the 3-dot menu to export or import that category on its own as a re-importable `.json` file (even when a tab is currently empty, so you can import straight into another edition of the book).
   - **Across All Books:** Open **Backup & Restore → Repair** to find the new borderless **Reader Data Export & Import** section with separate **Export** and **Import** controls for **Highlights**, **Bookmarks**, **Notes**, and **Global Name Replacements**. Imports merge cleanly without wiping existing items, reject wrong file types clearly, and automatically skip duplicates.
 
-- **Codebase Cleanup & Stronger Automated Tests:**
-  - Removed verified unused legacy UI components across Detail, Library, and Settings previews to keep the app leaner and easier to maintain.
-  - Added automated unit tests covering the new 0%-default highlight colour/alpha rendering and separate Highlights, Bookmarks, and Notes export/import round-trips, mismatch protection, and duplicate skipping.
+- **Codebase Cleanup, Modular Splits & Stronger Automated Safety-Net Tests:**
+  - Split 6 of the largest remaining screens and helper files (Comments, Publisher Reader bridge, Library Filter sheet, Discover sections, Detail info/genres, and Read Aloud options/filters) into smaller, focused parts under 800 lines each — bringing **540 out of 605** app source files (89.3%) to 800 lines or under, with an automated build guardrail that prevents files from growing back over the cap.
+  - Added automated safety-net tests covering real SQLite database upgrades from public v31 through v39, password-protected backup credential decryption (correct, wrong, blank, and tampered inputs), Library multi-select group/nested-group/folded-season counting, 0%-default highlight colour/alpha rendering, and separate Highlights, Bookmarks, and Notes export/import round-trips.
+  - Removed verified unused legacy UI components across Detail, Library, and Settings previews and stabilized a timing-sensitive background pre-generation test.
 
 - **Background Read Aloud Pre-Generation for Both Fish Audio & Modal Fish:**
   - Fixed the Fish Audio background pre-generation build issue and expanded the background pre-generation queue so **both Fish Audio and Modal Fish (S2 Pro)** can pre-generate chapters, ranges, or whole books in the background with live progress, Pause, Resume, and Cancel controls in your notification shade and in the **TTS Audio Cache** screen.
@@ -621,6 +622,14 @@
   - Added per-book `Export <Kind> (.json)` and `Import <Kind> (.json)` actions in `ReaderNavigationScreen`'s 3-dot overflow menu (visible even on empty tabs when import callbacks are supplied) wired in `OmniReaderOverlaysHost`.
   - Added borderless AMOLED `BackupReaderModularSection` in `BackupRestoreTabSections` providing independent global Export and Import rows for Highlights, Bookmarks, Notes, and Global Name Replacements.
   - Added JVM unit tests in `ReaderAnnotationsBackupCodecTest`.
+
+- **Safety-Net Unit Tests, Automated 800-Line Guardrail & 6 Oversized File Splits (`CodebaseFileSizeGuardrailTest`, `DatabaseMigrationIntegrityTest`, `BackupCredentialsPasswordTest`, `HomeLibrarySelectionSummary`, `LibrarySelectionAccountingTest`, `FishPregenTest`, `DetailComments*`, `OmniReader*`, `ChimanewLibrarySheet*`, `Discover*`, `DetailShowDetailsSection*`, `ReaderTtsScreens*`):**
+  - Added `CodebaseFileSizeGuardrailTest` enforcing the 800-line hard cap on all new and <=800-line Kotlin files plus a strict no-grow ratchet on the 65 remaining legacy >800-line files.
+  - Split 6 oversized files cleanly below 800 lines each (zero behavioral changes): `DetailCommentsSection` (1,554 -> 610/469/704), `OmniReaderReadiumBridge` (1,536 -> 671/405/573), `ChimanewLibrarySheet` (1,472 -> 789/762), `DiscoverEnhancements` (1,408 -> 520/503/596), `DetailShowDetailsSection` (1,348 -> 607/255/624), and `ReaderTtsScreens` (1,300 -> 613/785).
+  - Extracted pure `computeLibrarySelectionSummary` (`HomeLibrarySelectionSummary.kt`) and added `LibrarySelectionAccountingTest` covering nested group traversal, cycle safety, direct+group overlap deduplication, and folded season subtitles.
+  - Added `BackupCredentialsPasswordTest` verifying `OmniBackupManager.prevalidateRestoredCredentialsImpl` and `TrackerTokenManager.decryptWithPassword` on valid, wrong, blank, and GCM-tampered payloads.
+  - Upgraded `DatabaseMigrationIntegrityTest` to execute `MIGRATION_31_32` through `MIGRATION_38_39` on a live Robolectric SQLite database verifying schema creation and preserved v31 rows.
+  - Stabilized `FishPregenTest.waitingWifiStopsFgsAndAutoResumesWhenWifiReturns` by awaiting both `WAITING_WIFI` and `onQueueIdle()` and increasing `waitUntil` timeout for 2-vCPU CI runners.
 
 - **Dead Code Removal (`EpisodeAccordion`, `StatusInteractionComponents`, `HomeLibraryFilterBars`, `LibraryGroupMemberRows`, `SettingsVisualPreviews`):**
   - Removed verified unused composables `EpisodeAccordion` + `SeasonSection` (preserving `Season` and `Episode` models used by `DetailViewModelTvAnimeSeries`), `AttachedStatusFanArcOverlay`, `FanficUnderlineFilterBar`, `GroupFilterChip`, and `ShelfPosterSizeWireframe`, along with now-unused imports.

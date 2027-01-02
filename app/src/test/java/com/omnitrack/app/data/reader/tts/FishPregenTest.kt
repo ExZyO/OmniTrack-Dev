@@ -107,7 +107,7 @@ class FishPregenTest {
         override fun onQueueIdle() { idleCalls.incrementAndGet() }
     }
 
-    private suspend fun waitUntil(timeoutMs: Long = 5_000L, predicate: () -> Boolean) {
+    private suspend fun waitUntil(timeoutMs: Long = 15_000L, predicate: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             if (predicate()) return
@@ -452,7 +452,10 @@ class FishPregenTest {
             ) { _, _ -> false }
 
             coordinator.enqueueJob(plan, FishPregenOptions(wifiOnly = true), confirmedUncachedChunks = 2).getOrThrow()
-            waitUntil { coordinator.uiState.value.jobs.first().status == FishPregenJobStatus.WAITING_WIFI }
+            waitUntil {
+                coordinator.uiState.value.jobs.first().status == FishPregenJobStatus.WAITING_WIFI &&
+                    bridge.idleCalls.get() >= 1
+            }
 
             assertFalse(coordinator.uiState.value.needsForegroundService)
             assertTrue(bridge.constraintMonitoringActive)

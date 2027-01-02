@@ -309,72 +309,37 @@ internal fun LibraryMultiSelectTopBarHost(
             }
         }
     }
-    val selectedContainedEntryCount = remember(
-        modalState.selectedGroupIds,
+    val selectionSummary = remember(
         modalState.selectedLibraryIds,
+        modalState.selectedGroupIds,
         allLibraryGroups,
-        allLibraryGroupMemberships
+        allLibraryGroupMemberships,
+        looseItemIdsInTab,
+        uncollapsedItemIdsInTab,
+        topLevelGroupIdsInTab,
+        visibleGroupMemberIds,
+        activeTabFilteredItems.size,
+        allMediaSummaries.size,
+        activeTab?.mediaTypeFilter
     ) {
-        if (modalState.selectedGroupIds.isEmpty()) 0 else {
-            val childrenByParent = allLibraryGroups.groupBy { it.parentGroupId }
-            val membersByGroup = allLibraryGroupMemberships.groupBy { it.groupId }
-            val visited = HashSet<Long>()
-            val queue = ArrayDeque<Long>()
-            modalState.selectedGroupIds.forEach { queue.add(it) }
-            val contained = HashSet<Long>()
-            while (queue.isNotEmpty()) {
-                val gid = queue.removeFirst()
-                if (!visited.add(gid)) continue
-                membersByGroup[gid].orEmpty().forEach { contained.add(it.mediaId) }
-                childrenByParent[gid].orEmpty().forEach { child ->
-                    if (child.id !in visited) queue.add(child.id)
-                }
-            }
-            contained.count { it !in modalState.selectedLibraryIds }
-        }
-    }
-    val selectedCardsCount = modalState.selectedLibraryIds.size + modalState.selectedGroupIds.size
-    val selectedTotalEntries = modalState.selectedLibraryIds.size + selectedContainedEntryCount
-    val excludedFromTabCount = (activeTabFilteredItems.size - (looseItemIdsInTab.size + visibleGroupMemberIds.size)).coerceAtLeast(0)
-    val collapsedExtrasCount = if (uncollapsedItemIdsInTab.isNotEmpty()) {
-        (uncollapsedItemIdsInTab.size - looseItemIdsInTab.size).coerceAtLeast(0)
-    } else 0
-    val filteredOutCount = if (activeTab?.mediaTypeFilter == MediaType.ALL) {
-        (allMediaSummaries.size - selectedTotalEntries).coerceAtLeast(0)
-    } else 0
-    val selectionSubtitle = remember(
-        selectedCardsCount,
-        modalState.selectedGroupIds.size,
-        modalState.selectedLibraryIds.size,
-        selectedContainedEntryCount,
-        collapsedExtrasCount,
-        excludedFromTabCount,
-        filteredOutCount
-    ) {
-        if (selectedCardsCount == 0) null
-        else buildList {
-            val gCount = modalState.selectedGroupIds.size
-            val lCount = modalState.selectedLibraryIds.size
-            if (gCount > 0) {
-                add("$lCount item${if (lCount == 1) "" else "s"} + $gCount group${if (gCount == 1) "" else "s"}")
-                add("$selectedContainedEntryCount inside")
-            } else if (collapsedExtrasCount > 0 && lCount >= looseItemIdsInTab.size + collapsedExtrasCount) {
-                add("includes $collapsedExtrasCount folded season${if (collapsedExtrasCount == 1) "" else "s"}")
-            }
-            if (gCount > 0 && selectedTotalEntries != selectedCardsCount) {
-                add("$selectedTotalEntries total entries")
-            }
-            if (gCount > 0 && excludedFromTabCount > 0) {
-                add("$excludedFromTabCount filtered")
-            } else if (activeTab?.mediaTypeFilter == MediaType.ALL && filteredOutCount > 0 && selectedCardsCount >= looseItemIdsInTab.size + topLevelGroupIdsInTab.size) {
-                add("$filteredOutCount hidden/filtered")
-            }
-        }.takeIf { it.isNotEmpty() }?.joinToString(" \u00B7 ")
+        computeLibrarySelectionSummary(
+            selectedLibraryIds = modalState.selectedLibraryIds,
+            selectedGroupIds = modalState.selectedGroupIds,
+            allLibraryGroups = allLibraryGroups,
+            allLibraryGroupMemberships = allLibraryGroupMemberships,
+            looseItemIdsInTab = looseItemIdsInTab,
+            uncollapsedItemIdsInTab = uncollapsedItemIdsInTab,
+            topLevelGroupIdsInTab = topLevelGroupIdsInTab,
+            visibleGroupMemberIds = visibleGroupMemberIds,
+            activeTabFilteredCount = activeTabFilteredItems.size,
+            allLibraryTotalCount = allMediaSummaries.size,
+            isAllMediaTab = activeTab?.mediaTypeFilter == MediaType.ALL
+        )
     }
     MultiSelectTopBar(
-        selectedCount = selectedCardsCount,
+        selectedCount = selectionSummary.selectedCardsCount,
         totalCount = looseItemIdsInTab.size + topLevelGroupIdsInTab.size,
-        subtitle = selectionSubtitle,
+        subtitle = selectionSummary.subtitle,
         onSelectAll = {
             val nextLibraryIds = if (uncollapsedItemIdsInTab.isNotEmpty()) {
                 looseItemIdsInTab + uncollapsedItemIdsInTab
