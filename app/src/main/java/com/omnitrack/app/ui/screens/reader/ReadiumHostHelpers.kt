@@ -519,9 +519,9 @@ internal fun buildOmniTrackDecorationTemplates(isDarkCanvas: Boolean = true): Ht
             "ot-hl-box ot-hl-line"
         }
         fun pillBgFor(alphaVal: Double): String = if (isDarkCanvas) {
-            val r = (((normalizedTint ushr 16) and 0xFF) * alphaVal).toInt().coerceIn(0, 220)
-            val g = (((normalizedTint ushr 8) and 0xFF) * alphaVal).toInt().coerceIn(0, 220)
-            val b = ((normalizedTint and 0xFF) * alphaVal).toInt().coerceIn(0, 220)
+            val r = (((normalizedTint ushr 16) and 0xFF) * alphaVal).toInt().coerceIn(0, 255)
+            val g = (((normalizedTint ushr 8) and 0xFF) * alphaVal).toInt().coerceIn(0, 255)
+            val b = ((normalizedTint and 0xFF) * alphaVal).toInt().coerceIn(0, 255)
             "rgb($r,$g,$b)"
         } else {
             ReadiumParityLogic.cssColorRgba(normalizedTint, alphaVal)

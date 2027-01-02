@@ -45,7 +45,6 @@ import com.omnitrack.app.data.preferences.DetailsPagePresentation
 import com.omnitrack.app.data.preferences.DiscoverLayoutStyle
 import com.omnitrack.app.data.preferences.EditionsSwitcherStyle
 import com.omnitrack.app.data.preferences.EpisodeLayoutMode
-import com.omnitrack.app.data.preferences.HomeShelfPosterSize
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.DarkSurfaceElevated
@@ -842,36 +841,6 @@ fun ContinueStyleWireframe(
                     cornerRadius = CornerRadius(1.dp.toPx())
                 )
             }
-        }
-    }
-}
-
-@Composable
-fun ShelfPosterSizeWireframe(
-    posterSize: HomeShelfPosterSize,
-    modifier: Modifier = Modifier
-) {
-    val accent = AccentGold
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        val pad = 5.dp.toPx()
-        val innerW = w - pad * 2
-        val innerH = h - pad * 2
-        val cols = when (posterSize) {
-            HomeShelfPosterSize.COMPACT -> 4
-            HomeShelfPosterSize.STANDARD -> 3
-            HomeShelfPosterSize.LARGE -> 2
-        }
-        val gap = 4.dp.toPx()
-        val cardW = (innerW - gap * (cols - 1)) / cols
-        repeat(cols) { idx ->
-            drawRoundRect(
-                color = if (idx == 0) accent.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.12f),
-                topLeft = Offset(pad + idx * (cardW + gap), pad),
-                size = Size(cardW, innerH),
-                cornerRadius = CornerRadius(2.5.dp.toPx())
-            )
         }
     }
 }

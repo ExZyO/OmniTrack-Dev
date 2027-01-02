@@ -36,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -102,23 +101,25 @@ internal fun withUpdatedHighlightSlotColor(stored: List<Int>, slotIndex: Int, co
 }
 
 /**
- * Converts a transparency percentage (0 = opaque, 90 = very transparent) to an ARGB alpha byte (26..255).
+ * Converts a transparency percentage (0 = solid, 90 = very transparent) to an ARGB alpha byte (26..254).
+ * Uses 254 (never 255) for 0% transparency so custom solid highlights render solid instead of
+ * falling back to the legacy 0xFF 44%-opacity sentinel.
  */
 internal fun transparencyPercentToAlphaByte(transparencyPercent: Float): Int {
     val opacity = (1f - (transparencyPercent.coerceIn(0f, 90f) / 100f)).coerceIn(0.10f, 1f)
-    return (opacity * 255f).roundToInt().coerceIn(26, 255)
+    return (opacity * 254f).roundToInt().coerceIn(26, 254)
 }
 
 /**
  * Converts an ARGB alpha byte (0..255) to a transparency percentage (0..90).
- * Legacy opaque `0xFF......` slots open at the standard highlight translucency (56% transparent = 44% opacity).
+ * Defaults to 0% transparency (fully solid) for untouched/opaque slots (`alpha == 0`, `254`, or `255`).
  */
 internal fun initialPickerTransparencyPercent(colorArgb: Int): Float {
     val alphaByte = (colorArgb ushr 24) and 0xFF
-    if (alphaByte == 0 || alphaByte == 255) {
-        return ((1f - DEFAULT_HIGHLIGHT_RENDER_ALPHA) * 100f).roundToInt().toFloat()
+    if (alphaByte == 0 || alphaByte >= 254) {
+        return 0f
     }
-    val opacity = (alphaByte / 255f).coerceIn(0.10f, 1f)
+    val opacity = (alphaByte / 254f).coerceIn(0.10f, 1f)
     return ((1f - opacity) * 100f).coerceIn(0f, 90f)
 }
 
@@ -146,11 +147,11 @@ internal fun parseHighlightHexArgb(raw: String, fallbackAlphaByte: Int): Int? {
     return when (cleaned.length) {
         6 -> {
             val rgb = cleaned.toLongOrNull(16) ?: return null
-            ((fallbackAlphaByte.coerceIn(26, 255) and 0xFF) shl 24) or (rgb.toInt() and 0x00FFFFFF)
+            ((fallbackAlphaByte.coerceIn(26, 254) and 0xFF) shl 24) or (rgb.toInt() and 0x00FFFFFF)
         }
         8 -> {
             val argb = cleaned.toLongOrNull(16) ?: return null
-            val rawAlpha = ((argb ushr 24) and 0xFF).toInt().coerceIn(26, 255)
+            val rawAlpha = ((argb ushr 24) and 0xFF).toInt().coerceIn(26, 254)
             (rawAlpha shl 24) or (argb.toInt() and 0x00FFFFFF)
         }
         else -> null
@@ -198,14 +199,16 @@ private fun hsvToRgbTriple(hue: Float, sat: Float, value: Float): Triple<Int, In
 
 /**
  * Pure AMOLED borderless colour picker for customising any of the 5 highlight slots (or picking a one-off colour).
- * Features a left-side colour+transparency preview over sample text & checkerboard, draggable circular colour wheel,
- * individual R/G/B and Transparency sliders, preset swatches, and editable HEX code underneath.
+ * Features a clean left-side colour preview composited over the active reading page background,
+ * draggable circular colour wheel, individual R/G/B and Transparency sliders, preset swatches,
+ * and editable HEX code underneath.
  */
 @Composable
 internal fun ReaderHighlightColorPickerDialog(
     initialColorArgb: Int,
     slotIndex: Int? = null,
     defaultSlotColorArgb: Int? = null,
+    readerBackgroundColor: Color = AmoledBlack,
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit
 ) {
@@ -314,13 +317,15 @@ internal fun ReaderHighlightColorPickerDialog(
                     ) {
                         HighlightPreviewSwatch(
                             colorArgb = currentArgb,
+                            readerBackgroundColor = readerBackgroundColor,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(106.dp)
                                 .clip(RoundedCornerShape(10.dp))
                         )
+                        val transpRounded = transparencyPct.roundToInt().coerceIn(0, 90)
                         Text(
-                            text = "${(100 - transparencyPct.roundToInt()).coerceIn(10, 100)}% opacity",
+                            text = if (transpRounded == 0) "Solid (0%)" else "$transpRounded% transp.",
                             color = TextSecondary,
                             fontSize = 11.sp
                         )
@@ -447,7 +452,11 @@ internal fun ReaderHighlightColorPickerDialog(
                                 green = (parsed ushr 8) and 0xFF
                                 blue = parsed and 0xFF
                                 val parsedAlpha = (parsed ushr 24) and 0xFF
-                                transparencyPct = ((1f - (parsedAlpha / 255f)) * 100f).coerceIn(0f, 90f)
+                                transparencyPct = if (parsedAlpha >= 254) {
+                                    0f
+                                } else {
+                                    ((1f - (parsedAlpha / 254f)) * 100f).coerceIn(0f, 90f)
+                                }
                                 hexDirty = false
                             }
                         },
@@ -508,49 +517,15 @@ internal fun ReaderHighlightColorPickerDialog(
 @Composable
 private fun HighlightPreviewSwatch(
     colorArgb: Int,
+    readerBackgroundColor: Color,
     modifier: Modifier = Modifier
 ) {
     Box(
-        modifier = modifier.background(Color.Black),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.matchParentSize()) {
-            val cell = 9.dp.toPx()
-            val cols = (size.width / cell).toInt() + 1
-            val rows = (size.height / cell).toInt() + 1
-            for (r in 0 until rows) {
-                for (c in 0 until cols) {
-                    val light = (r + c) % 2 == 0
-                    drawRect(
-                        color = if (light) Color(0xFF232323) else Color(0xFF101010),
-                        topLeft = Offset(c * cell, r * cell),
-                        size = Size(cell, cell)
-                    )
-                }
-            }
-            drawRect(color = Color(colorArgb))
-        }
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(4.dp))
-                .background(Color.Black.copy(alpha = 0.72f))
-                .padding(horizontal = 6.dp, vertical = 3.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(Color(colorArgb))
-                    .padding(horizontal = 4.dp, vertical = 1.dp)
-            ) {
-                Text(
-                    text = "Sample",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-    }
+        modifier = modifier
+            .background(readerBackgroundColor)
+            .background(Color(colorArgb))
+            .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+    )
 }
 
 @Composable

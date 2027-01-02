@@ -264,6 +264,7 @@ fun ReaderSelectionToolbar(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     highlightSlotColors: List<Int> = PRESET_HIGHLIGHT_COLORS,
+    readerBackgroundColor: Color = Color.Black,
     onUpdateHighlightSlot: ((slotIndex: Int, colorArgb: Int) -> Unit)? = null
 ) {
     val selectedSlice = selection.selectedText
@@ -406,8 +407,11 @@ fun ReaderSelectionToolbar(
             ) {
                 resolvedSlots.forEachIndexed { slotIndex, argb ->
                     val selected = activeColorArgb == argb
-                    val pillAlpha = (((argb ushr 24) and 0xFF) / 255f).let { raw ->
-                        if (raw <= 0.01f || raw >= 0.99f) 1f else raw.coerceIn(0.32f, 1f)
+                    val alphaByte = (argb ushr 24) and 0xFF
+                    val pillAlpha = if (alphaByte in 1..254) {
+                        (alphaByte / 255f).coerceIn(0.10f, 1f)
+                    } else {
+                        1f
                     }
                     Box(
                         modifier = Modifier
@@ -428,11 +432,11 @@ fun ReaderSelectionToolbar(
                             modifier = Modifier
                                 .size(width = 38.dp, height = 18.dp)
                                 .clip(RoundedCornerShape(9.dp))
-                                .background(Color(0xFF1F1F1F))
+                                .background(readerBackgroundColor)
                                 .background(Color(argb).copy(alpha = pillAlpha))
                                 .then(
                                     if (selected) Modifier.border(2.dp, Color.White, RoundedCornerShape(9.dp))
-                                    else Modifier
+                                    else Modifier.border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(9.dp))
                                 )
                         )
                     }
@@ -554,6 +558,7 @@ fun ReaderSelectionToolbar(
             initialColorArgb = currentSlotArgb,
             slotIndex = slotIdxToEdit,
             defaultSlotColorArgb = defaultSlotArgb,
+            readerBackgroundColor = readerBackgroundColor,
             onDismiss = { editingSlotIndex = null },
             onConfirm = { picked ->
                 onUpdateHighlightSlot?.invoke(slotIdxToEdit, picked)
@@ -567,6 +572,7 @@ fun ReaderSelectionToolbar(
     if (showCustomColorPicker) {
         ReaderHighlightColorPickerDialog(
             initialColorArgb = activeColorArgb,
+            readerBackgroundColor = readerBackgroundColor,
             onDismiss = { showCustomColorPicker = false },
             onConfirm = { picked ->
                 activeColorArgb = picked

@@ -135,6 +135,9 @@ fun ReaderNavigationScreen(
     onJumpToBookmarkWithContext: ((ReaderBookmarkEntity, List<ReaderBookmarkEntity>) -> Unit)? = null,
     onJumpToHighlightWithContext: ((ReaderHighlightEntity, List<ReaderHighlightEntity>, Boolean) -> Unit)? = null,
     onOpenNoteImageFullScreen: ((String) -> Unit)? = null,
+    epubUri: String = "",
+    onImportBookmarks: (suspend (List<ReaderBookmarkEntity>) -> Pair<Int, Int>)? = null,
+    onImportHighlights: (suspend (List<ReaderHighlightEntity>) -> Pair<Int, Int>)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -150,6 +153,7 @@ fun ReaderNavigationScreen(
     var noteSearch by remember { mutableStateOf("") }
     var showExportMenu by remember { mutableStateOf(false) }
     var pendingExportContent by remember { mutableStateOf<String?>(null) }
+    var pendingImportKind by remember { mutableStateOf<com.omnitrack.app.data.reader.ReaderAnnotationExportKind?>(null) }
 
     // Unified multi-select & range-select state across Bookmarks, Highlights, Notes & Art
     var isArtSelectionMode by remember { mutableStateOf(false) }
@@ -225,6 +229,69 @@ fun ReaderNavigationScreen(
         }
     }
 
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val content = pendingExportContent
+        pendingExportContent = null
+        if (uri != null && content != null) {
+            scope.launch(Dispatchers.IO) {
+                val ok = runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+                }.isSuccess
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, if (ok) "Exported JSON" else "Export failed", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val kind = pendingImportKind
+        pendingImportKind = null
+        if (uri != null && kind != null) {
+            scope.launch(Dispatchers.IO) {
+                val raw = runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                }.getOrNull()
+                if (raw == null) {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(context, "Could not read file", Toast.LENGTH_SHORT).show()
+                    }
+                    return@launch
+                }
+                val decoded = com.omnitrack.app.data.reader.ReaderAnnotationsBackupCodec.decodeForKind(
+                    rawJson = raw,
+                    expectedKind = kind,
+                    targetEpubUriOverride = epubUri.takeIf { it.isNotBlank() },
+                    keepImagePath = { path -> java.io.File(path).exists() }
+                )
+                val msg = decoded.fold(
+                    onSuccess = { payload ->
+                        val (imported, skipped) = when (kind) {
+                            com.omnitrack.app.data.reader.ReaderAnnotationExportKind.BOOKMARKS ->
+                                onImportBookmarks?.invoke(payload.bookmarks) ?: (0 to 0)
+                            com.omnitrack.app.data.reader.ReaderAnnotationExportKind.HIGHLIGHTS,
+                            com.omnitrack.app.data.reader.ReaderAnnotationExportKind.NOTES ->
+                                onImportHighlights?.invoke(payload.highlights) ?: (0 to 0)
+                        }
+                        when {
+                            imported == 0 && skipped == 0 -> "No ${kind.label.lowercase()} found in file"
+                            skipped > 0 -> "Imported $imported ${kind.label.lowercase()} ($skipped duplicates skipped)"
+                            else -> "Imported $imported ${kind.label.lowercase()}"
+                        }
+                    },
+                    onFailure = { err -> err.message ?: "Import failed" }
+                )
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     val safeBase = remember(bookTitle) {
         bookTitle.replace(Regex("[^a-zA-Z0-9._ -]"), "_").take(40).ifBlank { "book" }
     }
@@ -243,6 +310,11 @@ fun ReaderNavigationScreen(
     fun launchExportHtml(fileName: String, content: String) {
         pendingExportContent = content
         exportHtmlLauncher.launch(fileName)
+    }
+
+    fun launchExportJson(fileName: String, content: String) {
+        pendingExportContent = content
+        exportJsonLauncher.launch(fileName)
     }
 
     val uniqueBookmarks = remember(bookmarks) {
@@ -438,72 +510,122 @@ fun ReaderNavigationScreen(
                     }
                 }
 
-                // Bookmarks / Highlights / Notes Export & Copy menu
-                val hasExportableList = !isAnySelectionMode && (
-                    (activeTab == 1 && filteredBookmarks.isNotEmpty()) ||
-                        (activeTab == 2 && filteredHighlights.isNotEmpty()) ||
-                        (activeTab == 3 && filteredNotes.isNotEmpty())
-                    )
-                if (hasExportableList) {
+                // Bookmarks / Highlights / Notes Export, Import & Copy menu
+                val activeListHasItems = (activeTab == 1 && filteredBookmarks.isNotEmpty()) ||
+                    (activeTab == 2 && filteredHighlights.isNotEmpty()) ||
+                    (activeTab == 3 && filteredNotes.isNotEmpty())
+                val activeTabCanImport = (activeTab == 1 && onImportBookmarks != null) ||
+                    ((activeTab == 2 || activeTab == 3) && onImportHighlights != null)
+                val showAnnotationOverflow = !isAnySelectionMode &&
+                    activeTab in 1..3 &&
+                    (activeListHasItems || activeTabCanImport)
+                if (showAnnotationOverflow) {
+                    val activeKind = when (activeTab) {
+                        1 -> com.omnitrack.app.data.reader.ReaderAnnotationExportKind.BOOKMARKS
+                        3 -> com.omnitrack.app.data.reader.ReaderAnnotationExportKind.NOTES
+                        else -> com.omnitrack.app.data.reader.ReaderAnnotationExportKind.HIGHLIGHTS
+                    }
                     Box {
                         IconButton(onClick = { showExportMenu = true }) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "Export or copy", tint = Color.White)
+                            Icon(Icons.Filled.MoreVert, contentDescription = "Export or import", tint = Color.White)
                         }
                         DropdownMenu(
                             expanded = showExportMenu,
                             onDismissRequest = { showExportMenu = false },
                             containerColor = Color(0xFF1A1A1A)
                         ) {
-                            if (activeTab != 1) {
+                            if (activeListHasItems) {
                                 DropdownMenuItem(
-                                    text = { Text("Copy All as TXT", color = Color.White) },
+                                    text = { Text("Export ${activeKind.label} (.json)", color = Color.White) },
                                     onClick = {
                                         showExportMenu = false
-                                        val txt = if (activeTab == 3) {
-                                            ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredNotes)
-                                        } else {
-                                            ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredHighlights)
+                                        val jsonPayload = when (activeKind) {
+                                            com.omnitrack.app.data.reader.ReaderAnnotationExportKind.BOOKMARKS ->
+                                                com.omnitrack.app.data.reader.ReaderAnnotationsBackupCodec.encodeBookmarks(
+                                                    bookmarks = filteredBookmarks,
+                                                    bookTitle = bookTitle,
+                                                    epubUri = epubUri.takeIf { it.isNotBlank() }
+                                                )
+                                            com.omnitrack.app.data.reader.ReaderAnnotationExportKind.NOTES ->
+                                                com.omnitrack.app.data.reader.ReaderAnnotationsBackupCodec.encodeNotes(
+                                                    notes = filteredNotes,
+                                                    bookTitle = bookTitle,
+                                                    epubUri = epubUri.takeIf { it.isNotBlank() }
+                                                )
+                                            com.omnitrack.app.data.reader.ReaderAnnotationExportKind.HIGHLIGHTS ->
+                                                com.omnitrack.app.data.reader.ReaderAnnotationsBackupCodec.encodeHighlights(
+                                                    highlights = filteredHighlights,
+                                                    bookTitle = bookTitle,
+                                                    epubUri = epubUri.takeIf { it.isNotBlank() }
+                                                )
                                         }
-                                        copyToClipboard(bookTitle, txt)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Copy All as HTML", color = Color.White) },
-                                    onClick = {
-                                        showExportMenu = false
-                                        val html = if (activeTab == 3) {
-                                            ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredNotes)
-                                        } else {
-                                            ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredHighlights)
-                                        }
-                                        copyToClipboard(bookTitle, html)
+                                        launchExportJson("${safeBase}_${activeKind.fileSuffix}.json", jsonPayload)
                                     }
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text("Export TXT File", color = Color.White) },
-                                onClick = {
-                                    showExportMenu = false
-                                    val (suffix, txt) = when (activeTab) {
-                                        1 -> "bookmarks" to ReaderAnnotationsExporter.formatBookmarksAsTxt(bookTitle, filteredBookmarks)
-                                        3 -> "notes" to ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredNotes)
-                                        else -> "highlights" to ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredHighlights)
+                            if (activeTabCanImport) {
+                                DropdownMenuItem(
+                                    text = { Text("Import ${activeKind.label} (.json)", color = Color.White) },
+                                    onClick = {
+                                        showExportMenu = false
+                                        pendingImportKind = activeKind
+                                        importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                     }
-                                    launchExportTxt("${safeBase}_$suffix.txt", txt)
+                                )
+                            }
+                            if (activeListHasItems) {
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                                if (activeTab != 1) {
+                                    DropdownMenuItem(
+                                        text = { Text("Copy All as TXT", color = Color.White) },
+                                        onClick = {
+                                            showExportMenu = false
+                                            val txt = if (activeTab == 3) {
+                                                ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredNotes)
+                                            } else {
+                                                ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredHighlights)
+                                            }
+                                            copyToClipboard(bookTitle, txt)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Copy All as HTML", color = Color.White) },
+                                        onClick = {
+                                            showExportMenu = false
+                                            val html = if (activeTab == 3) {
+                                                ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredNotes)
+                                            } else {
+                                                ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredHighlights)
+                                            }
+                                            copyToClipboard(bookTitle, html)
+                                        }
+                                    )
                                 }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Export HTML File", color = Color.White) },
-                                onClick = {
-                                    showExportMenu = false
-                                    val (suffix, html) = when (activeTab) {
-                                        1 -> "bookmarks" to ReaderAnnotationsExporter.formatBookmarksAsHtml(bookTitle, filteredBookmarks)
-                                        3 -> "notes" to ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredNotes)
-                                        else -> "highlights" to ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredHighlights)
+                                DropdownMenuItem(
+                                    text = { Text("Export TXT File", color = Color.White) },
+                                    onClick = {
+                                        showExportMenu = false
+                                        val (suffix, txt) = when (activeTab) {
+                                            1 -> "bookmarks" to ReaderAnnotationsExporter.formatBookmarksAsTxt(bookTitle, filteredBookmarks)
+                                            3 -> "notes" to ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredNotes)
+                                            else -> "highlights" to ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredHighlights)
+                                        }
+                                        launchExportTxt("${safeBase}_$suffix.txt", txt)
                                     }
-                                    launchExportHtml("${safeBase}_$suffix.html", html)
-                                }
-                            )
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export HTML File", color = Color.White) },
+                                    onClick = {
+                                        showExportMenu = false
+                                        val (suffix, html) = when (activeTab) {
+                                            1 -> "bookmarks" to ReaderAnnotationsExporter.formatBookmarksAsHtml(bookTitle, filteredBookmarks)
+                                            3 -> "notes" to ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredNotes)
+                                            else -> "highlights" to ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredHighlights)
+                                        }
+                                        launchExportHtml("${safeBase}_$suffix.html", html)
+                                    }
+                                )
+                            }
                         }
                     }
                 }

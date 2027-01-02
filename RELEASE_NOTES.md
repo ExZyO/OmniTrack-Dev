@@ -4,6 +4,18 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Accurate Highlight Colour Preview & 0% Solid Default:**
+  - Removed the "Sample" text and grey checkerboard from the highlight colour picker preview so it shows only the exact colour over your active reading background — matching what appears on the page 1-to-1.
+  - Set the highlight picker to open at **0% transparency (solid)** by default, and fixed solid highlights so choosing **0% transparency** stays fully solid on the page in both Native and Publisher (Readium) modes instead of turning semi-transparent.
+
+- **Separate Export & Import for Highlights, Bookmarks, Notes, and Global Name Replacements:**
+  - **Inside Any Book:** Open a book's **Bookmarks**, **Highlights**, or **Notes** tab and tap the 3-dot menu to export or import that category on its own as a re-importable `.json` file (even when a tab is currently empty, so you can import straight into another edition of the book).
+  - **Across All Books:** Open **Backup & Restore → Repair** to find the new borderless **Reader Data Export & Import** section with separate **Export** and **Import** controls for **Highlights**, **Bookmarks**, **Notes**, and **Global Name Replacements**. Imports merge cleanly without wiping existing items, reject wrong file types clearly, and automatically skip duplicates.
+
+- **Codebase Cleanup & Stronger Automated Tests:**
+  - Removed verified unused legacy UI components across Detail, Library, and Settings previews to keep the app leaner and easier to maintain.
+  - Added automated unit tests covering the new 0%-default highlight colour/alpha rendering and separate Highlights, Bookmarks, and Notes export/import round-trips, mismatch protection, and duplicate skipping.
+
 - **Background Read Aloud Pre-Generation for Both Fish Audio & Modal Fish:**
   - Fixed the Fish Audio background pre-generation build issue and expanded the background pre-generation queue so **both Fish Audio and Modal Fish (S2 Pro)** can pre-generate chapters, ranges, or whole books in the background with live progress, Pause, Resume, and Cancel controls in your notification shade and in the **TTS Audio Cache** screen.
   - Tap **Read Aloud → Pre-generate Audio** inside any book to choose **Fish Audio** or **Modal Fish (S2 Pro)**, pick your chapter range, inspect cached vs. uncached counts, storage/cost or GPU sprint estimates, and pin completed audio for offline listening.
@@ -597,6 +609,21 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Highlight Preview 1:1 Fidelity & 0% Default Transparency (`ReaderHighlightColorPickerDialog`, `ReaderCanvasDrawHelpers`, `ReadiumHostHelpers`, `ReaderSelectionHighlightMenu`, `OmniReaderOverlaysSections`, `ReaderHighlightColorSlotsTest`):**
+  - Replaced the double-composited checkerboard + `"Sample"` text preview in `HighlightPreviewSwatch` with a single-pass `readerBackgroundColor` + `Color(colorArgb)` swatch wired from `liveReaderSettings.bgColorHex`.
+  - Changed `initialPickerTransparencyPercent` to default to `0f` (solid) and mapped `transparencyPercentToAlphaByte(0f)` -> `254` (clamping `26..254`, never `255`), raised `resolveHighlightFillAlpha` upper clamp to `1.0f`, and raised Readium dark-canvas channel clamp from `220` to `255` so solid `0%` transparency renders accurately without colliding with the legacy `0xFF` 44%-opacity sentinel.
+  - Updated `ReaderSelectionToolbar` pills to composite over `readerBackgroundColor` and updated `ReaderHighlightColorSlotsTest`.
+
+- **Modular Separate Reader Export & Import (`ReaderAnnotationsBackupCodec`, `ReaderNavigationScreen`, `OmniReaderOverlaysHost`, `BackupReaderModularSection`, `BackupRestoreTabSections`, `MediaRepository`, `MediaRepositoryDedupeSessionsAndLocalEpubs`, `ReaderAnnotationsBackupCodecTest`):**
+  - Added pure JVM-testable `ReaderAnnotationsBackupCodec` (`omnitrack_reader_transfer_v1`) supporting strict kind-tagged `HIGHLIGHTS`, `BOOKMARKS`, and `NOTES` JSON export/import, cross-edition `epubUri` remapping, missing local image path stripping, and `filterNewBookmarks` / `filterNewHighlights` deduplication.
+  - Exposed `MediaRepository.getAllReaderBookmarksOnce()` delegating to `ReaderBookmarkDao.getAllOnce()`.
+  - Added per-book `Export <Kind> (.json)` and `Import <Kind> (.json)` actions in `ReaderNavigationScreen`'s 3-dot overflow menu (visible even on empty tabs when import callbacks are supplied) wired in `OmniReaderOverlaysHost`.
+  - Added borderless AMOLED `BackupReaderModularSection` in `BackupRestoreTabSections` providing independent global Export and Import rows for Highlights, Bookmarks, Notes, and Global Name Replacements.
+  - Added JVM unit tests in `ReaderAnnotationsBackupCodecTest`.
+
+- **Dead Code Removal (`EpisodeAccordion`, `StatusInteractionComponents`, `HomeLibraryFilterBars`, `LibraryGroupMemberRows`, `SettingsVisualPreviews`):**
+  - Removed verified unused composables `EpisodeAccordion` + `SeasonSection` (preserving `Season` and `Episode` models used by `DetailViewModelTvAnimeSeries`), `AttachedStatusFanArcOverlay`, `FanficUnderlineFilterBar`, `GroupFilterChip`, and `ShelfPosterSizeWireframe`, along with now-unused imports.
 
 - **Modal Fish Background Pre-Generation & Fish Pregen CI Fix (`FishPregenService`, `FishPregenModels`, `FishPregenCoordinator`, `FishPregenNotifications`, `ModalPregenSupport`, `FishPregenEnqueueSheet`, `FishPregenQueueSection`, `ReaderTtsEngineVoiceChooser`, `ModalPregenTest`):**
   - Fixed the CI #655 compile error in `FishPregenService.stopServiceCleanly` (`stopSelf(startIdAtCheck)` -> `stopSelfResult(startIdAtCheck)`).

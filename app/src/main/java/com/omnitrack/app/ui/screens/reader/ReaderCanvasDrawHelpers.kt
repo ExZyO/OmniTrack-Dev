@@ -73,7 +73,7 @@ internal fun resolveRenderHighlightColorArgb(
 internal fun resolveHighlightFillAlpha(resolvedColorArgb: Int, defaultAlpha: Float): Float {
     val alphaByte = (resolvedColorArgb ushr 24) and 0xFF
     return if (alphaByte in 1..254) {
-        (alphaByte / 255f).coerceIn(0.10f, 0.95f)
+        (alphaByte / 255f).coerceIn(0.10f, 1.0f)
     } else {
         defaultAlpha
     }

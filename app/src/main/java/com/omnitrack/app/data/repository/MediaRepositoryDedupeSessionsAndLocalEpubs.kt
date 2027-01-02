@@ -346,6 +346,9 @@ internal fun MediaRepository.observeReaderBookmarksImpl(epubUri: String): Flow<L
 internal suspend fun MediaRepository.getReaderBookmarksOnceImpl(epubUri: String): List<ReaderBookmarkEntity> =
     readerBookmarkDao?.getForEpubOnce(epubUri).orEmpty()
 
+internal suspend fun MediaRepository.getAllReaderBookmarksOnceImpl(): List<ReaderBookmarkEntity> =
+    readerBookmarkDao?.getAllOnce().orEmpty()
+
 internal suspend fun MediaRepository.insertReaderBookmarkImpl(bookmark: ReaderBookmarkEntity): Long {
     val keys = bookmarkTombstoneKeys(bookmark)
     if (keys.isNotEmpty() && com.omnitrack.app.data.preferences.PreferenceManager.cachedDeletedReaderAnnotationKeys.any { it in keys }) {

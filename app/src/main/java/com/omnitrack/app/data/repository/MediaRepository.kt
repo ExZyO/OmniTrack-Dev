@@ -331,6 +331,8 @@ class MediaRepository(
 
     suspend fun getReaderBookmarksOnce(epubUri: String): List<ReaderBookmarkEntity> = getReaderBookmarksOnceImpl(epubUri = epubUri)
 
+    suspend fun getAllReaderBookmarksOnce(): List<ReaderBookmarkEntity> = getAllReaderBookmarksOnceImpl()
+
     suspend fun insertReaderBookmark(bookmark: ReaderBookmarkEntity): Long = insertReaderBookmarkImpl(bookmark = bookmark)
 
     suspend fun deleteReaderBookmarkById(id: Long) = deleteReaderBookmarkByIdImpl(id = id)

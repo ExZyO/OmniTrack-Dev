@@ -109,9 +109,15 @@ internal fun OmniReaderSelectionToolbarHost(
         }
     }
 
+    val readerBgColor = remember(liveReaderSettings.bgColorHex) {
+        runCatching { Color(android.graphics.Color.parseColor(liveReaderSettings.bgColorHex)) }
+            .getOrDefault(Color.Black)
+    }
+
     ReaderSelectionToolbar(
         selection = curSel,
         highlightSlotColors = liveReaderSettings.highlightSlotColors,
+        readerBackgroundColor = readerBgColor,
         onUpdateHighlightSlot = { slotIdx, pickedArgb ->
             val updatedSlots = withUpdatedHighlightSlotColor(
                 stored = latestSettingsRef.value.highlightSlotColors,

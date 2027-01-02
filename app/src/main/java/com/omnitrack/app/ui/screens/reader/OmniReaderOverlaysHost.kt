@@ -247,6 +247,23 @@ fun OmniReaderOverlaysHost(
             },
             onJumpToIllustration = onJumpToIllustration,
             onEnsureIllustrationFile = { illus -> activeSession.ensureIllustrationFile(illus) },
+            epubUri = epubUri,
+            onImportBookmarks = { incoming ->
+                val existing = repository.getReaderBookmarksOnce(epubUri)
+                val batch = com.omnitrack.app.data.reader.ReaderAnnotationsBackupCodec.filterNewBookmarks(incoming, existing)
+                batch.toInsert.forEach { bm ->
+                    repository.insertReaderBookmark(bm.copy(id = 0L, epubUri = epubUri, mediaId = mediaId.takeIf { it > 0L }))
+                }
+                batch.toInsert.size to batch.skippedDuplicates
+            },
+            onImportHighlights = { incoming ->
+                val existing = repository.getReaderHighlightsOnce(epubUri)
+                val batch = com.omnitrack.app.data.reader.ReaderAnnotationsBackupCodec.filterNewHighlights(incoming, existing)
+                batch.toInsert.forEach { hl ->
+                    repository.upsertReaderHighlight(hl.copy(id = 0L, epubUri = epubUri))
+                }
+                batch.toInsert.size to batch.skippedDuplicates
+            },
             onDismiss = { onNavOverlayInitialTabChange(null) }
         )
     }

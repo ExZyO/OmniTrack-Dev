@@ -487,6 +487,16 @@ internal fun BackupRepairTabContent(
             )
         }
 
+        BackupReaderModularSection(
+            context = context,
+            app = app,
+            scope = scope,
+            isBusy = isProcessing || isScanningRepair || isDeduplicating || isClearingReaderData,
+            onSetLocalStatus = onSetLocalStatus,
+            onSetLocalError = onSetLocalError,
+            onRefreshReaderCounts = onRefreshReaderCounts
+        )
+
         Spacer(modifier = Modifier.height(6.dp))
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
         Text(text = "CLEAR READER DATA", fontSize = 11.sp, fontWeight = FontWeight.Black, color = Color(0xFFF87171), letterSpacing = 1.1.sp)
