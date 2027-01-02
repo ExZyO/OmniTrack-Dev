@@ -1456,17 +1456,14 @@ class FishPregenCoordinator internal constructor(
     }
 
     private fun refreshSnapshotFromStore() {
-        val env = queueStore.loadSnapshot()
-        val snap = FishPregenUiSnapshot(
-            jobs = env.jobs,
-            activeJobId = activeJobId,
-            inFlightChunkCount = inFlightKeys.size,
-            queueHalted = queueHalted.get(),
-            defaultOptions = env.defaultOptions,
-            batteryTipDismissed = env.batteryTipDismissed,
-            notificationsEnabled = notificationsEnabledProvider()
-        )
-        _uiState.value = snap
+        val snap = synchronized(stateLock) {
+            val env = queueStore.loadSnapshot()
+            FishPregenUiSnapshot(
+                jobs = env.jobs, activeJobId = activeJobId, inFlightChunkCount = inFlightKeys.size,
+                queueHalted = queueHalted.get(), defaultOptions = env.defaultOptions,
+                batteryTipDismissed = env.batteryTipDismissed, notificationsEnabled = notificationsEnabledProvider()
+            ).also { _uiState.value = it }
+        }
         serviceBridge.setConstraintMonitoringActive(snap.hasWaitingConstraintJobs)
     }
 
