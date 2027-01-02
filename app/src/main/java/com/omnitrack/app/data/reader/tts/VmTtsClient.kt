@@ -156,13 +156,38 @@ class VmTtsClient(
         token: String,
         engine: VmTtsEngine,
         cacheKeys: List<String>
-    ): VmTtsEstimateResponse = executeJson(
-        baseUrl = baseUrl,
-        token = token,
-        method = "POST",
-        path = "/api/v1/estimates",
-        bodyJson = json.encodeToString(VmTtsEstimateRequest(engine.wireValue, cacheKeys))
-    )
+    ): VmTtsEstimateResponse {
+        if (cacheKeys.size <= 5000) {
+            return executeJson(
+                baseUrl = baseUrl,
+                token = token,
+                method = "POST",
+                path = "/api/v1/estimates",
+                bodyJson = json.encodeToString(VmTtsEstimateRequest(engine.wireValue, cacheKeys))
+            )
+        }
+        val available = LinkedHashSet<String>()
+        val missing = LinkedHashSet<String>()
+        var latestStorage = VmTtsStorageSnapshot()
+        for (slice in cacheKeys.chunked(5000)) {
+            val part = executeJson<VmTtsEstimateResponse>(
+                baseUrl = baseUrl,
+                token = token,
+                method = "POST",
+                path = "/api/v1/estimates",
+                bodyJson = json.encodeToString(VmTtsEstimateRequest(engine.wireValue, slice))
+            )
+            available.addAll(part.availableCacheKeys)
+            missing.addAll(part.missingCacheKeys)
+            latestStorage = part.storage
+        }
+        return VmTtsEstimateResponse(
+            engine = engine.wireValue,
+            availableCacheKeys = available.toList(),
+            missingCacheKeys = missing.toList(),
+            storage = latestStorage
+        )
+    }
 
     suspend fun createBatch(
         baseUrl: String,
@@ -170,19 +195,39 @@ class VmTtsClient(
         request: VmTtsCreateBatchRequest,
         idempotencyKey: String = VmTtsPayloadBuilder.newIdempotencyKey()
     ): VmTtsBatchSummary {
-        // For large multi-book queues (>1 book), upload books one by one into a draft batch
-        // then start atomically so big payloads never time out on mobile links.
-        if (request.books.size <= 1) {
+        // Automatically slice any huge book (>100 chapters) into smaller parts so no single
+        // HTTP POST body ever exceeds the VM server's request size limit.
+        val expandedBooks = request.books.flatMap { book ->
+            if (book.chapters.size <= 100) {
+                listOf(book)
+            } else {
+                val slices = book.chapters.chunked(100)
+                slices.mapIndexed { idx, sliceChapters ->
+                    val firstTitle = sliceChapters.firstOrNull()?.chapterTitle?.take(24).orEmpty()
+                    val lastTitle = sliceChapters.lastOrNull()?.chapterTitle?.take(24).orEmpty()
+                    val partLabel = "Part ${idx + 1}/${slices.size} ($firstTitle – $lastTitle)"
+                    book.copy(scopeLabel = partLabel, chapters = sliceChapters)
+                }
+            }
+        }
+        val effectiveRequest = if (expandedBooks.size == request.books.size) {
+            request
+        } else {
+            request.copy(books = expandedBooks)
+        }
+        // For large multi-book queues (>1 book or sliced huge book), upload parts one by one
+        // into a draft batch then start atomically so big payloads never time out on mobile links.
+        if (effectiveRequest.books.size <= 1) {
             return executeJson(
                 baseUrl = baseUrl,
                 token = token,
                 method = "POST",
                 path = "/api/v1/batches",
-                bodyJson = json.encodeToString(request),
+                bodyJson = json.encodeToString(effectiveRequest),
                 idempotencyKey = idempotencyKey
             )
         }
-        val draftReq = request.copy(draft = true, books = listOf(request.books.first()))
+        val draftReq = effectiveRequest.copy(draft = true, books = listOf(effectiveRequest.books.first()))
         val created = executeJson<VmTtsBatchSummary>(
             baseUrl = baseUrl,
             token = token,
@@ -191,16 +236,16 @@ class VmTtsClient(
             bodyJson = json.encodeToString(draftReq),
             idempotencyKey = idempotencyKey
         )
-        for (idx in 1 until request.books.size) {
+        for (idx in 1 until effectiveRequest.books.size) {
             executeJson<VmTtsBatchSummary>(
                 baseUrl = baseUrl,
                 token = token,
                 method = "POST",
                 path = "/api/v1/batches/${created.batchId}/books",
-                bodyJson = json.encodeToString(request.books[idx])
+                bodyJson = json.encodeToString(effectiveRequest.books[idx])
             )
         }
-        val startBody = """{"confirmation":${json.encodeToString(request.confirmation)}}"""
+        val startBody = """{"confirmation":${json.encodeToString(effectiveRequest.confirmation)}}"""
         return executeJson(
             baseUrl = baseUrl,
             token = token,

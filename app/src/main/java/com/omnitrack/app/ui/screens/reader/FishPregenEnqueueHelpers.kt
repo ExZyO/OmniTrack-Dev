@@ -423,23 +423,20 @@ private suspend fun submitBookChunkedIfLarge(
     book: com.omnitrack.app.data.reader.tts.VmTtsBookSubmission
 ): VmTtsBatchSummary {
     val dlOpts = VmTtsDownloadOptions(wifiOnly = options.wifiOnly, chargingOnly = options.chargingOnly)
-    if (book.chapters.size <= MAX_CHAPTERS_PER_VM_POST) {
-        return client.createBatch(
-            vmCfg.baseUrl,
-            vmCfg.bearerToken,
-            VmTtsCreateBatchRequest(
-                engine = engine.wireValue,
-                pinCompletedAudio = options.pinCompletedAudio,
-                downloadOptions = dlOpts,
-                confirmation = confirmation,
-                books = listOf(book)
-            )
-        )
+    val submissions = if (book.chapters.size <= MAX_CHAPTERS_PER_VM_POST) {
+        listOf(book)
+    } else {
+        // Split huge books (e.g. 500-2000+ chapters) into <=100-chapter slices so VmTtsClient's
+        // draft-batch upload posts each slice separately and never hits body size limits.
+        val slices = book.chapters.chunked(MAX_CHAPTERS_PER_VM_POST)
+        slices.mapIndexed { idx, sliceChapters ->
+            val firstTitle = sliceChapters.firstOrNull()?.chapterTitle?.take(24).orEmpty()
+            val lastTitle = sliceChapters.lastOrNull()?.chapterTitle?.take(24).orEmpty()
+            val partLabel = "Part ${idx + 1}/${slices.size} ($firstTitle – $lastTitle)"
+            book.copy(scopeLabel = partLabel, chapters = sliceChapters)
+        }
     }
-    // Split huge books (e.g. 500-2000+ chapters) into <=100-chapter draft uploads so no single
-    // HTTP POST body ever exceeds the VM server's request size limit.
-    val slices = book.chapters.chunked(MAX_CHAPTERS_PER_VM_POST)
-    val draft = client.createBatch(
+    return client.createBatch(
         vmCfg.baseUrl,
         vmCfg.bearerToken,
         VmTtsCreateBatchRequest(
@@ -447,22 +444,9 @@ private suspend fun submitBookChunkedIfLarge(
             pinCompletedAudio = options.pinCompletedAudio,
             downloadOptions = dlOpts,
             confirmation = confirmation,
-            draft = true,
-            books = emptyList()
+            books = submissions
         )
     )
-    slices.forEachIndexed { idx, sliceChapters ->
-        val firstTitle = sliceChapters.firstOrNull()?.chapterTitle?.take(24).orEmpty()
-        val lastTitle = sliceChapters.lastOrNull()?.chapterTitle?.take(24).orEmpty()
-        val partLabel = if (slices.size > 1) "Part ${idx + 1}/${slices.size} ($firstTitle – $lastTitle)" else book.scopeLabel
-        client.appendBookToDraft(
-            vmCfg.baseUrl,
-            vmCfg.bearerToken,
-            draft.batchId,
-            book.copy(scopeLabel = partLabel, chapters = sliceChapters)
-        )
-    }
-    return client.startDraftBatch(vmCfg.baseUrl, vmCfg.bearerToken, draft.batchId, confirmation)
 }
 
 internal suspend fun submitSingleBookPlanToVm(
