@@ -231,7 +231,7 @@ class ReaderTtsPlaybackService : Service() {
                 if (provider != null && cacheKeys.isNotEmpty()) {
                     val entryIds = cacheKeys.distinct().map { TtsCacheMetadataIndex.entryId(provider.key, it) }
                     runCatching { cacheManager.setPinned(entryIds, false) }
-                    runCatching { cacheManager.deleteEntries(entryIds, includePinned = true) }
+                    runCatching { cacheManager.deleteEntries(entryIds, respectPinned = false) }
                     when (provider) {
                         TtsCacheProvider.FISH_API -> runCatching { cacheManager.fishApiCache.deleteKeys(cacheKeys) }
                         TtsCacheProvider.MODAL -> runCatching { cacheManager.modalCache.deleteKeys(cacheKeys) }
